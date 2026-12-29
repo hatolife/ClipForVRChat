@@ -64,6 +64,7 @@ const vueApp = createApp({
       settingsTab: 'feature',
       pendingSettingsLeave: null,
       autoCaptureDetailView: '',
+      autoCaptureListScrollTop: 0,
       pendingAutoPostConfirmation: null,
       pendingSensitiveSettingsConfirmation: null,
       autoCaptureHelpExpanded: false,
@@ -323,6 +324,21 @@ const vueApp = createApp({
     },
     enabledAutoCaptureViewCount() {
       return this.autoCaptureViews.filter((view) => view.enabled).length
+    },
+    navItems() {
+      return [
+        { id: 'main', label: 'ホーム', title: '画像の処理と結果を表示する', icon: 'M3 5.5A2.5 2.5 0 0 1 5.5 3h9A2.5 2.5 0 0 1 17 5.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 3 14.5zM3.5 14l4-4 3.5 3.5 2-2 3.5 3.5M13 7.2v.1' },
+        { id: 'history', label: '履歴', title: this.processing ? '処理中です' : '過去の処理履歴を表示し、状態確認や削除を行う', icon: 'M3.5 10a6.5 6.5 0 1 0 2-4.7L3.5 7.2M3.5 3.5v3.7h3.7M10 6.5V10l2.5 1.5', disabled: this.processing },
+        { id: 'settings', label: '設定', title: '設定画面を開く', icon: 'M3 6h7M14 6h3M3 14h3M10 14h7M12 4a2 2 0 1 0 0 4a2 2 0 0 0 0-4M8 12a2 2 0 1 0 0 4a2 2 0 0 0 0-4' },
+        { id: 'help', label: '使い方', title: '使い方を開く', icon: 'M10 3a7 7 0 1 0 0 14a7 7 0 0 0 0-14M8 8a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.4M10 13.7v.1' },
+        { id: 'about', label: '情報', title: '情報画面を開く', icon: 'M10 3a7 7 0 1 0 0 14a7 7 0 0 0 0-14M10 9v4.5M10 6.3v.1' }
+      ]
+    },
+    activeNavId() {
+      return this.activeView === 'licenses' ? 'about' : this.activeView
+    },
+    settingsTabLabel() {
+      return this.settingsTabs.find((tab) => tab.id === this.settingsTab)?.label || '設定'
     },
     settingsTabs() {
       return [
@@ -857,37 +873,18 @@ const vueApp = createApp({
       }
       this.setView('main', 'go_home')
     },
-    async toggleHelp() {
-      this.logUserAction('button_click', 'header_help')
-      if (this.activeView === 'help') {
-        await this.goHome()
-        return
+    async navigateTo(target) {
+      this.logUserAction('button_click', `sidebar_${target}`)
+      if (this.activeView === target) return
+      if (target === 'settings') {
+        await this.openSettings()
+      } else if (target === 'history') {
+        await this.openHistory()
+      } else if (this.isSettings) {
+        await this.leaveSettings(target === 'main' ? 'home' : target)
+      } else {
+        this.setView(target, `sidebar_${target}`)
       }
-      if (this.isSettings) {
-        await this.leaveSettings('help')
-        return
-      }
-      this.setView('help', 'header_help')
-    },
-    async toggleAbout() {
-      this.logUserAction('button_click', 'header_about')
-      if (this.activeView === 'about' || this.activeView === 'licenses') {
-        await this.goHome()
-        return
-      }
-      if (this.isSettings) {
-        await this.leaveSettings('about')
-        return
-      }
-      this.setView('about', 'header_about')
-    },
-    async toggleSettings() {
-      this.logUserAction('button_click', 'header_settings')
-      if (this.activeView === 'settings') {
-        await this.leaveSettings('home')
-        return
-      }
-      await this.openSettings()
     },
     async openSettings() {
       this.error = ''
@@ -910,6 +907,12 @@ const vueApp = createApp({
       this.settingsTab = tabId
       this.autoCaptureDetailView = ''
       this.syncSettingsTabRuntime()
+      this.scrollSettingsPanelTo(0)
+    },
+    scrollSettingsPanelTo(top) {
+      void this.$nextTick(() => {
+        if (this.$refs.settingsPanel) this.$refs.settingsPanel.scrollTop = top
+      })
     },
     openAutoCaptureDetail(viewId) {
       const enabled =
@@ -922,11 +925,14 @@ const vueApp = createApp({
         (viewId === 'restore' && this.autoCaptureSettings.restore.enabled)
       if (!enabled) return
       this.logUserAction('button_click', `auto_capture_detail ${viewId}`)
+      this.autoCaptureListScrollTop = this.$refs.settingsPanel?.scrollTop || 0
       this.autoCaptureDetailView = viewId
+      this.scrollSettingsPanelTo(0)
     },
     closeAutoCaptureDetail() {
       this.logUserAction('button_click', `auto_capture_detail_back ${this.autoCaptureDetailView || 'none'}`)
       this.autoCaptureDetailView = ''
+      this.scrollSettingsPanelTo(this.autoCaptureListScrollTop)
     },
     autoCaptureDetailTitle() {
       if (this.autoCaptureDetailView === 'composition') return '構図設定'
@@ -2242,23 +2248,30 @@ const vueApp = createApp({
           <div v-if="!startupError" class="indeterminate-progress"><span></span></div>
         </div>
       </div>
-      <header>
-        <div>
-          <h1>{{ info.name }}</h1>
-        </div>
-        <div class="header-actions">
-          <nav>
-            <button :class="{ active: activeView === 'settings' }" @click="toggleSettings" title="設定画面を開く">設定</button>
-            <button :class="{ active: activeView === 'help' }" @click="toggleHelp" title="使い方を開く">使い方</button>
-            <button :class="{ active: activeView === 'about' || activeView === 'licenses' }" @click="toggleAbout" title="情報画面を開く">情報</button>
-          </nav>
-          <div v-if="isSettings && state.config" class="header-settings-actions">
-            <button @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'">{{ saving ? '保存中' : '保存' }}</button>
-            <button class="secondary" @click="closeSettings" title="設定画面を閉じる">閉じる</button>
-            <span v-if="saved" class="saved">保存しました</span>
-          </div>
-        </div>
-      </header>
+      <aside class="sidebar">
+        <h1>{{ info.name }}</h1>
+        <nav aria-label="画面">
+          <template v-for="item in navItems" :key="item.id">
+            <button type="button" class="nav-item" :class="{ active: activeNavId === item.id }" :aria-current="activeNavId === item.id ? 'page' : null" :disabled="item.disabled" :title="item.title" @click="navigateTo(item.id)">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path :d="item.icon" /></svg>
+              <span>{{ item.label }}</span>
+            </button>
+            <div v-if="item.id === 'settings' && isSettings && state.config" class="settings-tabs" role="tablist" aria-label="設定カテゴリ">
+              <button
+                v-for="tab in settingsTabs"
+                :key="tab.id"
+                type="button"
+                role="tab"
+                :aria-selected="settingsTab === tab.id"
+                :class="{ active: settingsTab === tab.id, 'unsaved-setting-tab': settingTabChanged(tab.id) }"
+                :title="tab.label + '設定を開く' + (settingTabChanged(tab.id) ? '（未保存の変更があります）' : '')"
+                @click="selectSettingsTab(tab.id)"
+              >{{ tab.label }}</button>
+            </div>
+          </template>
+        </nav>
+        <span class="sidebar-version">{{ info.version }}</span>
+      </aside>
 
       <div v-if="shouldShowUpdateBanner || shouldShowDiscordWebhookWarning" class="banner-stack">
         <div v-if="shouldShowDiscordWebhookWarning" class="update-banner warning-banner">
@@ -2366,9 +2379,6 @@ const vueApp = createApp({
           </section>
         </article>
 
-        <div class="button-row">
-          <button class="secondary" @click="setView('main', 'help_close')" title="前の画面へ戻る">閉じる</button>
-        </div>
       </section>
 
       <section v-else-if="view === 'about'" class="panel about">
@@ -2475,7 +2485,6 @@ const vueApp = createApp({
           <h3>その他</h3>
           <div class="button-row">
             <button @click="setView('licenses', 'about_licenses')" title="OSSライセンス一覧を開く">OSSライセンス</button>
-            <button class="secondary" @click="setView('main', 'about_close')" title="前の画面へ戻る">閉じる</button>
           </div>
         </section>
       </section>
@@ -2516,28 +2525,25 @@ const vueApp = createApp({
       <section v-else-if="view === 'history'" class="panel history-page">
         <div class="history-toolbar">
           <div>
-            <h2>画像履歴</h2>
+            <h2>履歴</h2>
+            <p class="subtle">{{ selectedHistoryIds.length ? selectedHistoryIds.length + '件を選択中' : (state.history || []).length + '件' }}</p>
           </div>
           <div class="button-row">
             <span class="tooltip-action">
-              <button class="secondary" @click="selectAllHistory" :disabled="!(state.history && state.history.length)" :title="(state.history && state.history.length) ? '履歴をすべて選択する' : '履歴がありません'">全選択</button>
-              <span class="tooltip">履歴に表示されている画像をすべて選択します。Ctrl+Aでも同じ操作ができます。</span>
+              <button class="secondary" @click="selectAllHistory" :disabled="!(state.history && state.history.length)">全選択</button>
+              <span class="tooltip"><strong v-if="!(state.history && state.history.length)">履歴がありません。</strong>履歴に表示されている画像をすべて選択します。Ctrl+Aでも同じ操作ができます。</span>
             </span>
             <span class="tooltip-action">
-              <button @click="deleteSelectedFromDiscord" :disabled="!hasDiscordDeletableSelection" :title="hasDiscordDeletableSelection ? '選択した履歴のDiscord投稿を削除する' : '削除できるDiscord投稿がありません'">Discordから削除</button>
-              <span class="tooltip">選択されている履歴のうち、Discord上にあり削除可能な投稿だけを削除します。ピン止めした履歴は対象外です。</span>
+              <button class="secondary danger-button" @click="deleteSelectedFromDiscord" :disabled="!hasDiscordDeletableSelection">Discordから削除</button>
+              <span class="tooltip"><strong v-if="!hasDiscordDeletableSelection">削除できるDiscord投稿が選択されていません。</strong>選択されている履歴のうち、Discord上にあり削除可能な投稿だけを削除します。ピン止めした履歴は対象外です。</span>
             </span>
             <span class="tooltip-action">
-              <button class="secondary" @click="deleteSelectedLocalFiles" :disabled="!hasLocalDeletableSelection" :title="hasLocalDeletableSelection ? '選択した履歴のローカル保存を削除する' : '削除できるローカル保存がありません'">ローカルから削除</button>
-              <span class="tooltip">選択されている履歴のうち、ローカル保存ファイルがある履歴だけをPCから削除します。ピン止めした履歴は対象外です。</span>
+              <button class="secondary danger-button" @click="deleteSelectedLocalFiles" :disabled="!hasLocalDeletableSelection">ローカルから削除</button>
+              <span class="tooltip"><strong v-if="!hasLocalDeletableSelection">削除できるローカル保存が選択されていません。</strong>選択されている履歴のうち、ローカル保存ファイルがある履歴だけをPCから削除します。ピン止めした履歴は対象外です。</span>
             </span>
             <span class="tooltip-action">
-              <button class="secondary danger-button" @click="deleteSelectedHistoryEntries" :disabled="!hasHistoryDeletableSelection" :title="hasHistoryDeletableSelection ? '選択した履歴を履歴から削除する' : '削除できる履歴がありません'">履歴から削除</button>
-              <span class="tooltip">選択されている履歴だけを履歴から削除します。Discord投稿やローカルファイルは削除しません。ピン止めした履歴は対象外です。</span>
-            </span>
-            <span class="tooltip-action">
-              <button class="secondary" @click="goHome" title="結果画面へ戻る">閉じる</button>
-              <span class="tooltip">履歴画面を閉じて結果画面へ戻ります。</span>
+              <button class="secondary danger-button" @click="deleteSelectedHistoryEntries" :disabled="!hasHistoryDeletableSelection">履歴から削除</button>
+              <span class="tooltip"><strong v-if="!hasHistoryDeletableSelection">削除できる履歴が選択されていません。</strong>選択されている履歴だけを履歴から削除します。Discord投稿やローカルファイルは削除しません。ピン止めした履歴は対象外です。</span>
             </span>
           </div>
         </div>
@@ -2573,31 +2579,23 @@ const vueApp = createApp({
         <p v-else class="empty">履歴はありません。</p>
       </section>
 
-      <section v-else-if="isSettings" class="panel settings-page">
-        <div class="section-title settings-titlebar">
-          <div>
-            <h2>設定</h2>
-            <p v-if="state.message" class="message" :class="{ warning: isError }">{{ state.message }}</p>
+      <section v-else-if="isSettings" ref="settingsPanel" class="panel settings-page">
+        <div class="settings-titlebar">
+          <button v-if="state.config && isAutoCaptureDetailActive" type="button" class="secondary icon-button" title="自動撮影設定の一覧へ戻ります。" aria-label="自動撮影設定の一覧へ戻る" @click="closeAutoCaptureDetail">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5" /></svg>
+          </button>
+          <div class="settings-title">
+            <h2>{{ isAutoCaptureDetailActive ? autoCaptureDetailTitle() : settingsTabLabel }}</h2>
+            <p v-if="isAutoCaptureDetailActive" class="subtle">{{ autoCaptureDetailDescription() }}</p>
+          </div>
+          <div class="settings-actions">
+            <span v-if="saved" class="saved" role="status">保存しました</span>
+            <button type="button" class="secondary" @click="closeSettings" title="設定画面を閉じる">閉じる</button>
+            <button v-if="state.config" type="button" @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'">{{ saving ? '保存中' : '保存' }}</button>
           </div>
         </div>
-        <div v-if="state.config && isAutoCaptureDetailActive" class="settings-detail-backbar">
-          <button type="button" class="secondary" title="自動撮影設定の一覧へ戻ります。" aria-label="自動撮影設定の一覧へ戻る" @click="closeAutoCaptureDetail">戻る</button>
-        </div>
-        <div v-if="state.config" class="settings-layout">
-          <div v-if="!isAutoCaptureDetailActive" class="settings-topbar">
-            <div class="settings-tabs" role="tablist" aria-label="設定カテゴリ">
-              <button
-                v-for="tab in settingsTabs"
-                :key="tab.id"
-                type="button"
-                role="tab"
-                :aria-selected="settingsTab === tab.id"
-                :class="{ active: settingsTab === tab.id, 'unsaved-setting-tab': settingTabChanged(tab.id) }"
-                :title="tab.label + '設定を開く'"
-                @click="selectSettingsTab(tab.id)"
-              >{{ tab.label }}</button>
-            </div>
-          </div>
+        <p v-if="state.message" class="message settings-message" :class="{ warning: isError }">{{ state.message }}</p>
+        <div v-if="state.config" class="settings-layout" :class="{ wide: autoCaptureDetailView === 'composition' }">
           <p v-if="error" class="error settings-error">{{ error }}</p>
           <div v-if="changedSettingLabels.length" class="unsaved-change-list" aria-label="未保存変更のある設定項目">
             <strong>未保存変更</strong>
@@ -2605,7 +2603,6 @@ const vueApp = createApp({
           </div>
 
           <section v-if="settingsTab === 'feature'" class="settings-group" role="tabpanel">
-            <h3>機能</h3>
             <div class="setting-row" :class="settingRowChangedClass('autoPhoto.enabled')">
               <div><strong>VRChat写真自動処理</strong><p>VRChat上で撮影されたときに処理します。</p></div>
               <label class="switch"><input type="checkbox" v-model="state.config.autoPhoto.enabled" /><span></span></label>
@@ -2641,7 +2638,6 @@ const vueApp = createApp({
           </section>
 
           <section v-if="settingsTab === 'autoCapture'" class="settings-group" role="tabpanel">
-            <h3>自動撮影</h3>
             <div v-if="!autoCaptureDetailView" class="settings-explainer">
               <strong>自動撮影は、VRChatのカメラをOSCで操作し、自動で定期的に撮影する機能です。</strong>
               <p :class="['setting-note', autoCaptureAvatarBeaconOK ? 'ok' : 'warning']">{{ autoCaptureAvatarBeaconStatusLine }}</p>
@@ -2666,12 +2662,6 @@ const vueApp = createApp({
               </div>
             </div>
             <div v-if="autoCaptureDetailView" class="settings-detail-view">
-              <div class="settings-detail-header">
-                <div>
-                  <h4>{{ autoCaptureDetailTitle() }}</h4>
-                  <p>{{ autoCaptureDetailDescription() }}</p>
-                </div>
-              </div>
               <template v-if="autoCaptureDetailView === 'schedule'">
                 <div class="setting-row" :class="{ disabled: !autoCaptureSettings.schedule.enabled }">
                   <div><strong>撮影間隔</strong><p>1回の撮影開始から次の撮影開始までの秒数です。最小10秒です。</p></div>
@@ -2694,7 +2684,6 @@ const vueApp = createApp({
                 <section class="auto-capture-views" aria-label="構図設定">
                   <div class="auto-capture-views-header">
                     <div>
-                      <h4>構図設定</h4>
                       <p>「撮影する」がONの構図を上から順番に撮影します。</p>
                       <p v-if="effectiveAutoCapturePreplacedLocalAnchor">フォールバックモード中は、各構図の位置、拡大率、明るさ、表示対象はOSC送信されません。</p>
                       <p v-if="avatarOscBasisStatus?.autoFallback && !effectiveAutoCapturePreplacedLocalAnchor">AvatarBeaconのbasis受信が30秒以上ないため、フォールバックモードOFFでは通常撮影に失敗する可能性があります。</p>
@@ -2723,9 +2712,10 @@ const vueApp = createApp({
                               <option value="player_local">プレイヤー基準</option>
                             </select>
                           </label>
-                          <div class="view-meta">
-                            <span :class="['status-pill', cameraView.enabled ? 'ok' : 'muted']">{{ cameraView.enabled ? '撮影する' : '撮影しない' }}</span>
-                            <span class="status-pill">{{ coordinateSpaceLabel(cameraView.coordinateSpace) }}</span>
+                          <div class="view-mask-controls" :class="{ disabled: effectiveAutoCapturePreplacedLocalAnchor }">
+                            <label><input type="checkbox" v-model="cameraView.localPlayer" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> 自分</label>
+                            <label><input type="checkbox" v-model="cameraView.remotePlayer" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> 他ユーザー</label>
+                            <label><input type="checkbox" v-model="cameraView.environment" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> ワールド</label>
                           </div>
                         </div>
                       </div>
@@ -2738,11 +2728,6 @@ const vueApp = createApp({
                         <label><small>回転 Z</small><input type="number" step="0.001" v-model.number="cameraView.pose.rotation.z" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
                         <label><small>拡大率</small><input type="number" min="20" max="150" step="0.1" v-model.number="cameraView.zoom" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
                         <label><small>明るさ</small><input type="number" min="-10" max="10" step="0.1" v-model.number="cameraView.exposure" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                      </div>
-                      <div class="view-mask-controls" :class="{ disabled: effectiveAutoCapturePreplacedLocalAnchor }">
-                        <label><input type="checkbox" v-model="cameraView.localPlayer" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> 自分</label>
-                        <label><input type="checkbox" v-model="cameraView.remotePlayer" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> 他ユーザー</label>
-                        <label><input type="checkbox" v-model="cameraView.environment" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> ワールド</label>
                       </div>
                       <div class="view-actions">
                         <button type="button" class="secondary" @click="moveAutoCaptureView(cameraView, -1)" :disabled="index === 0" :title="index === 0 ? '先頭なので上へ移動できません' : 'この構図を上へ移動'">↑</button>
@@ -3092,7 +3077,6 @@ const vueApp = createApp({
           </section>
 
           <section v-if="settingsTab === 'osc'" class="settings-group" role="tabpanel">
-            <h3>OSC</h3>
             <div class="settings-explainer">
               <strong>VRChat OSCの送受信と、他アプリへのOSC転送を設定します。</strong>
               <p>VRChatから届くOSCは、通常1つの受信ポートを1つのアプリがlistenします。ClipForVRChatがそのポートを使っている間、別アプリも同じポートで安定して同時受信できる前提にはできません。</p>
@@ -3253,7 +3237,6 @@ const vueApp = createApp({
           </section>
 
           <section v-if="settingsTab === 'process'" class="settings-group" role="tabpanel">
-            <h3>処理</h3>
             <div class="setting-row" :class="settingRowChangedClass('output.uploadDiscord')">
               <div><strong>ローカル保存</strong><p>処理した画像をローカルに保存します。</p></div>
               <label class="switch"><input type="checkbox" v-model="state.config.output.saveLocal" /><span></span></label>
@@ -3293,7 +3276,6 @@ const vueApp = createApp({
           </section>
 
           <section v-if="settingsTab === 'other'" class="settings-group" role="tabpanel">
-            <h3>その他</h3>
             <div class="setting-row">
               <div>
                 <strong>PC起動時に自動起動</strong>
@@ -3318,7 +3300,6 @@ const vueApp = createApp({
           </section>
 
           <section v-if="settingsTab === 'webhook'" class="settings-group" role="tabpanel">
-            <h3>Discord投稿</h3>
             <div class="setting-row">
               <div><strong>Discord投稿</strong><p>縮小した画像をDiscord Webhookへ投稿し、VRChatで使うURLを取得します。</p></div>
               <label class="switch"><input type="checkbox" v-model="state.config.output.uploadDiscord" /><span></span></label>
@@ -3362,14 +3343,16 @@ const vueApp = createApp({
         </div>
       </section>
 
-      <section v-else class="workspace">
+      <section v-else class="workspace" :class="{ 'no-results': !hasResultItems }">
         <div class="drop-zone">
           <div class="drop-card">
-            <div class="drop-icon">画像</div>
-            <h2>画像をここにドラッグ&ドロップ</h2>
-            <p>複数画像をまとめて処理できます。config.json をドロップすると設定画面を開きます。</p>
+            <div class="drop-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3.5M6.5 7L10 3.5L13.5 7M3.5 12.5v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2" /></svg></div>
+            <div class="drop-text">
+              <h2>画像をここにドラッグ&ドロップ</h2>
+              <p>複数画像をまとめて処理できます。config.json をドロップすると設定画面を開きます。</p>
+            </div>
             <span class="tooltip-action">
-              <button @click="processClipboard" title="クリップボード画像を処理する">クリップボード画像を処理</button>
+              <button @click="processClipboard">クリップボード画像を処理</button>
               <span class="tooltip">クリップボードにある画像を縮小し、設定に応じて保存やDiscord投稿を行います。</span>
             </span>
           </div>
@@ -3379,16 +3362,12 @@ const vueApp = createApp({
           <div class="result-heading">
             <div>
               <h2>{{ isError ? '確認が必要です' : '結果' }}</h2>
-              <p class="subtle">サムネイル上の表示からURLコピーやローカル保存先の表示ができます。</p>
+              <p v-if="hasResultItems" class="subtle">サムネイル上の表示からURLコピーやローカル保存先の表示ができます。</p>
             </div>
             <div class="result-actions">
               <span class="tooltip-action">
-                <button class="secondary clear-button" @click="clearResults" :disabled="processing" :title="processing ? '処理中です' : '結果一覧を消す'">クリア</button>
-                <span class="tooltip">結果一覧から非表示にします。Discord上の画像や履歴データは削除しません。</span>
-              </span>
-              <span class="tooltip-action">
-                <button class="secondary" @click="openHistory" :disabled="processing" :title="processing ? '処理中です' : '履歴画面を開く'">履歴</button>
-                <span class="tooltip">過去の処理履歴を表示します。Discord、ローカル保存、QRコードURLの状態確認や削除操作ができます。</span>
+                <button class="secondary clear-button" @click="clearResults" :disabled="processing">クリア</button>
+                <span class="tooltip"><strong v-if="processing">処理中です。</strong>結果一覧から非表示にします。Discord上の画像や履歴データは削除しません。</span>
               </span>
             </div>
           </div>
@@ -3423,7 +3402,7 @@ const vueApp = createApp({
                 <button v-if="canCopyResultURL(item)" class="result-action-button result-action-copy" @click="copyResultURL($event, item)" aria-label="URLをコピー" title="URLをコピー"></button>
                 <button v-if="canRevealResultFile(item)" class="result-action-button result-action-reveal" @click="revealResultFile($event, item)" aria-label="保存先で表示" title="保存先で表示"></button>
               </div>
-              <span>{{ item.name }}</span>
+              <span :title="item.name">{{ item.name }}</span>
               <div v-if="item.qrUrls && item.qrUrls.length" class="qr-url-list">
                 <strong>QRコードURL</strong>
                 <button v-for="qrUrl in item.qrUrls" :key="qrUrl" class="qr-url-chip" @click="copyQRURL($event, qrUrl)" title="QRコードURLをコピー">{{ qrUrl }}</button>
