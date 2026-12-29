@@ -231,8 +231,8 @@ func runUI(configPath string, state appcore.UIState, instance *singleInstance) {
 	)
 	err := wails.Run(&options.App{
 		Title:  fmt.Sprintf("ClipForVRChat %s", appVersion()),
-		Width:  900,
-		Height: 640,
+		Width:  defaultWindowWidth,
+		Height: defaultWindowHeight,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

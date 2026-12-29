@@ -266,6 +266,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) domReady(ctx context.Context) {
+	fitInitialWindowToScreen(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ctx = ctx
