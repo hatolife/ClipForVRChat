@@ -47,6 +47,7 @@
 | 323 | [自動撮影中の設定保持・終了処理・定期撮影UI・待機時間調整を改善する](323-improve-autocapture-interaction-and-timing.md) | 要確認 | `v0.1.8-rc6` | 設定保持、Camera Lock/Flying解除、定期撮影UI移動、ms待機設定、構図ごとの最新basis反映を行う。 |
 | 324 | [設定画面を縦ナビゲーションとカテゴリ別ペインへ再設計する](324-redesign-settings-with-vertical-navigation.md) | 要確認 | `v0.1.8-rc6` | 横タブを左の縦ナビゲーションへ変え、縮小・投稿・撮影と補助設定を整理する。 |
 | 325 | [v0.1.8-rc6を公開して実機確認可能にする](325-release-v0.1.8-rc6.md) | 要対応 | `v0.1.8-rc6` | Release Notesと対象Issueを更新し、prereleaseと3種類の配布Assetを作成・確認する。 |
+| 326 | [複数の構図を1枚に合成するコラージュカメラを追加する](326-collage-camera.md) | 要対応 | 未定 | 写真と自動撮影のコラージュ合成、Camera Dollyの複数視点取得、Spout映像出力を段階的に扱う。 |
 
 ## 状態の意味
 
