@@ -76,6 +76,19 @@ func (a *App) saveCollage(cfg appcore.Config, img image.Image) (appcore.Result, 
 	return results[0], copySingleURLIfNeeded(cfg, results)
 }
 
+// The sender detected in the Dolly editor is a hint for auto-selection only.
+// Keep an explicit sender when switching to sequential capture.
+func collageCaptureConfig(cfg appcore.Config, l collage.Layout, views []appcore.CameraViewConfig, detected string) appcore.Config {
+	cfg.AutoCapture.Views = views
+	stream := &cfg.AutoCapture.Stream
+	if sender := strings.TrimSpace(detected); cfg.AutoCapture.Capture.Mode == "stream" && stream.SpoutAutoSelect && sender != "" {
+		stream.SpoutSenderName = sender
+		stream.SpoutAutoSelect = false
+	}
+	cfg.ScheduledCollage = &l
+	return cfg
+}
+
 func (a *App) CaptureCollage(l collage.Layout, views []appcore.CameraViewConfig, sender string, stopDolly bool) ([]appcore.Result, error) {
 	cfg, err := a.LoadConfig()
 	if err != nil {
@@ -84,13 +97,7 @@ func (a *App) CaptureCollage(l collage.Layout, views []appcore.CameraViewConfig,
 	if _, err = l.Compile(); err != nil {
 		return nil, err
 	}
-	// These edits, including the mirrored view, apply to this batch only.
-	cfg.AutoCapture.Views = views
-	if cfg.AutoCapture.Capture.Mode == "stream" && sender != "" {
-		cfg.AutoCapture.Stream.SpoutSenderName = strings.TrimSpace(sender)
-		cfg.AutoCapture.Stream.SpoutAutoSelect = false
-	}
-	cfg.ScheduledCollage = &l
+	cfg = collageCaptureConfig(cfg, l, views, sender)
 	release, done, err := a.reserveCollageJob()
 	if err != nil {
 		return nil, err

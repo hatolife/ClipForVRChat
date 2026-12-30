@@ -68,3 +68,23 @@ func TestCollageExportAndHistory(t *testing.T) {
 		t.Fatal("missing output in history", err)
 	}
 }
+
+func TestCollageRespectsConfiguredSequentialSender(t *testing.T) {
+	cfg := appcore.DefaultConfig()
+	cfg.AutoCapture.Capture.Mode = "stream"
+	cfg.AutoCapture.Stream.SpoutSenderName = "Selected camera"
+	cfg.AutoCapture.Stream.SpoutAutoSelect = false
+	layout := collage.Layout{Width: 128}
+	shot := collageCaptureConfig(cfg, layout, cfg.AutoCapture.Views, "VRCSender1")
+	if got := shot.AutoCapture.Stream; got.SpoutAutoSelect || got.SpoutSenderName != "Selected camera" {
+		t.Fatalf("lost manual choice: %+v", got)
+	}
+	cfg.AutoCapture.Stream.SpoutAutoSelect = true
+	shot = collageCaptureConfig(cfg, layout, cfg.AutoCapture.Views, " VRCSender1 ")
+	if got := shot.AutoCapture.Stream; got.SpoutAutoSelect || got.SpoutSenderName != "VRCSender1" {
+		t.Fatalf("ignored detected main camera: %+v", got)
+	}
+	if cfg.ScheduledCollage != nil || cfg.AutoCapture.Stream.SpoutSenderName != "Selected camera" || !cfg.AutoCapture.Stream.SpoutAutoSelect {
+		t.Fatal("one-off shot changed the saved configuration")
+	}
+}
