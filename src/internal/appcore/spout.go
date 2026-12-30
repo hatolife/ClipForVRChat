@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,12 +13,14 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -67,6 +70,51 @@ type SpoutCaptureResult struct {
 	DebugDir          string            `json:"debugDir,omitempty"`
 	DebugFrames       int               `json:"debugFrames,omitempty"`
 	Senders           []SpoutSenderInfo `json:"senders,omitempty"`
+}
+
+type spoutCaptureSessionResponse struct {
+	SpoutCaptureResult
+	Event     string `json:"event"`
+	Index     int    `json:"index,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	Requested int    `json:"requested,omitempty"`
+}
+
+type spoutCaptureSessionRead struct {
+	response spoutCaptureSessionResponse
+	err      error
+}
+
+type synchronizedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (buffer *synchronizedBuffer) Write(data []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.Write(data)
+}
+
+func (buffer *synchronizedBuffer) Bytes() []byte {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return append([]byte(nil), buffer.buffer.Bytes()...)
+}
+
+type spoutCaptureSession struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	responses <-chan spoutCaptureSessionRead
+	stderr    *synchronizedBuffer
+	outputDir string
+	logPath   string
+
+	waitOnce sync.Once
+	waitErr  error
+	finished bool
 }
 
 type SpoutFrameStats struct {
@@ -448,6 +496,361 @@ func spoutCaptureArgs(cfg AutoCaptureStreamConfig, outputPath string, timeout ti
 	return args
 }
 
+func startSpoutCaptureSession(ctx context.Context, cfg AutoCaptureStreamConfig, outputDir string, logPath string) (*spoutCaptureSession, error) {
+	helper, err := ResolveSpoutHelperPath(cfg.SpoutHelperPath)
+	if err != nil {
+		diagAutoCapture(logPath, "spout session helper missing: path=%q err=%v", cfg.SpoutHelperPath, err)
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	outputDir = filepath.Clean(strings.TrimSpace(outputDir))
+	if outputDir == "" || outputDir == "." {
+		return nil, fmt.Errorf("Spout sessionの出力フォルダが不正です")
+	}
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return nil, fmt.Errorf("Spout sessionの出力フォルダを作成できません: %w", err)
+	}
+
+	timeout := time.Duration(cfg.CaptureTimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	args := spoutCaptureSessionArgs(cfg, outputDir, timeout)
+	commandCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(commandCtx, helper, args...) // #nosec G204 -- local helper path from config or release folder.
+	hideSpoutHelperWindow(cmd)
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("Spout sessionの入力を準備できません: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		cancel()
+		return nil, fmt.Errorf("Spout sessionの出力を準備できません: %w", err)
+	}
+	stderr := &synchronizedBuffer{}
+	cmd.Stderr = stderr
+	session := &spoutCaptureSession{
+		ctx:       commandCtx,
+		cancel:    cancel,
+		cmd:       cmd,
+		stdin:     stdin,
+		stderr:    stderr,
+		outputDir: outputDir,
+		logPath:   logPath,
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		cancel()
+		return nil, fmt.Errorf("Spout sessionを開始できません: %w", err)
+	}
+	session.responses = scanSpoutCaptureSessionResponses(commandCtx, stdout)
+	diagAutoCapture(logPath, "spout session begin: helper=%q args=%q output_dir=%q sender=%q auto_select=%t timeout_ms=%d os=%s", helper, strings.Join(args, " "), outputDir, cfg.SpoutSenderName, cfg.SpoutAutoSelect, timeout.Milliseconds(), runtime.GOOS)
+
+	readyCtx, readyCancel := context.WithTimeout(commandCtx, timeout+5*time.Second)
+	defer readyCancel()
+	ready, err := session.readResponse(readyCtx)
+	if err != nil {
+		session.Abort()
+		return nil, fmt.Errorf("Spout sessionの準備完了を確認できません: %w%s", err, session.stderrSuffix())
+	}
+	if !ready.OK {
+		session.Abort()
+		return nil, fmt.Errorf("Spout sessionを開始できません: %s%s", spoutCaptureSessionMessage(ready), session.stderrSuffix())
+	}
+	if ready.Event != "ready" {
+		session.Abort()
+		return nil, fmt.Errorf("Spout sessionの最初の応答がreadyではありません: %q%s", ready.Event, session.stderrSuffix())
+	}
+	diagAutoCapture(logPath, "spout session ready: output_dir=%q sender=%q", outputDir, ready.SenderName)
+	return session, nil
+}
+
+func spoutCaptureSessionArgs(cfg AutoCaptureStreamConfig, outputDir string, timeout time.Duration) []string {
+	args := []string{"--capture-session", "--output-dir", outputDir, "--timeout-ms", fmt.Sprintf("%d", timeout.Milliseconds())}
+	if strings.TrimSpace(cfg.SpoutSenderName) != "" && !cfg.SpoutAutoSelect {
+		args = append(args, "--sender", cfg.SpoutSenderName)
+	}
+	debugDir := strings.TrimSpace(cfg.DebugRecordingDirectory)
+	if debugDir != "" {
+		frames := cfg.DebugFrameCount
+		if frames <= 0 {
+			frames = 8
+		}
+		if frames > 120 {
+			frames = 120
+		}
+		args = append(args, "--debug-dir", debugDir, "--debug-frames", fmt.Sprintf("%d", frames))
+	}
+	return args
+}
+
+func scanSpoutCaptureSessionResponses(ctx context.Context, reader io.Reader) <-chan spoutCaptureSessionRead {
+	responses := make(chan spoutCaptureSessionRead, 8)
+	go func() {
+		defer close(responses)
+		send := func(read spoutCaptureSessionRead) bool {
+			select {
+			case <-ctx.Done():
+				return false
+			case responses <- read:
+				return true
+			}
+		}
+		scanner := bufio.NewScanner(reader)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			line := append([]byte(nil), scanner.Bytes()...)
+			var response spoutCaptureSessionResponse
+			if err := json.Unmarshal(line, &response); err != nil {
+				send(spoutCaptureSessionRead{err: fmt.Errorf("Spout session応答JSONを解析できません: %w %s", err, trimCommandOutput(line))})
+				return
+			}
+			if !send(spoutCaptureSessionRead{response: response}) {
+				return
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			send(spoutCaptureSessionRead{err: fmt.Errorf("Spout session応答を読み取れません: %w", err)})
+			return
+		}
+		send(spoutCaptureSessionRead{err: io.EOF})
+	}()
+	return responses
+}
+
+func (session *spoutCaptureSession) readResponse(ctx context.Context) (spoutCaptureSessionResponse, error) {
+	if session == nil || session.responses == nil {
+		return spoutCaptureSessionResponse{}, fmt.Errorf("Spout sessionが初期化されていません")
+	}
+	if ctx == nil {
+		ctx = session.ctx
+	}
+	select {
+	case <-ctx.Done():
+		return spoutCaptureSessionResponse{}, ctx.Err()
+	case read, ok := <-session.responses:
+		if !ok {
+			return spoutCaptureSessionResponse{}, io.EOF
+		}
+		return read.response, read.err
+	}
+}
+
+func (session *spoutCaptureSession) Capture() (spoutCaptureSessionResponse, error) {
+	if session == nil || session.finished {
+		return spoutCaptureSessionResponse{}, fmt.Errorf("Spout sessionは終了しています")
+	}
+	if _, err := io.WriteString(session.stdin, "capture\n"); err != nil {
+		session.Abort()
+		return spoutCaptureSessionResponse{}, fmt.Errorf("Spout sessionへ撮影指示を送信できません: %w%s", err, session.stderrSuffix())
+	}
+	response, err := session.readResponse(session.ctx)
+	if err != nil {
+		session.Abort()
+		return response, fmt.Errorf("Spout sessionの撮影応答を受信できません: %w%s", err, session.stderrSuffix())
+	}
+	if response.Event != "captured" {
+		session.Abort()
+		return response, fmt.Errorf("Spout sessionの撮影応答種別が不正です: %q%s", response.Event, session.stderrSuffix())
+	}
+	if !response.OK {
+		diagAutoCapture(session.logPath, "spout session capture rejected: index=%d code=%q message=%q sender=%q frame=%d", response.Index, response.Code, response.Message, response.SenderName, response.Frame)
+		return response, fmt.Errorf("Spout取得に失敗しました: %s", spoutCaptureSessionMessage(response))
+	}
+	diagAutoCapture(session.logPath, "spout session captured: index=%d sender=%q width=%d height=%d frame=%d captured_at=%q", response.Index, response.SenderName, response.Width, response.Height, response.Frame, response.CapturedAt)
+	return response, nil
+}
+
+func (session *spoutCaptureSession) Finish() (map[int]SpoutCaptureResult, error) {
+	written := make(map[int]SpoutCaptureResult)
+	if session == nil || session.finished {
+		return written, fmt.Errorf("Spout sessionは終了しています")
+	}
+	if _, err := io.WriteString(session.stdin, "finish\n"); err != nil {
+		session.Abort()
+		return written, fmt.Errorf("Spout sessionへ終了指示を送信できません: %w%s", err, session.stderrSuffix())
+	}
+	_ = session.stdin.Close()
+
+	for {
+		response, err := session.readResponse(session.ctx)
+		if err != nil {
+			session.Abort()
+			return written, fmt.Errorf("Spout sessionの書き出し応答を受信できません: %w%s", err, session.stderrSuffix())
+		}
+		switch response.Event {
+		case "written":
+			if response.Index <= 0 {
+				session.Abort()
+				return written, fmt.Errorf("Spout sessionの書き出しindexが不正です: %d%s", response.Index, session.stderrSuffix())
+			}
+			written[response.Index] = response.SpoutCaptureResult
+			diagAutoCapture(session.logPath, "spout session frame written: index=%d output=%q sender=%q width=%d height=%d frame=%d captured_at=%q", response.Index, response.OutputPath, response.SenderName, response.Width, response.Height, response.Frame, response.CapturedAt)
+		case "complete":
+			session.finished = true
+			waitErr := session.wait()
+			if session.cancel != nil {
+				session.cancel()
+			}
+			if !response.OK {
+				return written, fmt.Errorf("Spout sessionの画像書き出しに失敗しました: %s%s", spoutCaptureSessionMessage(response), session.stderrSuffix())
+			}
+			if waitErr != nil {
+				return written, fmt.Errorf("Spout sessionが異常終了しました: %w%s", waitErr, session.stderrSuffix())
+			}
+			diagAutoCapture(session.logPath, "spout session complete: output_dir=%q count=%d requested=%d", session.outputDir, response.Count, response.Requested)
+			return written, nil
+		default:
+			session.Abort()
+			return written, fmt.Errorf("Spout sessionの書き出し応答種別が不正です: %q%s", response.Event, session.stderrSuffix())
+		}
+	}
+}
+
+func (session *spoutCaptureSession) Abort() {
+	if session == nil || session.finished {
+		return
+	}
+	session.finished = true
+	if session.stdin != nil {
+		_ = session.stdin.Close()
+	}
+	if session.cancel != nil {
+		session.cancel()
+	}
+	if session.cmd != nil && session.cmd.Process != nil {
+		_ = session.cmd.Process.Kill()
+	}
+	_ = session.wait()
+	diagAutoCapture(session.logPath, "spout session aborted: output_dir=%q", session.outputDir)
+}
+
+func (session *spoutCaptureSession) wait() error {
+	if session == nil || session.cmd == nil {
+		return nil
+	}
+	session.waitOnce.Do(func() {
+		session.waitErr = session.cmd.Wait()
+	})
+	return session.waitErr
+}
+
+func (session *spoutCaptureSession) stderrSuffix() string {
+	if session == nil || session.stderr == nil {
+		return ""
+	}
+	stderr := trimCommandOutput(session.stderr.Bytes())
+	if stderr == "" {
+		return ""
+	}
+	return " stderr: " + stderr
+}
+
+func spoutCaptureSessionMessage(response spoutCaptureSessionResponse) string {
+	message := strings.TrimSpace(response.Message)
+	if message != "" {
+		return message
+	}
+	if response.Code != "" {
+		return response.Code
+	}
+	return "Spout session helperが失敗を返しました。"
+}
+
+func installSpoutSessionFrame(outputDir string, index int, result SpoutCaptureResult, destination string) (SpoutCaptureResult, error) {
+	if index <= 0 {
+		return result, fmt.Errorf("Spout session frameのindexが不正です: %d", index)
+	}
+	if !result.OK {
+		message := strings.TrimSpace(result.Message)
+		if message == "" {
+			message = strings.TrimSpace(result.Code)
+		}
+		if message == "" {
+			message = "Spout session helperが画像を書き出せませんでした。"
+		}
+		return result, fmt.Errorf("Spout session frameの書き出しに失敗しました: %s", message)
+	}
+	outputDir = filepath.Clean(strings.TrimSpace(outputDir))
+	if outputDir == "" || outputDir == "." {
+		return result, fmt.Errorf("Spout session frameの出力フォルダが不正です")
+	}
+	expectedPath := filepath.Join(outputDir, fmt.Sprintf("frame-%04d.png", index))
+	expectedAbs, err := filepath.Abs(expectedPath)
+	if err != nil {
+		return result, fmt.Errorf("Spout session frameの保存元を解決できません: %w", err)
+	}
+	outputDirAbs, err := filepath.Abs(outputDir)
+	if err != nil {
+		return result, fmt.Errorf("Spout sessionの出力フォルダを解決できません: %w", err)
+	}
+	rel, err := filepath.Rel(outputDirAbs, expectedAbs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return result, fmt.Errorf("Spout session frameの保存元がsessionフォルダ外です")
+	}
+	if reported := strings.TrimSpace(result.OutputPath); reported != "" {
+		reportedAbs, err := filepath.Abs(filepath.Clean(reported))
+		if err != nil {
+			return result, fmt.Errorf("Spout session helperの出力パスを解決できません: %w", err)
+		}
+		pathsMatch := reportedAbs == expectedAbs
+		if runtime.GOOS == "windows" {
+			pathsMatch = strings.EqualFold(reportedAbs, expectedAbs)
+		}
+		if !pathsMatch {
+			return result, fmt.Errorf("Spout session helperが予期しない出力パスを返しました: %q", result.OutputPath)
+		}
+	}
+	info, err := os.Lstat(expectedAbs)
+	if err != nil {
+		return result, fmt.Errorf("Spout session frameを確認できません: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return result, fmt.Errorf("Spout session frameが通常ファイルではありません")
+	}
+	stats, err := validateCapturedImage(expectedAbs)
+	if err != nil {
+		kind, message := classifyCapturedImageValidationFailure(stats, err)
+		message = appendSpoutDebugLocation(message, result)
+		return result, fmt.Errorf("Spout取得に失敗しました (%s): %s", kind, message)
+	}
+	destination = filepath.Clean(strings.TrimSpace(destination))
+	if destination == "" || destination == "." {
+		return result, fmt.Errorf("Spout session frameの保存先が不正です")
+	}
+	destinationAbs, err := filepath.Abs(destination)
+	if err != nil {
+		return result, fmt.Errorf("Spout session frameの保存先を解決できません: %w", err)
+	}
+	samePath := destinationAbs == expectedAbs
+	if runtime.GOOS == "windows" {
+		samePath = strings.EqualFold(destinationAbs, expectedAbs)
+	}
+	if samePath {
+		return result, fmt.Errorf("Spout session frameの保存元と保存先が同じです")
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
+		return result, fmt.Errorf("取得画像の保存先を作成できません: %w", err)
+	}
+	data, err := os.ReadFile(expectedAbs)
+	if err != nil {
+		return result, err
+	}
+	if err := writeNewAutoCaptureFile(destination, data); err != nil {
+		return result, err
+	}
+	_ = os.Remove(expectedAbs)
+	result.OutputPath = destination
+	return result, nil
+}
+
 func appendSpoutDebugLocation(message string, result SpoutCaptureResult) string {
 	if strings.TrimSpace(result.DebugDir) == "" {
 		return message
@@ -651,4 +1054,22 @@ func trimCommandOutput(output []byte) string {
 		trimmed = trimmed[len(trimmed)-2000:]
 	}
 	return trimmed
+}
+
+// Never replace an existing photo, even with a constant filename template.
+func writeNewAutoCaptureFile(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateFileMode)
+	if err != nil {
+		return fmt.Errorf("自動撮影画像を新規保存できません（既存ファイルは上書きしません）: %w", err)
+	}
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(path)
+		if writeErr != nil {
+			return writeErr
+		}
+		return closeErr
+	}
+	return nil
 }

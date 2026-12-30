@@ -8,6 +8,9 @@ enable_testing()
 
 add_executable(spout-capture-logic-test capture_logic_test.cpp)
 target_include_directories(spout-capture-logic-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if (MSVC)
+  target_compile_options(spout-capture-logic-test PRIVATE /utf-8)
+endif()
 add_test(NAME spout-capture-logic-test COMMAND spout-capture-logic-test)
 
 if (WIN32)
@@ -51,6 +54,6 @@ if (WIN32)
   )
 
   if (MSVC)
-    target_compile_options(spout-capture PRIVATE /W4 /permissive-)
+    target_compile_options(spout-capture PRIVATE /utf-8 /W4 /permissive-)
   endif()
 endif()
