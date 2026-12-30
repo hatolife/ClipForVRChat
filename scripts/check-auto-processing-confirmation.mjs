@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-import fs from 'node:fs'
-import path from 'node:path'
+import { frontendSources } from './frontend-sources.mjs'
 
-const root = process.cwd()
-const frontendPath = path.join(root, 'src', 'frontend', 'src', 'main.js')
-const source = fs.readFileSync(frontendPath, 'utf8')
+const source = frontendSources().map((entry) => entry.source).join('\n')
 
 const problems = []
 
@@ -13,32 +10,32 @@ function requireSource(pattern, message) {
 }
 
 requireSource(
-  /if \(output\.uploadDiscord && autoPhoto\.enabled\) \{\s*const target = this\.effectiveWebhookURL\(autoPhoto\.webhookUrl, primaryWebhook\)\s*items\.push\(/s,
+  /if \(uploadEnabled\(config, 'photo'\) && autoPhoto\.enabled\) \{\s*const target = effectiveWebhookURL\(vm, autoPhoto\.webhookUrl, primary\)\s*items\.push\(/s,
   'autoPhoto confirmation must be created whenever Discord upload and auto photo are enabled'
 )
 
 requireSource(
-  /if \(output\.uploadDiscord && screenshot\.enabled\) \{\s*const target = this\.effectiveWebhookURL\(screenshot\.webhookUrl, primaryWebhook\)\s*items\.push\(/s,
+  /if \(uploadEnabled\(config, 'screenshot'\) && screenshot\.enabled\) \{\s*const target = effectiveWebhookURL\(vm, screenshot\.webhookUrl, primary\)\s*items\.push\(/s,
   'screenshot confirmation must be created whenever Discord upload and screenshot auto processing are enabled'
 )
 
 requireSource(
-  /autoProcessingWatchDirectoryWarning\(autoPhoto\.photoDirectory\)/,
+  /watchDirectoryWarning\(vm, autoPhoto\.photoDirectory\)/,
   'autoPhoto confirmation must include watch directory risk warning'
 )
 
 requireSource(
-  /autoProcessingWatchDirectoryWarning\(screenshot\.screenshotDirectory\)/,
+  /watchDirectoryWarning\(vm, screenshot\.screenshotDirectory\)/,
   'screenshot confirmation must include watch directory risk warning'
 )
 
 requireSource(
-  /v-model="state\.config\.autoPhoto\.photoDirectory"/,
+  /directoryPath: 'autoPhoto\.photoDirectory'/,
   'settings UI must expose autoPhoto.photoDirectory'
 )
 
 requireSource(
-  /v-model="state\.config\.screenshotAutoPost\.screenshotDirectory"/,
+  /directoryPath: 'screenshotAutoPost\.screenshotDirectory'/,
   'settings UI must expose screenshotAutoPost.screenshotDirectory'
 )
 
