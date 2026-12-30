@@ -20,6 +20,7 @@ ClipForVRChat は、VRChat で外部画像URLを使いやすくするための W
 - VRChatで撮影された写真を自動で検知してDiscordへ投稿
 - Win+Shift+Sで保存されたスクリーンショットを自動で検知してDiscordへ投稿
 - VRChat User CameraをOSCで操作し、Stream Camera(Spout)方式で自動撮影
+- 写真やカメラの映像を2〜7枠のコラージュに合成
 - VRChatから受信したOSCを他アプリ向けの別UDPポートへ転送
 
 ## 使い方
@@ -107,7 +108,7 @@ Stream方式はVRChat Stream CameraのSpout映像を内蔵の `spout-capture.exe
 
 `spout-capture.exe` と `SpoutLibrary.dll` は、VRChat Stream Cameraの実体であるSpout senderから映像フレームを受け取るために必要です。Spout/DirectX/OpenGL/DLLロードなどのWindowsネイティブ処理を本体プロセスに混ぜると、GPUやDLLまわりの失敗がアプリ全体のクラッシュにつながりやすくなります。そのためv0.1.8では、Spout受信だけを小さい別プロセスへ分離し、本体exeにはそのhelper一式を埋め込みます。本体はOSC制御、設定、保存後処理、履歴、Discord投稿を担当します。
 
-安全性を確認しやすいように、`spout-capture.exe` の役割は限定しています。利用可能なSpout senderの列挙、指定senderからの1フレーム受信、指定された保存先へのPNG書き込み、結果JSONの出力だけを行います。Discord Webhook URLや設定ファイルを読み取らず、画像や設定を外部へ送信するネットワーク通信も行いません。`SpoutLibrary.dll` はSpout2 SDKの実行時DLLで、`spout-capture.exe` がsender列挙とフレーム受信に使います。ヘルパーのソースは `tools/spout-capture/main.cpp`、ビルド設定は `tools/spout-capture/CMakeLists.txt` にあり、Spout2はBSD 2-Clause Licenseの `SpoutLibrary` を使用します。
+`spout-capture.exe` はSpoutの送信元を列挙し、静止画や連続したフレームを受信します。PNGと処理結果のJSONを出力するほか、コラージュではアプリ本体と映像を受け渡します。「Spout配信開始」を押すと、同じPCの別アプリが合成映像を受信できます。Discord Webhook URLや設定ファイルを読み取らず、画像や設定を外部へ送信するネットワーク通信も行いません。`SpoutLibrary.dll` はSpout2 SDKの実行時DLLで、`spout-capture.exe` がsender列挙とフレーム受信に使います。ヘルパーのソースは `tools/spout-capture/main.cpp`、ビルド設定は `tools/spout-capture/CMakeLists.txt` にあり、Spout2はBSD 2-Clause Licenseの `SpoutLibrary` を使用します。
 
 配布物を確認するときは、公式Releaseまたは公式配布元から通常利用者向けzipを取得してください。通常利用者向けzipには `ClipForVRChat.exe`、`ClipForVRChat-vX.Y.Z-windows-amd64.exe.asc`、`Release-signing-public-key.url`、`README.md`、`LICENSE`、`AvatarBeacon_v0.0.1.unitypackage` が入ります。Release buildでは、同梱する `AvatarBeacon_v0.0.1.unitypackage` をAvatarBeacon Releaseの `.asc` 署名と `release-signing@hato.life` の固定fingerprintで検証します。PGP署名まで確認する場合は、zip内の `ClipForVRChat.exe` と `.exe.asc` を検証してください。
 
@@ -124,6 +125,19 @@ AvatarBeaconが使えない環境では、フォールバックモードを使�
 AvatarBeacon は `avatar_osc` basis 確認用の汎用アバターギミックで、ClipForVRChat専用ではありません。AvatarBeaconの元ファイルは別リポジトリで管理し、ClipForVRChatの通常zipと分離版zipには当面 `AvatarBeacon_v0.0.1.unitypackage` を同梱します。Unityへimportすると `Assets/PoppoWorks/AvatarBeacon/...` が追加される形を想定しています。
 
 RC確認時の詳しい確認手順は、`docs/v0.1.8-stream-spout-verification.md`、`docs/v0.1.8-player-local-verification.md`、`docs/v0.1.8-embedded-metadata-verification.md` を参照してください。
+
+#### コラージュを作る
+
+「写真」で画像を選び「コラージュを作る」を押します。履歴が空でも画像の選択やドロップで追加できます。2〜7枠に分けてから、境界線の位置や傾き、各枠の拡大率と中心を調整し、「合成して出力」を押します。合成前に「自動化」で保存先とDiscordへの投稿設定を確認してください。
+
+「カメラ」→「コラージュ撮影」では、次の撮り方を選べます。
+
+- **順次撮影（1台）** は構図を順番に撮ります。同じ構図を複数枠に割り当てても撮影は1回です。「定期撮影に適用」で保存すると、次回から枠に指定した構図を使います。撮影の開始と停止はカメラ画面で操作します。「定期撮影の合成を編集」から「解除」を押すと通常の構図選択に戻ります。
+- **Spout** は複数の映像を組み合わせます。VRChatでOSCとSpoutを有効にし、Dollyを時間ベース、補間をLinear、イージングなし、複数視点ではストリーミングを「複数」にします。「映像確認」では画像の保存や投稿は行いません。5〜7視点の高速撮影では経路を2回に分けるため、前半と後半に時間差があります。
+
+**Dollyの準備や退避で、VRChatの現在の経路が置き換わります。** 残したい経路は先に保存してください。初回は「既存のDolly経路をバックアップ」がオンです。バックアップに失敗すると撮影を中止します。撮影時だけ起動する設定では、撮影後に経路と本体を退避し、飛行を解除します。応答が届かない項目は「未確認」と表示します。
+
+「画像」と「Spout」の合成画像には「手で入れた画像」の処理を、順次撮影と定期撮影には「自動撮影」の処理を適用します。「合成画像のみ投稿」は個別の写真のDiscord投稿を止めます。個別の写真はPCに残ります。
 
 ### 11. コマンドラインで確認する
 
