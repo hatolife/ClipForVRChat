@@ -65,7 +65,7 @@ func (p Processor) processFile(path string) Result {
 }
 
 func (p Processor) processImage(img image.Image, format string, sourcePath string, clipboardInput bool) Result {
-	result := Result{SourcePath: sourcePath, Name: filepath.Base(sourcePath)}
+	result := Result{SourcePath: sourcePath, Name: filepath.Base(sourcePath), Kind: p.Config.Source, TakenAt: imageTakenAt(sourcePath, clipboardInput)}
 	inputBounds := img.Bounds()
 	p.logf("process start source=%q format=%s clipboard=%t input=%dx%d qr_enabled=%t", sourcePath, format, clipboardInput, inputBounds.Dx(), inputBounds.Dy(), p.Config.Output.DetectQRCodeURLs)
 	if p.Config.Output.DetectQRCodeURLs {
@@ -73,7 +73,10 @@ func (p Processor) processImage(img image.Image, format string, sourcePath strin
 		result.QRURLs = qrResult.URLs
 		p.logf("qr result source=%q urls=%d details=%s", sourcePath, len(qrResult.URLs), strings.Join(qrResult.Diagnostics, " | "))
 	}
-	resized := ResizeToFit(img, p.Config.Image.MaxWidth, p.Config.Image.MaxHeight)
+	resized := img
+	if !p.Config.Image.SkipResize {
+		resized = ResizeToFit(img, p.Config.Image.MaxWidth, p.Config.Image.MaxHeight)
+	}
 	resizedBounds := resized.Bounds()
 	p.logf("resize result source=%q output=%dx%d", sourcePath, resizedBounds.Dx(), resizedBounds.Dy())
 	encoded, err := EncodeImage(resized, p.Config.Image.OutputFormat, p.Config.Image.JPEGQuality)
@@ -82,6 +85,7 @@ func (p Processor) processImage(img image.Image, format string, sourcePath strin
 		p.logf("encode error source=%q error=%q", sourcePath, result.Error)
 		return result
 	}
+	result.Width, result.Height, result.Bytes = resizedBounds.Dx(), resizedBounds.Dy(), int64(len(encoded.Data))
 
 	if thumb, err := ThumbnailDataURL(resized); err == nil {
 		result.Thumbnail = thumb

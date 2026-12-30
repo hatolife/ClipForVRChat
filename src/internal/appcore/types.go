@@ -35,6 +35,17 @@ type Result struct {
 	DiscordMessageID string   `json:"discordMessageId"`
 	DiscordWebhookID string   `json:"discordWebhookId"`
 	DiscordToken     string   `json:"-"`
+	Kind             string   `json:"kind,omitempty"`
+	TakenAt          string   `json:"takenAt,omitempty"`
+	WorldID          string   `json:"worldId,omitempty"`
+	WorldName        string   `json:"worldName,omitempty"`
+	WorldJoinedAt    string   `json:"worldJoinedAt,omitempty"`
+	Users            []string `json:"users,omitempty"`
+	ViewID           string   `json:"viewId,omitempty"`
+	ViewName         string   `json:"viewName,omitempty"`
+	Width            int      `json:"width,omitempty"`
+	Height           int      `json:"height,omitempty"`
+	Bytes            int64    `json:"bytes,omitempty"`
 }
 
 type ProgressEvent struct {

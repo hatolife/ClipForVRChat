@@ -113,7 +113,7 @@ func main() {
 	state.Config = cfg
 	state.SettingsBaselineConfig = nil
 	state.UnsavedSettingsDraft = false
-	results, err := appcore.Processor{Config: cfg}.ProcessPaths(args)
+	results, err := appcore.Processor{Config: cfg.ForSource(appcore.SourceManual)}.ProcessPaths(args)
 	if err != nil {
 		state.Mode = appcore.ModeError
 		state.Message = err.Error()
@@ -121,6 +121,7 @@ func main() {
 		return
 	}
 	copyErr := copySingleURLIfNeeded(cfg, results)
+	appcore.AnnotateResultsWithVRChatContext(cfg, results)
 	if history, err := appcore.AddResultsToHistory(appcore.HistoryPath(configPath), results); err == nil {
 		state.History = history
 	}
@@ -231,10 +232,11 @@ func runUI(configPath string, state appcore.UIState, instance *singleInstance) {
 	)
 	err := wails.Run(&options.App{
 		Title:  fmt.Sprintf("ClipForVRChat %s", appVersion()),
-		Width:  900,
-		Height: 640,
+		Width:  defaultWindowWidth,
+		Height: defaultWindowHeight,
 		AssetServer: &assetserver.Options{
-			Assets: assets,
+			Assets:  assets,
+			Handler: newPhotoHandler(configPath),
 		},
 		OnStartup:     app.startup,
 		OnDomReady:    app.domReady,

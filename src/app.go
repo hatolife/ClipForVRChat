@@ -58,6 +58,14 @@ type App struct {
 	configPath               string
 	state                    appcore.UIState
 	autoCancel               context.CancelFunc
+	photoWatcherCancel       context.CancelFunc
+	photoWatcherKey          string
+	watcherCtx               context.Context
+	oscLastReceivedAt        time.Time
+	autoCaptureScheduleKey   string
+	autoCaptureLiveConfig    *appcore.Config
+	autoCaptureProgress      autoCaptureProgress
+	windowBeforeMini         *windowPlacement
 	oscCancel                context.CancelFunc
 	oscReceiverHost          string
 	oscReceiverPort          int
@@ -266,6 +274,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) domReady(ctx context.Context) {
+	fitInitialWindowToScreen(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ctx = ctx
@@ -1268,6 +1277,8 @@ func (a *App) TestAutoCaptureView(viewID string) ([]appcore.Result, error) {
 	}
 	viewID = strings.TrimSpace(viewID)
 	found := false
+	// 保存済みの設定と配列を共有しているため、写しに対してON/OFFを変える。
+	cfg.AutoCapture.Views = append([]appcore.CameraViewConfig(nil), cfg.AutoCapture.Views...)
 	for i := range cfg.AutoCapture.Views {
 		if cfg.AutoCapture.Views[i].ID == viewID {
 			cfg.AutoCapture.Views[i].Enabled = true
@@ -1308,6 +1319,7 @@ func (a *App) TestAutoCaptureView(viewID string) ([]appcore.Result, error) {
 		return results, err
 	}
 	visible := autoCaptureVisibleResults(results)
+	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
 		if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
@@ -1335,7 +1347,7 @@ func (a *App) saveAutoCaptureConfigFromSettingsLocked(cfg appcore.Config) error 
 	a.state.SettingsBaselineConfig = nil
 	a.state.UnsavedSettingsDraft = false
 	a.restartCameraPoseReceiverLocked(cfg)
-	a.restartAutoPhotoWatcher(cfg)
+	a.applyWatcherConfigLocked(cfg)
 	a.logSettingsSavedConfigLocked(cfg)
 	return nil
 }
@@ -1408,6 +1420,7 @@ func (a *App) SaveConfigAndProcess(cfg appcore.Config, paths []string) (appcore.
 		return a.state, err
 	}
 	a.logProcessingStartLocked("save_config_and_process", cfg, len(paths))
+	cfg = cfg.ForSource(appcore.SourceManual)
 	results, err := appcore.Processor{Config: cfg}.ProcessPaths(paths)
 	if err != nil {
 		a.logUserActionLocked("process_error", err.Error())
@@ -1416,6 +1429,7 @@ func (a *App) SaveConfigAndProcess(cfg appcore.Config, paths []string) (appcore.
 		return a.state, nil
 	}
 	copyErr := copySingleURLIfNeeded(cfg, results)
+	appcore.AnnotateResultsWithVRChatContext(cfg, results)
 	if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); historyErr == nil {
 		a.state.History = history
 	}
@@ -1452,7 +1466,7 @@ func (a *App) ProcessToState(paths []string) (appcore.UIState, error) {
 		source = "clipboard"
 	}
 	a.logProcessingStartLocked(source, cfg, len(paths))
-	results, err := appcore.Processor{Config: cfg}.ProcessPathsWithProgress(paths, func(event appcore.ProgressEvent) {
+	results, err := appcore.Processor{Config: cfg.ForSource(appcore.SourceManual)}.ProcessPathsWithProgress(paths, func(event appcore.ProgressEvent) {
 		emitWailsEvent(a.ctx, "process:progress", event)
 	})
 	if err != nil {
@@ -1463,6 +1477,7 @@ func (a *App) ProcessToState(paths []string) (appcore.UIState, error) {
 		return a.state, nil
 	}
 	copyErr := copySingleURLIfNeeded(cfg, results)
+	appcore.AnnotateResultsWithVRChatContext(cfg, results)
 	if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); historyErr == nil {
 		a.state.History = history
 	}
@@ -1488,12 +1503,14 @@ func (a *App) Process(paths []string) ([]appcore.Result, error) {
 		return nil, err
 	}
 	a.logProcessingStartLocked("process_api", cfg, len(paths))
+	cfg = cfg.ForSource(appcore.SourceManual)
 	results, err := appcore.Processor{Config: cfg}.ProcessPaths(paths)
 	if err != nil {
 		a.logUserActionLocked("process_error", err.Error())
 		return nil, err
 	}
 	_ = copySingleURLIfNeeded(cfg, results)
+	appcore.AnnotateResultsWithVRChatContext(cfg, results)
 	_, _ = appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results)
 	a.logProcessingResultLocked("process_api", results, userVisibleResults(results), "")
 	return results, nil
@@ -1723,6 +1740,10 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 		a.autoCancel()
 		a.autoCancel = nil
 	}
+	a.photoWatcherCancel = nil
+	a.autoCaptureLiveConfig = nil
+	a.autoCaptureScheduleKey = autoCaptureScheduleKey(cfg)
+	a.setAutoCaptureProgressLocked(autoCaptureProgress{Phase: autoCapturePhaseStopped})
 	if a.ctx == nil || (!cfg.AutoPhoto.Enabled && !cfg.ScreenshotAutoPost.Enabled && !cfg.AutoCapture.Schedule.Enabled) {
 		appcore.AppendDiagnosticLog(
 			logPath,
@@ -1760,6 +1781,21 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	)
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.autoCancel = cancel
+	a.watcherCtx = ctx
+	a.startPhotoWatchersLocked(ctx, cfg)
+	if cfg.AutoCapture.Schedule.Enabled {
+		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler launch")
+		a.setAutoCaptureProgressLocked(autoCaptureProgress{Phase: autoCapturePhasePreparing})
+		go a.runAutoCaptureScheduler(ctx, cfg)
+	}
+}
+
+// startPhotoWatchersLocked は写真とスクリーンショットの監視だけを開始する。
+func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Config) {
+	logPath := appcore.DiagnosticLogPath(a.configPath)
+	ctx, cancel := context.WithCancel(parent)
+	a.photoWatcherCancel = cancel
+	a.photoWatcherKey = photoWatcherKey(cfg)
 	handler := func(event appcore.AutoPhotoEvent) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -1771,10 +1807,14 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 		}
 		if appcore.ResultHasUserVisibleWork(event.Result) && event.Result.Error == "" {
 			results := []appcore.Result{event.Result}
+			if err := copySingleURLIfNeeded(cfg.ForSource(event.Result.Kind), results); err != nil {
+				appcore.AppendDiagnosticLog(logPath, "auto-photo url copy failed: %v", err)
+			}
+			appcore.AnnotateResultsWithVRChatContext(cfg, results)
 			if history, err := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); err == nil {
 				a.state.History = history
-				event.Result = results[0]
 			}
+			event.Result = results[0]
 		}
 		if appcore.ResultHasUserVisibleWork(event.Result) {
 			a.state.Results = append([]appcore.Result{event.Result}, a.state.Results...)
@@ -1784,7 +1824,7 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	}
 	if cfg.AutoPhoto.Enabled {
 		watcher := appcore.AutoPhotoWatcher{
-			Config:             cfg,
+			Config:             cfg.ForSource(appcore.SourcePhoto),
 			Directory:          cfg.AutoPhoto.PhotoDirectory,
 			ExcludeDirectories: []string{cfg.AutoCapture.Output.Directory},
 			WebhookURL:         cfg.AutoPhoto.WebhookURL,
@@ -1796,17 +1836,13 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	}
 	if cfg.ScreenshotAutoPost.Enabled {
 		watcher := appcore.AutoPhotoWatcher{
-			Config:     cfg,
+			Config:     cfg.ForSource(appcore.SourceScreenshot),
 			Directory:  cfg.ScreenshotAutoPost.ScreenshotDirectory,
 			WebhookURL: cfg.ScreenshotAutoPost.WebhookURL,
 			Interval:   time.Duration(cfg.ScreenshotAutoPost.ScanIntervalSeconds) * time.Second,
 			Handler:    handler,
 		}
 		go watcher.Run(ctx)
-	}
-	if cfg.AutoCapture.Schedule.Enabled {
-		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler launch")
-		go a.runAutoCaptureScheduler(ctx, cfg)
 	}
 }
 
@@ -1822,7 +1858,9 @@ func (a *App) runAutoCaptureScheduler(ctx context.Context, cfg appcore.Config) {
 		ac.Schedule.CaptureIntervalSec,
 		ac.Schedule.MaxBatches,
 	)
+	defer a.finishAutoCaptureProgress(ctx)
 	if ac.Schedule.InitialDelaySec > 0 {
+		a.setAutoCaptureProgress(ctx, autoCaptureProgress{Phase: autoCapturePhasePreparing, NextAt: time.Now().Add(time.Duration(ac.Schedule.InitialDelaySec) * time.Second)})
 		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler initial_delay begin: seconds=%d", ac.Schedule.InitialDelaySec)
 		if !sleepWithContext(ctx, time.Duration(ac.Schedule.InitialDelaySec)*time.Second) {
 			appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler initial_delay cancelled: err=%v", ctx.Err())
@@ -1860,12 +1898,15 @@ func (a *App) runAutoCaptureScheduler(ctx context.Context, cfg appcore.Config) {
 	appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler overlap_policy: synchronous=true skip_if_previous_batch_running=%t", ac.Schedule.SkipIfPreviousBatchRunning)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	nextAt := time.Now().Add(interval)
 	for {
+		a.setAutoCaptureProgress(ctx, autoCaptureProgress{Phase: autoCapturePhaseWaiting, NextAt: nextAt})
 		select {
 		case <-ctx.Done():
 			appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler stop: reason=%q err=%v", "context_done", ctx.Err())
 			return
-		case <-ticker.C:
+		case tickedAt := <-ticker.C:
+			nextAt = tickedAt.Add(interval)
 			if ac.Schedule.MaxBatches > 0 && batches >= ac.Schedule.MaxBatches {
 				appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler stop: reason=%q batches=%d max_batches=%d", "max_batches", batches, ac.Schedule.MaxBatches)
 				return
@@ -2021,8 +2062,12 @@ func worldMetadataLogFields(world appcore.AutoCaptureVRChatMetadata) (string, st
 
 func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	logPath := appcore.DiagnosticLogPath(a.configPath)
-	cfg.DiagnosticLogPath = logPath
+	a.setAutoCaptureProgress(ctx, autoCaptureProgress{Phase: autoCapturePhaseCapturing})
 	a.mu.Lock()
+	if a.autoCaptureLiveConfig != nil {
+		cfg = *a.autoCaptureLiveConfig
+	}
+	cfg.DiagnosticLogPath = logPath
 	cfg, err := a.prepareAutoCaptureConfigForRunLocked(cfg)
 	if err != nil {
 		a.mu.Unlock()
@@ -2067,6 +2112,7 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch complete: results=%d errors=%d", len(results), errorCount)
 	visible := autoCaptureVisibleResults(results)
+	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
 		if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
@@ -2512,6 +2558,9 @@ func (a *App) recordOSCLogEventLocked(entry OSCLogEntry) {
 	if entry.Direction == "send" {
 		a.recordOSCSendLogEventLocked(entry)
 		return
+	}
+	if entry.Direction == "receive" && entry.Status != "invalid" {
+		a.oscLastReceivedAt = time.Now()
 	}
 	a.oscLogSeq++
 	entry.Seq = a.oscLogSeq

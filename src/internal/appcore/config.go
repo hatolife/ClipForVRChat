@@ -40,7 +40,9 @@ type Config struct {
 	AutoCapture        AutoCaptureConfig        `json:"autoCapture"`
 	ScreenshotAutoPost ScreenshotAutoPostConfig `json:"screenshotAutoPost"`
 	Update             UpdateConfig             `json:"update"`
+	Automation         AutomationConfig         `json:"automation"`
 	DiagnosticLogPath  string                   `json:"-"`
+	Source             string                   `json:"-"`
 }
 
 type ImageConfig struct {
@@ -52,6 +54,7 @@ type ImageConfig struct {
 	Overwrite       bool   `json:"overwrite"`
 	JPEGQuality     int    `json:"jpegQuality"`
 	OutputDirectory string `json:"outputDirectory"`
+	SkipResize      bool   `json:"-"`
 }
 
 type OutputConfig struct {
@@ -545,6 +548,7 @@ func (c *Config) Normalize() {
 		c.ScreenshotAutoPost.ScanIntervalSeconds = 3600
 	}
 	c.AutoCapture.Normalize()
+	c.normalizeAutomation()
 }
 
 func (c *AutoCaptureConfig) Normalize() {

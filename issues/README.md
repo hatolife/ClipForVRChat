@@ -47,6 +47,8 @@
 | 323 | [自動撮影中の設定保持・終了処理・定期撮影UI・待機時間調整を改善する](323-improve-autocapture-interaction-and-timing.md) | 要確認 | `v0.1.8-rc6` | 設定保持、Camera Lock/Flying解除、定期撮影UI移動、ms待機設定、構図ごとの最新basis反映を行う。 |
 | 324 | [設定画面を縦ナビゲーションとカテゴリ別ペインへ再設計する](324-redesign-settings-with-vertical-navigation.md) | 要確認 | `v0.1.8-rc6` | 横タブを左の縦ナビゲーションへ変え、縮小・投稿・撮影と補助設定を整理する。 |
 | 325 | [v0.1.8-rc6を公開して実機確認可能にする](325-release-v0.1.8-rc6.md) | 要対応 | `v0.1.8-rc6` | Release Notesと対象Issueを更新し、prereleaseと3種類の配布Assetを作成・確認する。 |
+| 327 | [GUIをシンプルでモダンなデザインへ刷新する](327-refresh-gui-design.md) | 要確認 | 未定 | 左サイドバー、余白の少ないレイアウト、統一配色、ライト/ダーク追従、既定ウィンドウ拡大へ刷新する。Windows実機確認待ち。 |
+| 329 | [採用したUI再設計案を実アプリへ実装する](329-implement-adopted-ui-redesign.md) | 要確認 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を実装する。 |
 
 ## 状態の意味
 

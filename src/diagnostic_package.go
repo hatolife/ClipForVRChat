@@ -284,6 +284,9 @@ func prepareDiagnosticDataDirectory(configPath string, cfg appcore.Config, dataD
 		}
 		hash, _ := fileSHA256(path)
 		manifest.Files = append(manifest.Files, diagnosticPackageFile{Name: name, Path: redactor.Redact(path), SHA256: hash, Size: info.Size()})
+		if name == "history.json" {
+			return addHistoryWithoutUsersToDirectory(dataDir, name, path, redactor)
+		}
 		if isDiagnosticTextFile(name) {
 			return addRedactedTextFileToDirectory(dataDir, name, path, redactor)
 		}
@@ -393,6 +396,29 @@ func copyFileToDirectory(baseDir string, name string, path string) error {
 		return fmt.Errorf("%s を書き込めません: %w", name, err)
 	}
 	return nil
+}
+
+// addHistoryWithoutUsersToDirectory は同席者の表示名を除いた履歴を追加する。
+func addHistoryWithoutUsersToDirectory(baseDir string, name string, path string, redactor diagnosticPathRedactor) error {
+	data, err := os.ReadFile(path) // #nosec G304 -- history path is an app-owned file.
+	if err != nil {
+		return err
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return writePrivateFileInDirectory(baseDir, name, []byte("[]\n"))
+	}
+	for _, entry := range entries {
+		if users, ok := entry["users"].([]any); ok {
+			entry["userCount"] = len(users)
+			delete(entry, "users")
+		}
+	}
+	cleaned, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writePrivateFileInDirectory(baseDir, name, []byte(redactor.Redact(string(cleaned))))
 }
 
 func addRedactedTextFileToDirectory(baseDir string, name string, path string, redactor diagnosticPathRedactor) error {

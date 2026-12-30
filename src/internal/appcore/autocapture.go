@@ -1221,6 +1221,20 @@ func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID st
 	logPath := r.Config.DiagnosticLogPath
 	resolvedPose, err := ResolveCameraViewPose(cfg, view)
 	metadataWarnings := []string{}
+	actions := r.Config.ForSource(SourceAutoCapture)
+	capturedPath := photoPath
+	if !actions.Image.SkipResize {
+		reducedPath, resizeErr := resizeAutoCaptureImage(actions, photoPath)
+		if resizeErr != nil {
+			metadataWarnings = append(metadataWarnings, "縮小できなかったため、元の大きさのまま使いました: "+resizeErr.Error())
+			diagAutoCapture(logPath, "resize warning: image=%q err=%v", photoPath, resizeErr)
+		} else {
+			photoPath = reducedPath
+			if photoPath != capturedPath {
+				r.reserveSourcePath(photoPath)
+			}
+		}
+	}
 	if cfg.Output.WriteEXIF {
 		metadata := BuildAutoCaptureEmbeddedMetadata(cfg, batchID, shotID, view, discordUsers, confidence, streamInfo)
 		if err == nil {
@@ -1269,11 +1283,22 @@ func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID st
 	} else {
 		diagAutoCapture(logPath, "sidecar write skipped: disabled image=%q", photoPath)
 	}
-	result := Result{SourcePath: photoPath, OutputPath: photoPath, Name: filepath.Base(photoPath), Warnings: metadataWarnings}
-	if thumb, err := thumbnailDataURLForImageFile(photoPath); err != nil {
+	result := Result{SourcePath: capturedPath, OutputPath: photoPath, Name: filepath.Base(photoPath), Warnings: metadataWarnings, Kind: SourceAutoCapture, TakenAt: time.Now().Format(time.RFC3339), ViewID: view.ID, ViewName: view.Name}
+	if info, err := os.Stat(photoPath); err == nil {
+		result.Bytes = info.Size()
+	}
+	if img, _, err := DecodeImageFile(photoPath); err != nil {
 		diagAutoCapture(logPath, "thumbnail generation warning: image=%q err=%v", photoPath, err)
 	} else {
-		result.Thumbnail = thumb
+		result.Width, result.Height = img.Bounds().Dx(), img.Bounds().Dy()
+		if thumb, err := ThumbnailDataURL(img); err != nil {
+			diagAutoCapture(logPath, "thumbnail generation warning: image=%q err=%v", photoPath, err)
+		} else {
+			result.Thumbnail = thumb
+		}
+		if actions.Output.DetectQRCodeURLs {
+			result.QRURLs = DetectQRCodeURLsWithDiagnostics(img).URLs
+		}
 	}
 	if autoCaptureDiscordUploadEnabled(r.Config) {
 		webhook := cfg.Discord.WebhookURL
@@ -1282,6 +1307,9 @@ func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID st
 		}
 		diagAutoCapture(logPath, "discord upload begin: image=%q webhook_configured=%t users=%d", photoPath, strings.TrimSpace(webhook) != "", len(discordUsers))
 		content := autoCaptureDiscordContent(cfg, view, discordUsers)
+		if qr := qrDiscordContent(result.QRURLs); qr != "" {
+			content += "\n" + qr
+		}
 		var uploaded DiscordUpload
 		var err error
 		if cfg.Discord.IncludeImages {
@@ -1301,14 +1329,6 @@ func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID st
 		result.DiscordToken = uploaded.Token
 	}
 	return result
-}
-
-func thumbnailDataURLForImageFile(path string) (string, error) {
-	img, _, err := DecodeImageFile(path)
-	if err != nil {
-		return "", err
-	}
-	return ThumbnailDataURL(img)
 }
 
 func autoCaptureDiscordUploadEnabled(cfg Config) bool {

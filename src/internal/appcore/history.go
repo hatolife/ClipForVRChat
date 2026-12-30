@@ -30,6 +30,17 @@ type HistoryEntry struct {
 	ClearedAt        string   `json:"clearedAt,omitempty"`
 	DeletedAt        string   `json:"deletedAt,omitempty"`
 	LocalDeletedAt   string   `json:"localDeletedAt,omitempty"`
+	Kind             string   `json:"kind,omitempty"`
+	TakenAt          string   `json:"takenAt,omitempty"`
+	WorldID          string   `json:"worldId,omitempty"`
+	WorldName        string   `json:"worldName,omitempty"`
+	WorldJoinedAt    string   `json:"worldJoinedAt,omitempty"`
+	Users            []string `json:"users,omitempty"`
+	ViewID           string   `json:"viewId,omitempty"`
+	ViewName         string   `json:"viewName,omitempty"`
+	Width            int      `json:"width,omitempty"`
+	Height           int      `json:"height,omitempty"`
+	Bytes            int64    `json:"bytes,omitempty"`
 }
 
 func HistoryPath(configPath string) string {
@@ -93,6 +104,18 @@ func AddResultsToHistory(path string, results []Result) ([]HistoryEntry, error) 
 			OutputPath: results[i].OutputPath,
 			QRURLs:     results[i].QRURLs,
 			CreatedAt:  now,
+
+			Kind:          results[i].Kind,
+			TakenAt:       results[i].TakenAt,
+			WorldID:       results[i].WorldID,
+			WorldName:     results[i].WorldName,
+			WorldJoinedAt: results[i].WorldJoinedAt,
+			Users:         results[i].Users,
+			ViewID:        results[i].ViewID,
+			ViewName:      results[i].ViewName,
+			Width:         results[i].Width,
+			Height:        results[i].Height,
+			Bytes:         results[i].Bytes,
 		}
 		if trustedDiscordURL {
 			entry.URL = results[i].URL

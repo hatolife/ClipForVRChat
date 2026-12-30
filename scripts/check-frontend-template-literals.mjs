@@ -1,36 +1,20 @@
 #!/usr/bin/env node
-import fs from 'node:fs'
-import path from 'node:path'
+import { frontendSources, vueTemplates } from './frontend-sources.mjs'
 
-const root = process.cwd()
-const frontendPath = path.join(root, 'src', 'frontend', 'src', 'main.js')
-const source = fs.readFileSync(frontendPath, 'utf8')
-const lines = source.split(/\r?\n/)
-
-let inTemplate = false
-let startLine = 0
 const problems = []
+let count = 0
 
-for (let i = 0; i < lines.length; i += 1) {
-  const line = lines[i]
-  if (!inTemplate && line.includes('template: `')) {
-    inTemplate = true
-    startLine = i + 1
-    continue
-  }
-  if (!inTemplate) continue
-  if (/^\s*`\s*,?\s*$/.test(line)) {
-    inTemplate = false
-    continue
-  }
-  if (line.includes('`')) {
-    problems.push(`${frontendPath}:${i + 1}: raw backtick inside Vue template literal started at line ${startLine}`)
+for (const { file, source } of frontendSources()) {
+  for (const template of vueTemplates(source)) {
+    count += 1
+    if (!template.closed) problems.push(`${file}:${template.startLine}: Vue template literal was not closed`)
+    template.lines.forEach((line, index) => {
+      if (line.includes('`')) problems.push(`${file}:${template.startLine + index + 1}: raw backtick inside Vue template literal started at line ${template.startLine}`)
+    })
   }
 }
 
-if (inTemplate) {
-  problems.push(`${frontendPath}:${startLine}: Vue template literal was not closed`)
-}
+if (count === 0) problems.push('Vue template literal was not found')
 
 if (problems.length > 0) {
   console.error(problems.join('\n'))
@@ -38,4 +22,4 @@ if (problems.length > 0) {
   process.exit(1)
 }
 
-console.log('Frontend template literal check OK')
+console.log(`Frontend template literal check OK: ${count} templates`)

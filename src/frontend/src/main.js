@@ -3,8 +3,18 @@ import './style.css'
 import { resumeAfterAutoPostConfirmation } from './settingsConfirmationFlow.js'
 import { modeAfterAutoCaptureResult } from './autoCaptureUiFlow.js'
 import { autoCaptureSettingsCategory, settingsNavigation } from './settingsNavigation.js'
-
-const api = window.go?.main?.App
+import { buildAutoPostConfirmationItems } from './autoPostConfirmationDiffPatch.js'
+import { api } from './appApi.js'
+import { missingWebhookSources } from './automationRules.js'
+import { AutomationPanel } from './automationPanel.js'
+import { CameraPreview } from './cameraPreview.js'
+import { CameraScreen } from './cameraScreen.js'
+import { CaptureProgress } from './captureProgress.js'
+import { ConnectionScreen } from './connectionScreen.js'
+import { AppIcon } from './icons.js'
+import { MiniWindow } from './miniWindow.js'
+import { PhotoScreen } from './photoScreen.js'
+import { workspace } from './workspace.js'
 
 function startupErrorMessage(error) {
   if (!error) return ''
@@ -38,6 +48,10 @@ window.addEventListener('unhandledrejection', (event) => {
 })
 
 const vueApp = createApp({
+  mixins: [workspace],
+  provide() {
+    return { app: this }
+  },
   data() {
     return {
       info: { name: 'ClipForVRChat', version: 'dev', github: 'https://github.com/hatolife/ClipForVRChat' },
@@ -57,25 +71,20 @@ const vueApp = createApp({
       view: 'main',
       processing: false,
       dragging: false,
-      selectedHistoryIds: [],
-      lastSelectedHistoryIndex: -1,
+      question: null,
       toast: '',
       saving: false,
       saved: false,
       error: '',
       settingsBaseline: '',
-      settingsTab: 'feature',
+      settingsTab: 'autoCapture',
       pendingSettingsLeave: null,
       autoCaptureDetailView: '',
+      autoCaptureListScrollTop: 0,
       pendingAutoPostConfirmation: null,
       pendingSensitiveSettingsConfirmation: null,
       autoCaptureHelpExpanded: false,
       pendingDropPaths: [],
-      historyDragSelecting: false,
-      historySelectionAdditive: false,
-      historyDragStart: { x: 0, y: 0 },
-      historyDragCurrent: { x: 0, y: 0 },
-      historyDragBaseIds: [],
       diagnosticGenerating: false,
       autoCaptureTestResults: {},
       spoutStatus: null,
@@ -87,9 +96,6 @@ const vueApp = createApp({
       oscLogEntries: [],
       oscSendLogEntries: [],
       oscLogFilter: '',
-      avatarBeaconOSCExcludeRegex: '',
-      oscLogUnsubscribe: null,
-      oscSendLogUnsubscribe: null,
       debugOSCInput: '/chatbox/input test',
       debugOSCSending: false,
       debugOSCResult: null,
@@ -101,45 +107,11 @@ const vueApp = createApp({
     }
   },
   computed: {
-    hasResults() {
-      return this.state.results && this.state.results.length > 0
-    },
     appLicenses() {
       return (this.licenses || []).filter((license) => license.group !== 'avatarBeacon')
     },
     avatarBeaconLicenses() {
       return (this.licenses || []).filter((license) => license.group === 'avatarBeacon')
-    },
-    visibleHistory() {
-      return (this.state.history || []).filter((item) => !item.cleared)
-    },
-    resultItems() {
-      if (this.hasResults) return this.state.results
-      return this.visibleHistory.map((item) => ({
-        ...item,
-        historyId: item.id,
-        processing: false,
-        fromHistory: true
-      }))
-    },
-    hasResultItems() {
-      return this.resultItems.length > 0
-    },
-    hasAnyHistory() {
-      return (this.state.history || []).length > 0
-    },
-    selectedHistoryEntries() {
-      const selected = new Set(this.selectedHistoryIds)
-      return (this.state.history || []).filter((item) => selected.has(item.id))
-    },
-    hasDiscordDeletableSelection() {
-      return this.selectedHistoryEntries.some((item) => this.canDeleteHistoryDiscord(item))
-    },
-    hasLocalDeletableSelection() {
-      return this.selectedHistoryEntries.some((item) => this.canDeleteHistoryLocal(item))
-    },
-    hasHistoryDeletableSelection() {
-      return this.selectedHistoryEntries.some((item) => !item.pinned)
     },
     isSettings() {
       return this.state.mode === 'settings'
@@ -147,31 +119,16 @@ const vueApp = createApp({
     isError() {
       return this.state.mode === 'error'
     },
-    isJpegOutput() {
-      return this.state.config?.image?.outputFormat === 'jpg'
-    },
-    usesEncodedImageOutput() {
-      const output = this.state.config?.output || {}
-      return Boolean(output.saveLocal || output.uploadDiscord)
-    },
     processedCount() {
       return (this.state.results || []).filter((item) => !item.processing).length
     },
     totalProcessingCount() {
       return (this.state.results || []).length
     },
-    overallProgress() {
-      if (!this.processing || !this.totalProcessingCount) return 0
-      return Math.round((this.processedCount / this.totalProcessingCount) * 100)
-    },
     outputExample() {
       const suffix = this.state.config?.image?.suffix || '_2048'
       const ext = this.state.config?.image?.outputFormat === 'jpg' ? 'jpg' : 'png'
       return `image.png -> image${suffix}.${ext}`
-    },
-    activeView() {
-      if (this.isSettings) return 'settings'
-      return this.view
     },
     isAutoCaptureDetailActive() {
       return this.isSettings && this.settingsTab === 'autoCapture' && Boolean(this.autoCaptureDetailView)
@@ -211,19 +168,6 @@ const vueApp = createApp({
         labels.add(this.settingLabelForPath(path))
       }
       return [...labels].filter(Boolean).slice(0, 24)
-    },
-    historySelectionRectStyle() {
-      if (!this.historyDragSelecting) return {}
-      const left = Math.min(this.historyDragStart.x, this.historyDragCurrent.x)
-      const top = Math.min(this.historyDragStart.y, this.historyDragCurrent.y)
-      const width = Math.abs(this.historyDragCurrent.x - this.historyDragStart.x)
-      const height = Math.abs(this.historyDragCurrent.y - this.historyDragStart.y)
-      return {
-        left: `${left}px`,
-        top: `${top}px`,
-        width: `${width}px`,
-        height: `${height}px`
-      }
     },
     updateSettings() {
       return this.state.config?.update || { checkEnabled: true, notificationEnabled: true }
@@ -334,8 +278,21 @@ const vueApp = createApp({
     enabledAutoCaptureViewCount() {
       return this.autoCaptureViews.filter((view) => view.enabled).length
     },
+    settingsTabLabel() {
+      return this.settingsTabs.find((tab) => tab.id === this.settingsTab)?.label || '設定'
+    },
     settingsTabs() {
-      return settingsNavigation
+      return settingsNavigation.filter((tab) => tab.id !== 'automation' || this.includeAutomationSettings)
+    },
+    modes() {
+      return [
+        { id: 'main', label: '写真', title: '処理した画像と撮った写真を見る' },
+        { id: 'camera', label: 'カメラ', title: '構図を決めて自動で撮影する' },
+        { id: 'automation', label: '自動化', title: '届いた画像をどう扱うか決める' }
+      ]
+    },
+    dialogOpen() {
+      return Boolean(this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
     },
     shouldShowUpdateBanner() {
       return Boolean(
@@ -345,55 +302,10 @@ const vueApp = createApp({
       )
     },
     shouldShowDiscordWebhookWarning() {
-      return this.shouldWarnMissingPrimaryWebhook()
+      return this.webhookMissingSources.length > 0
     },
     autoPostConfirmationItems() {
-      const config = this.state.config || {}
-      const items = []
-      let baseline = null
-      try {
-        baseline = JSON.parse(this.settingsBaseline || '{}')
-      } catch {
-        baseline = null
-      }
-      if (!baseline || this.serializeSettings(baseline) === this.serializeSettings(config)) return items
-      const autoPhoto = config.autoPhoto || {}
-      const screenshot = config.screenshotAutoPost || {}
-      const autoCapture = config.autoCapture || {}
-      const autoCaptureSchedule = autoCapture.schedule || {}
-      const autoCaptureDiscord = autoCapture.discord || {}
-      const output = config.output || {}
-      const discord = config.discord || {}
-      const primaryWebhook = String(discord.webhookUrl || '').trim()
-      if (output.uploadDiscord && autoPhoto.enabled && this.autoPostConfirmationTargetChanged(baseline, config, 'autoPhoto', ['enabled', 'photoDirectory'], 'webhookUrl', true)) {
-        const target = this.effectiveWebhookURL(autoPhoto.webhookUrl, primaryWebhook)
-        items.push({
-          label: 'VRChat写真自動処理',
-          detail: `監視フォルダ: ${autoPhoto.photoDirectory || '(未設定)'}`,
-          discord: target ? `Discord投稿: ON / 送信先: ${this.maskWebhook(target)}` : 'Discord投稿: ON / 送信先: 未設定',
-          warning: this.autoProcessingWatchDirectoryWarning(autoPhoto.photoDirectory)
-        })
-      }
-      if (output.uploadDiscord && screenshot.enabled && this.autoPostConfirmationTargetChanged(baseline, config, 'screenshotAutoPost', ['enabled', 'screenshotDirectory'], 'webhookUrl', true)) {
-        const target = this.effectiveWebhookURL(screenshot.webhookUrl, primaryWebhook)
-        items.push({
-          label: 'スクリーンショット自動処理',
-          detail: `監視フォルダ: ${screenshot.screenshotDirectory || '(未設定)'}`,
-          discord: target ? `Discord投稿: ON / 送信先: ${this.maskWebhook(target)}` : 'Discord投稿: ON / 送信先: 未設定',
-          warning: this.autoProcessingWatchDirectoryWarning(screenshot.screenshotDirectory)
-        })
-      }
-      if (autoCaptureSchedule.enabled && autoCaptureDiscord.enabled) {
-        const target = this.effectiveWebhookURL(autoCaptureDiscord.webhookUrl, primaryWebhook)
-        if (!target && this.autoPostConfirmationTargetChanged(baseline, config, 'autoCapture', ['schedule.enabled', 'discord.enabled', 'output.directory'], 'discord.webhookUrl', false)) {
-          items.push({
-            label: '自動撮影',
-            detail: `保存先: ${autoCapture.output?.directory || '(未設定)'}`,
-            discord: 'Discord投稿: ON / 送信先: 未設定'
-          })
-        }
-      }
-      return items
+      return buildAutoPostConfirmationItems(this)
     },
     shouldConfirmAutoPostSettings() {
       return this.autoPostConfirmationItems.length > 0
@@ -420,30 +332,6 @@ const vueApp = createApp({
       } catch (err) {
         return String(err.message || err)
       }
-    },
-    filteredOSCLogEntries() {
-      const entries = this.oscLogEntries || []
-      const query = String(this.oscLogFilter || '').trim()
-      if (!query) return entries
-      let re
-      try {
-        re = new RegExp(query)
-      } catch {
-        return []
-      }
-      return entries.filter((entry) => re.test(this.formatOSCLogLine(entry)))
-    },
-    filteredOSCSendLogEntries() {
-      const entries = this.oscSendLogEntries || []
-      const query = String(this.oscLogFilter || '').trim()
-      if (!query) return entries
-      let re
-      try {
-        re = new RegExp(query)
-      } catch {
-        return []
-      }
-      return entries.filter((entry) => re.test(this.formatOSCLogLine(entry)))
     }
   },
   watch: {
@@ -464,10 +352,12 @@ const vueApp = createApp({
       this.info = await api.GetAppInfo()
       this.setStartupStatus('初期状態を取得しています。')
       this.state = await api.GetInitialState()
-      await this.refreshAvatarBeaconOSCExcludeRegex()
       await this.refreshStartupShortcutStatus()
       if (this.isSettings) {
+        // 初回起動や下書きの復元では、画像の扱いも同じ下書きの中で確認できるようにする。
+        this.includeAutomationSettings = true
         this.rememberSettingsBaseline()
+        this.syncSettingsTabRuntime()
       }
       this.setStartupStatus('ライセンス情報を取得しています。')
       this.licenses = await api.GetOSSLicenses()
@@ -498,7 +388,7 @@ const vueApp = createApp({
       window.addEventListener('dragover', this.showDropOverlay)
       window.addEventListener('dragleave', this.hideDropOverlay)
       window.addEventListener('drop', this.handleWindowDrop)
-      window.addEventListener('keydown', this.handleKeyDown)
+      await this.startWorkspace()
       this.setStartupStatus('起動後の状態確認を開始しています。')
       void this.checkForUpdate()
       void this.refreshAvatarOSCBasisStatus(true)
@@ -524,9 +414,6 @@ const vueApp = createApp({
       this.settingsCloseUnsubscribe()
       this.settingsCloseUnsubscribe = null
     }
-    window.removeEventListener('keydown', this.handleKeyDown)
-    window.removeEventListener('mousemove', this.updateHistoryDragSelect)
-    window.removeEventListener('mouseup', this.finishHistoryDragSelect)
   },
   methods: {
     setStartupStatus(message) {
@@ -543,11 +430,6 @@ const vueApp = createApp({
         this.logUserAction('screen_transition', `${this.view}->${view}${detail ? ` ${detail}` : ''}`)
       }
       this.view = view
-    },
-    handleKeyDown(event) {
-      if (this.view !== 'history' || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return
-      event.preventDefault()
-      this.selectAllHistory()
     },
     showDropOverlay(event) {
       event.preventDefault()
@@ -594,17 +476,19 @@ const vueApp = createApp({
     },
     buildSensitiveSettingsConfirmationItems(before, after) {
       const definitions = [
-        { path: 'output.uploadDiscord', purpose: '通常処理のDiscord投稿', label: 'Discord投稿', tab: 'webhook' },
-        { path: 'discord.webhookUrl', purpose: '通常処理のDiscord投稿', label: '通常投稿用Webhook URL', tab: 'webhook' },
-        { path: 'autoPhoto.enabled', purpose: 'VRChat写真自動処理', label: '自動処理', tab: 'feature' },
-        { path: 'autoPhoto.photoDirectory', purpose: 'VRChat写真自動処理', label: '監視フォルダ', tab: 'feature' },
-        { path: 'autoPhoto.webhookUrl', purpose: 'VRChat写真自動処理', label: '専用Webhook URL', tab: 'webhook' },
-        { path: 'screenshotAutoPost.enabled', purpose: 'スクリーンショット自動処理', label: '自動処理', tab: 'feature' },
-        { path: 'screenshotAutoPost.screenshotDirectory', purpose: 'スクリーンショット自動処理', label: '監視フォルダ', tab: 'feature' },
-        { path: 'screenshotAutoPost.webhookUrl', purpose: 'スクリーンショット自動処理', label: '専用Webhook URL', tab: 'webhook' },
-        { path: 'autoCapture.schedule.enabled', purpose: '自動定期撮影', label: '自動定期撮影', tab: 'feature' },
+        { path: 'output.uploadDiscord', purpose: '通常処理のDiscord投稿', label: 'Discord投稿', tab: 'automation' },
+        { path: 'discord.webhookUrl', purpose: '通常処理のDiscord投稿', label: '通常投稿用Webhook URL', tab: 'automation' },
+        { path: 'automation.photo.uploadDiscord', purpose: 'VRChat写真自動処理', label: 'Discord投稿', tab: 'automation' },
+        { path: 'automation.screenshot.uploadDiscord', purpose: 'スクリーンショット自動処理', label: 'Discord投稿', tab: 'automation' },
+        { path: 'autoPhoto.enabled', purpose: 'VRChat写真自動処理', label: '自動処理', tab: 'automation' },
+        { path: 'autoPhoto.photoDirectory', purpose: 'VRChat写真自動処理', label: '監視フォルダ', tab: 'automation' },
+        { path: 'autoPhoto.webhookUrl', purpose: 'VRChat写真自動処理', label: '専用Webhook URL', tab: 'automation' },
+        { path: 'screenshotAutoPost.enabled', purpose: 'スクリーンショット自動処理', label: '自動処理', tab: 'automation' },
+        { path: 'screenshotAutoPost.screenshotDirectory', purpose: 'スクリーンショット自動処理', label: '監視フォルダ', tab: 'automation' },
+        { path: 'screenshotAutoPost.webhookUrl', purpose: 'スクリーンショット自動処理', label: '専用Webhook URL', tab: 'automation' },
+        { path: 'autoCapture.schedule.enabled', purpose: '自動定期撮影', label: '自動定期撮影', tab: 'autoCapture' },
         { path: 'autoCapture.discord.enabled', purpose: '自動撮影Discord投稿', label: 'Discord自動投稿', tab: 'autoCapture', detail: 'metadata' },
-        { path: 'autoCapture.discord.webhookUrl', purpose: '自動撮影Discord投稿', label: '専用Webhook URL', tab: 'webhook' }
+        { path: 'autoCapture.discord.webhookUrl', purpose: '自動撮影Discord投稿', label: '専用Webhook URL', tab: 'automation' }
       ]
       const items = []
       for (const definition of definitions) {
@@ -652,6 +536,7 @@ const vueApp = createApp({
       if (path.startsWith('image.')) return '画像変換'
       if (path.startsWith('output.uploadDiscord') || path.startsWith('discord.')) return 'Discord投稿'
       if (path.startsWith('output.saveLocal') || path.startsWith('output.local') || path.startsWith('output.detectQrCodeUrls')) return '処理結果'
+      if (path.startsWith('automation.')) return '画像の扱い'
       if (path.startsWith('autoPhoto.')) return 'VRChat写真自動処理'
       if (path.startsWith('screenshotAutoPost.')) return 'スクリーンショット自動処理'
       if (path.startsWith('update.')) return 'その他 更新確認'
@@ -687,10 +572,8 @@ const vueApp = createApp({
     },
     settingTabChanged(tabId) {
       const prefixesByTab = {
-        feature: ['autoPhoto.', 'screenshotAutoPost.', 'output.saveLocal', 'output.detectQrCodeUrls'],
+        automation: ['image.', 'output.', 'discord.', 'autoPhoto.', 'screenshotAutoPost.', 'automation.'],
         osc: ['autoCapture.osc.', 'autoCapture.playerLocal.'],
-        process: ['image.', 'output.local', 'output.saveLocal', 'output.detectQrCodeUrls'],
-        webhook: ['discord.', 'output.uploadDiscord', 'output.copySingleUrlToClipboard', 'autoPhoto.webhookUrl', 'screenshotAutoPost.webhookUrl', 'autoCapture.discord.'],
         other: ['update.']
       }
       const prefixes = prefixesByTab[tabId] || []
@@ -700,7 +583,7 @@ const vueApp = createApp({
     rememberSettingsBaseline(options = {}) {
       this.settingsBaseline = this.serializeSettings(this.state.settingsBaselineConfig || this.state.config)
       if (options.resetView === false) return
-      this.settingsTab = 'feature'
+      this.settingsTab = this.includeAutomationSettings ? 'automation' : 'autoCapture'
       this.autoCaptureDetailView = ''
     },
     resetSettingsBaseline() {
@@ -746,8 +629,8 @@ const vueApp = createApp({
       this.error = ''
       if (this.isSettings) {
         this.stopAvatarOSCBasisStatusPolling()
-        this.stopOSCLogSubscription()
         this.state = await api.CloseSettings()
+        this.includeAutomationSettings = false
         this.resetSettingsBaseline()
         this.autoCaptureDetailView = ''
       }
@@ -757,13 +640,8 @@ const vueApp = createApp({
         }
         return
       }
-      if (action === 'help') {
-        this.setView('help', 'after_settings')
-      } else if (action === 'about') {
-        this.setView('about', 'after_settings')
-      } else if (action === 'history') {
-        this.setView('history', 'after_settings')
-        this.state.history = await api.GetHistory()
+      if (['help', 'about', 'camera', 'automation', 'connection'].includes(action)) {
+        this.setView(action, 'after_settings')
       } else if (action === 'drop') {
         const paths = [...this.pendingDropPaths]
         this.pendingDropPaths = []
@@ -857,51 +735,26 @@ const vueApp = createApp({
         this.error = String(err)
       }
     },
-    async goHome() {
-      if (this.isSettings) {
-        await this.leaveSettings('home')
-        return
+    async navigateTo(target) {
+      this.logUserAction('button_click', `navigate_${target}`)
+      if (this.screen === target) return
+      this.error = ''
+      if (target === 'settings') {
+        await this.openSettings()
+      } else if (this.isSettings) {
+        await this.leaveSettings(target === 'main' ? 'home' : target)
+      } else {
+        this.setView(target, `navigate_${target}`)
       }
-      this.setView('main', 'go_home')
-    },
-    async toggleHelp() {
-      this.logUserAction('button_click', 'header_help')
-      if (this.activeView === 'help') {
-        await this.goHome()
-        return
-      }
-      if (this.isSettings) {
-        await this.leaveSettings('help')
-        return
-      }
-      this.setView('help', 'header_help')
-    },
-    async toggleAbout() {
-      this.logUserAction('button_click', 'header_about')
-      if (this.activeView === 'about' || this.activeView === 'licenses') {
-        await this.goHome()
-        return
-      }
-      if (this.isSettings) {
-        await this.leaveSettings('about')
-        return
-      }
-      this.setView('about', 'header_about')
-    },
-    async toggleSettings() {
-      this.logUserAction('button_click', 'header_settings')
-      if (this.activeView === 'settings') {
-        await this.leaveSettings('home')
-        return
-      }
-      await this.openSettings()
     },
     async openSettings() {
       this.error = ''
       this.autoCaptureDetailView = ''
-      this.setView('main', 'open_settings')
       try {
+        await this.flushConfig()
         this.state = await api.OpenSettings('')
+        this.setView('main', 'open_settings')
+        this.includeAutomationSettings = Boolean(this.state.unsavedSettingsDraft)
         this.rememberSettingsBaseline()
         this.syncSettingsTabRuntime()
       } catch (err) {
@@ -917,10 +770,15 @@ const vueApp = createApp({
       this.settingsTab = tabId
       this.autoCaptureDetailView = ''
       this.syncSettingsTabRuntime()
+      this.scrollSettingsPanelTo(0)
+    },
+    scrollSettingsPanelTo(top) {
+      void this.$nextTick(() => {
+        if (this.$refs.settingsPanel) this.$refs.settingsPanel.scrollTop = top
+      })
     },
     openAutoCaptureDetail(viewId) {
       const enabled =
-        viewId === 'composition' ||
         viewId === 'fallback' ||
         viewId === 'idle' ||
         viewId === 'capture' ||
@@ -928,14 +786,16 @@ const vueApp = createApp({
         (viewId === 'restore' && this.autoCaptureSettings.restore.enabled)
       if (!enabled) return
       this.logUserAction('button_click', `auto_capture_detail ${viewId}`)
+      this.autoCaptureListScrollTop = this.$refs.settingsPanel?.scrollTop || 0
       this.autoCaptureDetailView = viewId
+      this.scrollSettingsPanelTo(0)
     },
     closeAutoCaptureDetail() {
       this.logUserAction('button_click', `auto_capture_detail_back ${this.autoCaptureDetailView || 'none'}`)
       this.autoCaptureDetailView = ''
+      this.scrollSettingsPanelTo(this.autoCaptureListScrollTop)
     },
     autoCaptureDetailTitle() {
-      if (this.autoCaptureDetailView === 'composition') return '構図設定'
       if (this.autoCaptureDetailView === 'fallback') return 'フォールバックモード'
       if (this.autoCaptureDetailView === 'idle') return '待機カメラ位置'
       if (this.autoCaptureDetailView === 'capture') return '撮影・出力'
@@ -944,7 +804,6 @@ const vueApp = createApp({
       return '自動撮影設定'
     },
     autoCaptureDetailDescription() {
-      if (this.autoCaptureDetailView === 'composition') return '撮影する構図、座標系、位置、拡大率、並び順を設定します。'
       if (this.autoCaptureDetailView === 'fallback') return 'フォールバックモードの自動ON/OFFを設定します。'
       if (this.autoCaptureDetailView === 'idle') return '自動撮影バッチ終了後に送るカメラ位置を設定します。'
       if (this.autoCaptureDetailView === 'capture') return 'Stream方式のSpout受信、出力先、保存形式、ファイル名を設定します。'
@@ -953,22 +812,10 @@ const vueApp = createApp({
       return ''
     },
     shouldWarnMissingPrimaryWebhook(config = this.state.config) {
-      return Boolean(config?.output?.uploadDiscord && !String(config?.discord?.webhookUrl || '').trim())
+      return Boolean(config && missingWebhookSources(config).length)
     },
     effectiveWebhookURL(specificWebhookURL, primaryWebhookURL = this.state.config?.discord?.webhookUrl) {
       return String(specificWebhookURL || primaryWebhookURL || '').trim()
-    },
-    webhookFallbackNote(specificWebhookURL, enabled = true) {
-      if (!enabled) return ''
-      const specific = String(specificWebhookURL || '').trim()
-      if (specific) return 'この欄のWebhook URLへ送信します。'
-      const primary = String(this.state.config?.discord?.webhookUrl || '').trim()
-      if (primary) return '空欄のため通常投稿用Webhook URLへ送信します。'
-      return '空欄です。通常投稿用Webhook URLも空の場合はDiscordへ投稿できません。'
-    },
-    webhookFallbackNoteClass(specificWebhookURL, enabled = true) {
-      if (!enabled) return 'muted'
-      return this.effectiveWebhookURL(specificWebhookURL) ? 'ok' : 'warning'
     },
     maskWebhook(value) {
       const text = String(value || '').trim()
@@ -1016,18 +863,6 @@ const vueApp = createApp({
       }
       return ''
     },
-    autoPostConfirmationTargetChanged(before, after, section, relativePaths, webhookPath, dependsOnGlobalUpload) {
-      if (dependsOnGlobalUpload && this.serializeSettings(this.valueAtPath(before, 'output.uploadDiscord')) !== this.serializeSettings(this.valueAtPath(after, 'output.uploadDiscord'))) return true
-      if (relativePaths.some((relativePath) => {
-        const path = `${section}.${relativePath}`
-        return this.serializeSettings(this.valueAtPath(before, path)) !== this.serializeSettings(this.valueAtPath(after, path))
-      })) {
-        return true
-      }
-      const beforeTarget = this.effectiveWebhookURL(this.valueAtPath(before, `${section}.${webhookPath}`), this.valueAtPath(before, 'discord.webhookUrl'))
-      const afterTarget = this.effectiveWebhookURL(this.valueAtPath(after, `${section}.${webhookPath}`), this.valueAtPath(after, 'discord.webhookUrl'))
-      return this.serializeSettings(beforeTarget) !== this.serializeSettings(afterTarget)
-    },
     requestAutoPostConfirmation(action) {
       this.pendingAutoPostConfirmation = action
       this.logUserAction('settings_confirmation_required', `auto_post ${action}`)
@@ -1052,6 +887,7 @@ const vueApp = createApp({
     openSensitiveSetting(item) {
       this.logUserAction('button_click', `open_sensitive_setting ${item?.key || ''}`)
       this.pendingSensitiveSettingsConfirmation = null
+      if (item?.tab === 'automation') this.includeAutomationSettings = true
       if (item?.tab) this.settingsTab = item.tab
       this.autoCaptureDetailView = item?.detail || ''
     },
@@ -1080,23 +916,19 @@ const vueApp = createApp({
       this.logUserAction('button_click', 'open_discord_webhook_settings_from_banner')
       this.pendingAutoPostConfirmation = null
       if (this.isSettings) {
-        this.settingsTab = 'webhook'
+        this.selectSettingsTab('automation')
         return
       }
-      void this.openSettings().then(() => {
-        this.settingsTab = 'webhook'
-      })
+      void this.navigateTo('automation')
     },
     openAutoProcessingSettings() {
       this.logUserAction('button_click', 'open_auto_processing_settings_from_confirmation')
       this.pendingAutoPostConfirmation = null
       if (this.isSettings) {
-        this.settingsTab = 'feature'
+        this.selectSettingsTab('automation')
         return
       }
-      void this.openSettings().then(() => {
-        this.settingsTab = 'feature'
-      })
+      void this.navigateTo('automation')
     },
     resultPlaceholder(path, index, total) {
       const normalized = path || 'clipboard.png'
@@ -1142,6 +974,9 @@ const vueApp = createApp({
         this.toast = ''
       }, 2200)
     },
+    announceResults() {
+      if (this.state.mode === 'results' && this.state.message) this.showToast(this.state.message)
+    },
     hasResultVisibleWork(item) {
       return !!(item && (item.error || item.url || item.outputPath || (item.qrUrls && item.qrUrls.length)))
     },
@@ -1164,13 +999,17 @@ const vueApp = createApp({
         this.pendingSettingsLeave = 'drop'
         return
       }
-      this.setView('main', 'drop')
       if (!paths.length) return
+      await this.flushConfig()
+      if (!this.mini) this.setView('main', 'drop')
       const jsonPaths = paths.filter((path) => path.toLowerCase().endsWith('.json'))
       try {
         if (jsonPaths.length === 1 && paths.length === 1) {
+          if (this.mini) await this.setMini(false)
           this.state = await api.OpenSettings(jsonPaths[0])
+          this.includeAutomationSettings = true
           this.rememberSettingsBaseline()
+          this.syncSettingsTabRuntime()
           return
         }
         if (jsonPaths.length) {
@@ -1190,6 +1029,7 @@ const vueApp = createApp({
           results: paths.map((path, index) => this.resultPlaceholder(path, index, paths.length))
         }
         this.state = await api.ProcessToState(paths)
+        this.announceResults()
       } catch (err) {
         this.error = String(err)
       } finally {
@@ -1200,7 +1040,8 @@ const vueApp = createApp({
       this.error = ''
       this.logUserAction('button_click', 'process_clipboard')
       if (this.isSettings && !(await this.leaveSettings('home'))) return
-      this.setView('main', 'process_clipboard')
+      await this.flushConfig()
+      if (!this.mini) this.setView('main', 'process_clipboard')
       try {
         this.processing = true
         this.state = {
@@ -1210,6 +1051,7 @@ const vueApp = createApp({
           results: [this.resultPlaceholder('clipboard.png', 0, 1)]
         }
         this.state = await api.ProcessToState([])
+        this.announceResults()
       } catch (err) {
         this.error = String(err)
       } finally {
@@ -1218,121 +1060,35 @@ const vueApp = createApp({
     },
     async clearResults() {
       this.error = ''
-      this.logUserAction('button_click', this.hasResults ? 'clear_results' : 'clear_visible_history')
-      if (this.hasResults) {
-        this.state = await api.ClearResults()
-      } else {
-        const ids = this.visibleHistory.map((item) => item.id)
-        this.state.history = await api.MarkHistoryCleared(ids)
-      }
-      this.setView('main', 'clear_results')
+      this.logUserAction('button_click', 'clear_results')
+      this.state = await api.ClearResults()
     },
-    async openHistory() {
-      this.logUserAction('button_click', 'open_history')
-      if (this.isSettings) {
-        await this.leaveSettings('history')
-        return
-      }
-      this.setView('history', 'open_history')
-      this.state.history = await api.GetHistory()
-    },
-    selectAllHistory() {
-      this.selectedHistoryIds = (this.state.history || []).map((item) => item.id).filter(Boolean)
-      this.lastSelectedHistoryIndex = this.selectedHistoryIds.length ? 0 : -1
-      this.logUserAction('button_click', `history_select_all count=${this.selectedHistoryIds.length}`)
-    },
-    selectHistory(event, index, item) {
-      if (this.historyDragSelecting) return
-      if (!item?.id) return
-      const ids = [...this.selectedHistoryIds]
-      if (event.shiftKey && this.lastSelectedHistoryIndex >= 0) {
-        const start = Math.min(this.lastSelectedHistoryIndex, index)
-        const end = Math.max(this.lastSelectedHistoryIndex, index)
-        const range = (this.state.history || []).slice(start, end + 1).map((entry) => entry.id)
-        this.selectedHistoryIds = Array.from(new Set([...ids, ...range]))
-        this.logUserAction('selection', `history_range selected=${this.selectedHistoryIds.length}`)
-        return
-      }
-      if (event.ctrlKey || event.metaKey) {
-        this.selectedHistoryIds = ids.includes(item.id) ? ids.filter((id) => id !== item.id) : [...ids, item.id]
-        this.lastSelectedHistoryIndex = index
-        this.logUserAction('selection', `history_toggle id=${item.id} selected=${this.selectedHistoryIds.length}`)
-        return
-      }
-      this.selectedHistoryIds = [item.id]
-      this.lastSelectedHistoryIndex = index
-      this.logUserAction('selection', `history_single id=${item.id}`)
-    },
-    startHistoryDragSelect(event) {
-      if (event.button !== 0 || event.target.closest('.history-card')) return
-      const grid = event.currentTarget
-      const rect = grid.getBoundingClientRect()
-      const point = {
-        x: event.clientX - rect.left + grid.scrollLeft,
-        y: event.clientY - rect.top + grid.scrollTop
-      }
-      this.historyDragSelecting = true
-      this.historySelectionAdditive = event.ctrlKey || event.metaKey
-      this.historyDragStart = point
-      this.historyDragCurrent = point
-      this.historyDragBaseIds = this.historySelectionAdditive ? [...this.selectedHistoryIds] : []
-      if (!this.historySelectionAdditive) {
-        this.selectedHistoryIds = []
-      }
-      window.addEventListener('mousemove', this.updateHistoryDragSelect)
-      window.addEventListener('mouseup', this.finishHistoryDragSelect)
-      event.preventDefault()
-    },
-    updateHistoryDragSelect(event) {
-      if (!this.historyDragSelecting) return
-      const grid = this.$refs.historyGrid
-      if (!grid) return
-      const rect = grid.getBoundingClientRect()
-      this.historyDragCurrent = {
-        x: event.clientX - rect.left + grid.scrollLeft,
-        y: event.clientY - rect.top + grid.scrollTop
-      }
-      const selectionRect = this.normalizedHistorySelectionRect()
-      const selected = this.historySelectionAdditive ? new Set(this.historyDragBaseIds) : new Set()
-      grid.querySelectorAll('.history-card').forEach((card) => {
-        const id = card.dataset.historyId
-        if (!id) return
-        if (this.rectsIntersect(selectionRect, this.elementRectInGrid(card, grid))) {
-          selected.add(id)
-        }
-      })
-      this.selectedHistoryIds = Array.from(selected)
-    },
-    finishHistoryDragSelect() {
-      if (!this.historyDragSelecting) return
-      window.removeEventListener('mousemove', this.updateHistoryDragSelect)
-      window.removeEventListener('mouseup', this.finishHistoryDragSelect)
-      this.historyDragSelecting = false
-      this.historyDragBaseIds = []
-      this.logUserAction('selection', `history_drag selected=${this.selectedHistoryIds.length}`)
-    },
-    normalizedHistorySelectionRect() {
-      const left = Math.min(this.historyDragStart.x, this.historyDragCurrent.x)
-      const top = Math.min(this.historyDragStart.y, this.historyDragCurrent.y)
-      const right = Math.max(this.historyDragStart.x, this.historyDragCurrent.x)
-      const bottom = Math.max(this.historyDragStart.y, this.historyDragCurrent.y)
-      return { left, top, right, bottom }
-    },
-    elementRectInGrid(element, grid) {
-      const elementRect = element.getBoundingClientRect()
-      const gridRect = grid.getBoundingClientRect()
-      return {
-        left: elementRect.left - gridRect.left + grid.scrollLeft,
-        top: elementRect.top - gridRect.top + grid.scrollTop,
-        right: elementRect.right - gridRect.left + grid.scrollLeft,
-        bottom: elementRect.bottom - gridRect.top + grid.scrollTop
+    async loadHistory() {
+      try {
+        return await api.GetHistory()
+      } catch {
+        return this.state.history || []
       }
     },
-    rectsIntersect(a, b) {
-      return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
+    async pickDirectory(kind, current) {
+      this.error = ''
+      try {
+        if (kind === 'photo') return await api.SelectPhotoDirectory(current || '')
+        if (kind === 'screenshot') return await api.SelectScreenshotDirectory(current || '')
+        return await api.SelectOutputDirectory(current || '')
+      } catch (err) {
+        this.error = String(err)
+        return ''
+      }
     },
-    isHistorySelected(id) {
-      return this.selectedHistoryIds.includes(id)
+    // ask は取り返しにくい操作の前に確認し、続けるならtrueを返す。
+    ask(question) {
+      return new Promise((resolve) => { this.question = { ...question, resolve } })
+    },
+    answerQuestion(accepted) {
+      const question = this.question
+      this.question = null
+      question?.resolve(accepted)
     },
     async toggleHistoryPinned(item) {
       if (!item?.id) return
@@ -1360,74 +1116,8 @@ const vueApp = createApp({
     canDeleteHistoryDiscord(item) {
       return !!(item && !item.pinned && !item.discordDeleted && this.hasHistoryDiscordRecord(item) && item.discordMessageId && item.discordWebhookId)
     },
-    historyDiscordLabel(item) {
-      if (!this.hasHistoryDiscordRecord(item)) return 'Discord: なし'
-      if (item.discordDeleted) return 'Discord: 削除済み'
-      return 'Discord: あり'
-    },
-    historyLocalLabel(item) {
-      if (!item?.outputPath) return 'ローカル: なし'
-      if (item.localDeleted) return 'ローカル: 削除済み'
-      return item.localExists ? 'ローカル: あり' : 'ローカル: なし'
-    },
     canDeleteHistoryLocal(item) {
       return !!(item && !item.pinned && item.outputPath && !item.localDeleted && item.localExists)
-    },
-    async deleteSelectedFromDiscord() {
-      if (!this.hasDiscordDeletableSelection) return
-      this.error = ''
-      this.logUserAction('button_click', `history_delete_discord selected=${this.selectedHistoryIds.length}`)
-      try {
-        this.state.history = await api.DeleteDiscordHistoryEntries(this.selectedHistoryIds)
-        this.toast = 'Discordから削除しました'
-        setTimeout(() => {
-          this.toast = ''
-        }, 1800)
-      } catch (err) {
-        this.error = String(err)
-      }
-    },
-    async deleteSelectedLocalFiles() {
-      if (!this.hasLocalDeletableSelection) return
-      this.error = ''
-      this.logUserAction('button_click', `history_delete_local selected=${this.selectedHistoryIds.length}`)
-      try {
-        this.state.history = await api.DeleteLocalHistoryFiles(this.selectedHistoryIds)
-        this.toast = 'ローカルファイルを削除しました'
-        setTimeout(() => {
-          this.toast = ''
-        }, 1800)
-      } catch (err) {
-        this.error = String(err)
-      }
-    },
-    async deleteSelectedHistoryEntries() {
-      if (!this.hasHistoryDeletableSelection) return
-      this.error = ''
-      this.logUserAction('button_click', `history_delete_entries selected=${this.selectedHistoryIds.length}`)
-      try {
-        this.state.history = await api.DeleteHistoryEntries(this.selectedHistoryIds)
-        this.selectedHistoryIds = this.selectedHistoryIds.filter((id) => (this.state.history || []).some((item) => item.id === id))
-        this.toast = '履歴から削除しました'
-        setTimeout(() => {
-          this.toast = ''
-        }, 1800)
-      } catch (err) {
-        this.error = String(err)
-      }
-    },
-    async purgeDeletedHistory() {
-      this.error = ''
-      try {
-        this.state.history = await api.PurgeDeletedHistoryEntries()
-        this.selectedHistoryIds = this.selectedHistoryIds.filter((id) => (this.state.history || []).some((item) => item.id === id))
-        this.toast = '削除済みURLの履歴を整理しました'
-        setTimeout(() => {
-          this.toast = ''
-        }, 1800)
-      } catch (err) {
-        this.error = String(err)
-      }
     },
     async copy(url) {
       if (!url) return
@@ -1437,41 +1127,6 @@ const vueApp = createApp({
       setTimeout(() => {
         this.toast = ''
       }, 1800)
-    },
-    async copyQRURL(event, url) {
-      event.stopPropagation()
-      await this.copy(url)
-    },
-    canCopyResultURL(item) {
-      return !!(item && item.url && !item.processing)
-    },
-    canRevealResultFile(item) {
-      return !!(item && item.outputPath && !item.processing)
-    },
-    hasResultImageAction(item) {
-      return this.canCopyResultURL(item) || this.canRevealResultFile(item)
-    },
-    resultImageActionLabel(item) {
-      if (this.canCopyResultURL(item) && this.canRevealResultFile(item)) return '上: URLをコピー / 下: 保存先で表示'
-      if (this.canCopyResultURL(item)) return 'URLをコピー'
-      if (this.canRevealResultFile(item)) return '保存先で表示'
-      return ''
-    },
-    async copyResultURL(event, item) {
-      event.stopPropagation()
-      if (!this.canCopyResultURL(item)) return
-      this.logUserAction('button_click', `result_copy_url name=${item.name || ''}`)
-      await this.copy(item.url)
-    },
-    async revealResultFile(event, item) {
-      event.stopPropagation()
-      if (!this.canRevealResultFile(item)) return
-      this.logUserAction('button_click', `result_reveal_file name=${item.name || ''}`)
-      try {
-        await api.RevealFileInExplorer(item.outputPath)
-      } catch (err) {
-        this.error = String(err)
-      }
     },
     async openURL(url) {
       this.logUserAction('button_click', `open_url ${url}`)
@@ -1537,10 +1192,6 @@ const vueApp = createApp({
       }
       return id
     },
-    addAutoCaptureView() {
-      this.autoCaptureSettings.views.push(this.newAutoCaptureView({ calibrated: false, coordinateSpace: 'player_local' }))
-      this.normalizeAutoCaptureViewOrders()
-    },
     duplicateAutoCaptureView(view) {
       const copy = JSON.parse(JSON.stringify(view || {}))
       copy.id = this.uniqueAutoCaptureViewId(`${copy.id || 'view'}-copy`)
@@ -1556,11 +1207,6 @@ const vueApp = createApp({
         this.autoCaptureSettings.views.splice(index, 1)
         this.normalizeAutoCaptureViewOrders()
       }
-    },
-    deleteLastAutoCaptureView() {
-      const views = this.autoCaptureViews
-      if (!views.length) return
-      this.deleteAutoCaptureView(views[views.length - 1])
     },
     addOSCForwardTarget() {
       const forward = this.autoCaptureSettings.osc.forward
@@ -1589,15 +1235,6 @@ const vueApp = createApp({
       views[nextIndex].sortOrder = currentOrder
       this.normalizeAutoCaptureViewOrders()
     },
-    viewPoseValue(view, part, axis) {
-      const value = view?.pose?.[part]?.[axis]
-      return Number.isFinite(Number(value)) ? Number(value).toFixed(3) : '-'
-    },
-    coordinateSpaceLabel(value) {
-      if (value === 'world') return 'ワールド'
-      if (value === 'player_local') return 'プレイヤー基準'
-      return '未保存'
-    },
     syncAutoCaptureConfig(updated) {
       if (updated?.autoCapture) {
         this.state.config.autoCapture = updated.autoCapture
@@ -1620,26 +1257,6 @@ const vueApp = createApp({
           Object.assign(view, updated)
         }
         this.toast = '現在位置を取得しました'
-        setTimeout(() => {
-          this.toast = ''
-        }, 1800)
-      } catch (err) {
-        this.error = String(err)
-      }
-    },
-    async addCurrentCameraPoseAsView(view) {
-      if (!api?.AddCurrentCameraPoseAsView) {
-        this.error = '現在位置追加APIが利用できません。'
-        return
-      }
-      this.error = ''
-      try {
-        const updated = await api.AddCurrentCameraPoseAsView(view?.id || '')
-        this.syncAutoCaptureConfig(updated)
-        if (updated?.id) {
-          this.autoCaptureSettings.views.push(this.newAutoCaptureView(updated))
-        }
-        this.toast = '現在位置から構図を追加しました'
         setTimeout(() => {
           this.toast = ''
         }, 1800)
@@ -1941,11 +1558,6 @@ const vueApp = createApp({
       } else {
         this.stopAvatarOSCBasisStatusPolling()
       }
-      if (this.settingsTab === 'osc') {
-        void this.startOSCLogSubscription()
-      } else {
-        this.stopOSCLogSubscription()
-      }
     },
     startAvatarOSCBasisStatusPolling() {
       if (!this.shouldPollAvatarOSCBasisStatus()) {
@@ -1968,24 +1580,6 @@ const vueApp = createApp({
       window.clearInterval(this.avatarOscStatusPollTimer)
       this.avatarOscStatusPollTimer = null
     },
-    async startOSCLogSubscription() {
-      if (!this.isSettings || this.settingsTab !== 'osc') {
-        this.stopOSCLogSubscription()
-        return
-      }
-      await this.refreshOSCLogEntries()
-      this.startOSCLogEventSubscription()
-    },
-    stopOSCLogSubscription() {
-      if (this.oscLogUnsubscribe) {
-        this.oscLogUnsubscribe()
-        this.oscLogUnsubscribe = null
-      }
-      if (this.oscSendLogUnsubscribe) {
-        this.oscSendLogUnsubscribe()
-        this.oscSendLogUnsubscribe = null
-      }
-    },
     async refreshOSCLogEntries() {
       if (api?.GetOSCLogEntries) {
         try {
@@ -2000,33 +1594,6 @@ const vueApp = createApp({
         } catch {
           this.oscSendLogEntries = []
         }
-      }
-    },
-    async refreshAvatarBeaconOSCExcludeRegex() {
-      if (!api?.GetAvatarBeaconOSCExcludeRegex) {
-        this.avatarBeaconOSCExcludeRegex = '^(?!.*(?:/avatar/parameters/)?avatar_beacon/(?:coord|forward)/(?:x|y|z)(?:Sign)?(?:\\s|\\||$)).*$'
-        return
-      }
-      try {
-        this.avatarBeaconOSCExcludeRegex = await api.GetAvatarBeaconOSCExcludeRegex()
-      } catch {
-        this.avatarBeaconOSCExcludeRegex = '^(?!.*(?:/avatar/parameters/)?avatar_beacon/(?:coord|forward)/(?:x|y|z)(?:Sign)?(?:\\s|\\||$)).*$'
-      }
-    },
-    async applyAvatarBeaconExcludeOSCFilter() {
-      await this.refreshAvatarBeaconOSCExcludeRegex()
-      this.oscLogFilter = this.avatarBeaconOSCExcludeRegex
-    },
-    async applyAvatarBeaconOnlyOSCFilter() {
-      const fallback = '(?:/avatar/parameters/)?avatar_beacon/(?:coord|forward)/(?:x|y|z)(?:Sign)?(?:\\s|\\||$)|(?:/avatar/parameters/)?AvatarBeacon/version(?:\\s|\\||$)'
-      if (!api?.GetAvatarBeaconOSCIncludeRegex) {
-        this.oscLogFilter = fallback
-        return
-      }
-      try {
-        this.oscLogFilter = await api.GetAvatarBeaconOSCIncludeRegex()
-      } catch {
-        this.oscLogFilter = fallback
       }
     },
     async refreshStartupShortcutStatus() {
@@ -2059,21 +1626,6 @@ const vueApp = createApp({
         this.startupShortcutUpdating = false
       }
     },
-    startOSCLogEventSubscription() {
-      if (!window.runtime?.EventsOn) return
-      if (!this.oscLogUnsubscribe) {
-        this.oscLogUnsubscribe = window.runtime.EventsOn('osc-log:entries', (entries) => {
-          if (!this.isSettings || this.settingsTab !== 'osc') return
-          this.oscLogEntries = Array.isArray(entries) ? entries : []
-        })
-      }
-      if (!this.oscSendLogUnsubscribe) {
-        this.oscSendLogUnsubscribe = window.runtime.EventsOn('osc-send-log:entries', (entries) => {
-          if (!this.isSettings || this.settingsTab !== 'osc') return
-          this.oscSendLogEntries = Array.isArray(entries) ? entries : []
-        })
-      }
-    },
     oscLogDirectionLabel(direction) {
       switch (direction) {
         case 'receive':
@@ -2100,22 +1652,6 @@ const vueApp = createApp({
         entry.error ? `error=${entry.error}` : ''
       ].filter(Boolean)
       return parts.join(' | ')
-    },
-    async copyVisibleOSCLog() {
-      const text = this.filteredOSCLogEntries.map((entry) => this.formatOSCLogLine(entry)).join('\n')
-      await this.copy(text)
-      this.toast = '表示中のOSCログをコピーしました'
-      setTimeout(() => {
-        this.toast = ''
-      }, 3000)
-    },
-    async copyVisibleOSCSendLog() {
-      const text = this.filteredOSCSendLogEntries.map((entry) => this.formatOSCLogLine(entry)).join('\n')
-      await this.copy(text)
-      this.toast = '表示中のOSC送信ログをコピーしました'
-      setTimeout(() => {
-        this.toast = ''
-      }, 3000)
     },
     async sendDebugOSC() {
       const line = String(this.debugOSCInput || '').trim()
@@ -2163,39 +1699,6 @@ const vueApp = createApp({
     sanitizeScreenshotDirectory() {
       if (!this.state.config?.screenshotAutoPost) return
       this.state.config.screenshotAutoPost.screenshotDirectory = String(this.state.config.screenshotAutoPost.screenshotDirectory || '').trim().replace(/^"+|"+$/g, '')
-    },
-    async chooseOutputDirectory() {
-      this.sanitizeOutputDirectory()
-      try {
-        const selected = await api.SelectOutputDirectory(this.state.config.image.outputDirectory)
-        if (selected) {
-          this.state.config.image.outputDirectory = selected
-        }
-      } catch (err) {
-        this.error = String(err)
-      }
-    },
-    async choosePhotoDirectory() {
-      this.sanitizePhotoDirectory()
-      try {
-        const selected = await api.SelectPhotoDirectory(this.state.config.autoPhoto.photoDirectory)
-        if (selected) {
-          this.state.config.autoPhoto.photoDirectory = selected
-        }
-      } catch (err) {
-        this.error = String(err)
-      }
-    },
-    async chooseScreenshotDirectory() {
-      this.sanitizeScreenshotDirectory()
-      try {
-        const selected = await api.SelectScreenshotDirectory(this.state.config.screenshotAutoPost.screenshotDirectory)
-        if (selected) {
-          this.state.config.screenshotAutoPost.screenshotDirectory = selected
-        }
-      } catch (err) {
-        this.error = String(err)
-      }
     },
     async saveSettings(skipAutoPostConfirmation = false, skipSensitiveSettingsConfirmation = false) {
       const settingsTabBeforeSave = this.settingsTab
@@ -2266,27 +1769,22 @@ const vueApp = createApp({
           <div v-if="!startupError" class="indeterminate-progress"><span></span></div>
         </div>
       </div>
-      <header>
-        <div>
-          <h1>{{ info.name }}</h1>
-        </div>
-        <div class="header-actions">
-          <nav>
-            <button :class="{ active: activeView === 'settings' }" @click="toggleSettings" title="設定画面を開く">設定</button>
-            <button :class="{ active: activeView === 'help' }" @click="toggleHelp" title="使い方を開く">使い方</button>
-            <button :class="{ active: activeView === 'about' || activeView === 'licenses' }" @click="toggleAbout" title="情報画面を開く">情報</button>
-          </nav>
-          <div v-if="isSettings && state.config" class="header-settings-actions">
-            <button @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'">{{ saving ? '保存中' : '保存' }}</button>
-            <button class="secondary" @click="closeSettings" title="設定画面を閉じる">閉じる</button>
-            <span v-if="saved" class="saved">保存しました</span>
-          </div>
-        </div>
+      <mini-window v-if="mini" />
+      <template v-else>
+      <header class="topbar">
+        <h1>{{ info.name }}</h1>
+        <nav class="modes" aria-label="画面">
+          <button v-for="mode in modes" :key="mode.id" type="button" :class="{ active: screen === mode.id }" :aria-current="screen === mode.id ? 'page' : null" :title="mode.title" @click="navigateTo(mode.id)">{{ mode.label }}</button>
+        </nav>
+        <button type="button" class="connection-state" :class="{ active: screen === 'connection' }" :aria-current="screen === 'connection' ? 'page' : null" :title="advice.title + '。接続画面を開く'" @click="navigateTo('connection')"><i class="dot" :class="advice.level"></i><span>{{ advice.label }}</span></button>
+        <button type="button" class="secondary clipboard-button" @click="processClipboard" :disabled="processing" title="クリップボードの画像を処理する">クリップボードから追加</button>
+        <button type="button" class="plain-icon" title="小さな窓に切り替える" aria-label="小さな窓に切り替える" @click="setMini(true)" :disabled="isSettings"><app-icon name="mini" /></button>
+        <button type="button" class="plain-icon" :class="{ active: ['settings', 'help', 'about', 'licenses'].includes(screen) }" title="設定、使い方、情報" aria-label="設定、使い方、情報" @click="navigateTo('settings')"><app-icon name="settings" /></button>
       </header>
 
       <div v-if="shouldShowUpdateBanner || shouldShowDiscordWebhookWarning" class="banner-stack">
         <div v-if="shouldShowDiscordWebhookWarning" class="update-banner warning-banner">
-          <span>Discord投稿がONですが、通常投稿用Webhook URLが空欄です。空の時は投稿できません。</span>
+          <span>{{ webhookMissingSources.map((source) => source.label).join('、') }}をDiscordへ投稿する設定ですが、投稿先がありません。</span>
           <div class="update-actions">
             <button @click="openDiscordWebhookSettings" title="Discord投稿設定を開く">設定する</button>
           </div>
@@ -2301,6 +1799,21 @@ const vueApp = createApp({
         </div>
       </div>
 
+      <div v-if="error && !isSettings" class="error-banner" role="alert"><span>{{ error }}</span><button type="button" class="plain-icon" aria-label="閉じる" title="閉じる" @click="error = ''"><app-icon name="close" /></button></div>
+      <div v-else-if="isError" class="error-banner" role="alert"><span>{{ state.message }}</span><button type="button" class="plain-icon" aria-label="閉じる" title="閉じる" @click="clearResults"><app-icon name="close" /></button></div>
+
+      <photo-screen v-if="screen === 'main'" />
+      <camera-screen v-else-if="screen === 'camera' && state.config" />
+      <section v-else-if="screen === 'automation' && state.config" class="automation-screen"><automation-panel /></section>
+      <connection-screen v-else-if="screen === 'connection' && state.config" />
+      <div v-else class="reference">
+      <nav class="rail" aria-label="設定と案内">
+        <button v-for="tab in settingsTabs" :key="tab.id" type="button" :class="{ active: isSettings && settingsTab === tab.id, 'unsaved-setting-tab': isSettings && settingTabChanged(tab.id) }" :aria-current="isSettings && settingsTab === tab.id ? 'page' : null" :title="tab.label + (isSettings && settingTabChanged(tab.id) ? '（保存していない変更があります）' : '')" @click="isSettings ? selectSettingsTab(tab.id) : openSettingsTab(tab.id)">{{ tab.label }}</button>
+        <hr />
+        <button type="button" :class="{ active: screen === 'help' }" @click="navigateTo('help')">使い方</button>
+        <button type="button" :class="{ active: screen === 'about' || screen === 'licenses' }" @click="navigateTo('about')">情報</button>
+        <span class="rail-version">{{ info.version }}</span>
+      </nav>
       <section v-if="view === 'help'" class="panel help">
         <div class="section-title">
           <h2>使い方</h2>
@@ -2314,11 +1827,11 @@ const vueApp = createApp({
               <li>
                 <strong>画像を処理する</strong>
                 <p>既定では、大きい画像を最大2048x2048に収まるよう縮小できます。画像ファイルをドラッグ&ドロップして処理でき、クリップボードに入っている画像や複数画像もまとめて処理できます。</p>
-                <p>VRChat写真自動処理をONにすると、ゲーム内で撮影された新しい写真を検出して自動で処理できます。スクリーンショット自動処理をONにすると、Windows + Shift + Sなどで保存された画像も自動で処理できます。</p>
+                <p>「自動化」でVRChatの写真やスクリーンショットをONにすると、新しく保存された画像を見つけて自動で処理できます。</p>
               </li>
               <li>
                 <strong>処理した画像を保存・投稿する</strong>
-                <p>ローカルフォルダへ保存できます。Discord Webhookへ投稿し、投稿後の画像URLをコピーできます。QRコードURL検出をONにすると、画像内のQRコードURLを結果画面やDiscord本文に含められます。</p>
+                <p>ローカルフォルダへ保存できます。Discord Webhookへ投稿し、投稿後の画像URLをコピーできます。「QRを読む」を付けると、画像内のQRコードのURLを写真の詳細とDiscord本文に含められます。</p>
               </li>
               <li>
                 <strong>VRChatのカメラで自動撮影する</strong>
@@ -2326,26 +1839,26 @@ const vueApp = createApp({
                 <p>フォールバックモードでは、VRChat内であらかじめ配置したローカルアンカーCameraを使って撮影できます。AvatarBeaconを使えない場合でも撮影できますが、ClipForVRChatはカメラ移動を送信しません。構図ごとの位置、拡大率、表示対象などは使われず、VRChat内で配置済みのカメラ状態をそのまま使います。</p>
               </li>
               <li>
-                <strong>結果やログを確認する</strong>
-                <p>履歴画面で過去の処理結果を確認・整理できます。履歴画面からDiscordに投稿した画像を削除できます。OSCタブでは送受信OSCを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
+                <strong>写真や接続を確認する</strong>
+                <p>「写真」で処理した画像を探して整理できます。Discordに投稿した画像も削除できます。右上の接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
               </li>
             </ol>
           </section>
 
           <section class="help-section">
             <h3>1. 画像縮小</h3>
-            <p>まずは、処理したい画像ファイルをこのウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、「クリップボード画像を処理」ボタンから処理できます。複数の画像をまとめて処理することもできます。</p>
-            <p>既定では、大きい画像は最大2048x2048に収まるよう縮小されます。それ以下の場合は縮小しません。画像形式、品質、ファイル名のサフィックスなどは設定画面から変更できます。</p>
+            <p>まずは、処理したい画像ファイルをこのウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、右上の「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
+            <p>既定では、大きい画像は最大2048x2048に収まるよう縮小されます。それ以下の場合は縮小しません。画像形式、品質、ファイル名の末尾などは「自動化」で変更できます。</p>
           </section>
 
           <section class="help-section">
             <h3>2. 画像保存・投稿</h3>
             <p>処理した画像は、保存、Discord投稿、URLコピーができます。保存だけ投稿はしない、といった使い方も可能です。</p>
-            <p>VRChatで撮った写真を毎度貼り付けるのが面倒な場合は、設定 &gt; 機能 &gt; VRChat写真自動処理 をONにしてください。</p>
-            <p>Windows + Shift + Sなどで保存したスクリーンショットも自動で処理できます。設定 &gt; 機能 &gt; スクリーンショット自動処理 をONにします。</p>
-            <p>QRコード読み取り機能を使いたい場合は、設定 &gt; 機能 &gt; QRコードURL検出 をONにします。QRコードは1枚の画像に複数個あってもある程度対応していますが、完全ではないので注意してください。</p>
-            <p>処理結果は結果画面に表示されます。画像URLがある結果ではURLをコピーできます。ローカル保存した結果では、保存先を開けます。1枚だけ処理した場合は、設定がONなら画像URLを自動でクリップボードへコピーします。</p>
-            <p>Discordへ投稿する場合は、設定 &gt; Discord投稿 から投稿先チャンネルのWebhook URLを登録してください。Webhook URLは機能ごとに分けて設定可能です。</p>
+            <p>VRChatで撮った写真を毎度貼り付けるのが面倒な場合は、「自動化」の「VRChatで撮った写真」をONにしてください。</p>
+            <p>Windows + Shift + Sなどで保存したスクリーンショットも自動で処理できます。「自動化」の「スクリーンショット」をONにします。</p>
+            <p>QRコード読み取り機能を使いたい場合は、「自動化」の表で「QRを読む」を付けます。QRコードは1枚の画像に複数個あってもある程度対応していますが、完全ではないので注意してください。</p>
+            <p>処理した画像は「写真」に並びます。選ぶとURLのコピーや保存先を開く操作ができます。「URLを自動コピー」を付けた種類は、1枚だけ処理したときに画像URLを自動でクリップボードへコピーします。</p>
+            <p>Discordへ投稿する場合は、「自動化」の「Discordの投稿先」に投稿先チャンネルのWebhook URLを登録してください。Webhook URLは画像の種類ごとに分けられます。</p>
             <button class="link-button inline" @click="openURL(webhookGuideUrl)" title="DiscordのWebhook作成方法を開く">Discord公式: ウェブフックのご紹介</button>
           </section>
 
@@ -2374,7 +1887,7 @@ const vueApp = createApp({
               <p>AvatarBeaconの導入は、Unityでアバターを編集できる環境で行います。VRCSDKとModular Avatarを導入済みのアバタープロジェクトを開き、<code>AvatarBeacon_v0.0.1.unitypackage</code> をimportしてください。importできると、Projectに <code>Assets/PoppoWorks/AvatarBeacon</code> が追加されます。</p>
               <p>この中にある <code>Assets/PoppoWorks/AvatarBeacon/Prefabs/AvatarBeacon_main.prefab</code> を使用します。Hierarchy上で、使いたいアバターのroot直下に <code>AvatarBeacon_main.prefab</code> を配置してください。</p>
               <p>設定できたらアバターをアップロードし、VRChatでそのアバターに切り替えます。VRChatのAction Menuで <code>Options &gt; OSC &gt; Enabled</code> をONにしてください。</p>
-              <p>AvatarBeaconのOSCが届かない場合は、ゲーム内で位置を移動すると反応する場合があります。それでもダメな場合、<code>Options &gt; OSC &gt; Reset OSC Config</code> を実行し、アバターを読み込み直してください。ClipForVRChat側では、自動撮影タブまたはOSCタブのAvatarBeacon受信状態で、最終受信時刻、position、yawが更新されることを確認します。</p>
+              <p>AvatarBeaconのOSCが届かない場合は、ゲーム内で位置を移動すると反応する場合があります。それでもダメな場合、<code>Options &gt; OSC &gt; Reset OSC Config</code> を実行し、アバターを読み込み直してください。ClipForVRChat側では、右上の接続状態を開き、自分の位置と向きが更新されることを確認します。</p>
             </div>
 
             <p>また、フォールバックモードでも通常モードでも、ゲーム内でカメラを手動で起動しておく必要があります。これは、2026年7月時点のVRChatでは、Camera UIを閉じるとOSCによるカメラ制御が効かない不具合があるためです。そのため、自動撮影を使うときはゲーム内でカメラを手動で起動しておく必要があります。</p>
@@ -2382,17 +1895,14 @@ const vueApp = createApp({
           </section>
 
           <section class="help-section">
-            <h3>4. 結果・ログ確認</h3>
-            <p>履歴画面では、これまで処理した画像の結果を確認できます。Discordへ投稿した画像、ローカル保存した画像、履歴だけに残っている画像を区別しながら、必要に応じて削除や整理ができます。</p>
-            <p>履歴画面からDiscordに投稿した画像を削除することもできます。削除しないようピン留めも可能です。</p>
-            <p>OSCタブでは、VRChatから受信したOSCやClipForVRChatから送信したOSCを確認できます。他のOSCアプリも同時に使いたい場合は、VRChatから届いたOSCを別ポートへ転送できます。</p>
-            <p>不具合報告が必要なときは、情報画面から不具合報告用データを生成できます。</p>
+            <h3>4. 写真の整理と接続の確認</h3>
+            <p>「写真」では、これまで処理した画像をワールド名、一緒にいた人、日付で探せます。ワールドと一緒にいた人は、VRChatのログから分かった場合だけ記録します。</p>
+            <p>「削除」では、Discordの投稿、PCに保存したファイル、一覧のどこから消すかを選べます。ピン留めした写真は削除されません。</p>
+            <p>右上の接続状態を開くと、VRChatから受信したOSCやClipForVRChatから送信したOSCを確認できます。他のOSCアプリも同時に使いたい場合は、VRChatから届いたOSCを別ポートへ転送できます。</p>
+            <p>不具合報告が必要なときは、接続画面か情報画面から不具合報告用データを生成できます。</p>
           </section>
         </article>
 
-        <div class="button-row">
-          <button class="secondary" @click="setView('main', 'help_close')" title="前の画面へ戻る">閉じる</button>
-        </div>
       </section>
 
       <section v-else-if="view === 'about'" class="panel about">
@@ -2499,7 +2009,6 @@ const vueApp = createApp({
           <h3>その他</h3>
           <div class="button-row">
             <button @click="setView('licenses', 'about_licenses')" title="OSSライセンス一覧を開く">OSSライセンス</button>
-            <button class="secondary" @click="setView('main', 'about_close')" title="前の画面へ戻る">閉じる</button>
           </div>
         </section>
       </section>
@@ -2537,167 +2046,32 @@ const vueApp = createApp({
         <button class="secondary" @click="setView('about', 'licenses_back')" title="前の画面へ戻る">戻る</button>
       </section>
 
-      <section v-else-if="view === 'history'" class="panel history-page">
-        <div class="history-toolbar">
-          <div>
-            <h2>画像履歴</h2>
-          </div>
-          <div class="button-row">
-            <span class="tooltip-action">
-              <button class="secondary" @click="selectAllHistory" :disabled="!(state.history && state.history.length)" :title="(state.history && state.history.length) ? '履歴をすべて選択する' : '履歴がありません'">全選択</button>
-              <span class="tooltip">履歴に表示されている画像をすべて選択します。Ctrl+Aでも同じ操作ができます。</span>
-            </span>
-            <span class="tooltip-action">
-              <button @click="deleteSelectedFromDiscord" :disabled="!hasDiscordDeletableSelection" :title="hasDiscordDeletableSelection ? '選択した履歴のDiscord投稿を削除する' : '削除できるDiscord投稿がありません'">Discordから削除</button>
-              <span class="tooltip">選択されている履歴のうち、Discord上にあり削除可能な投稿だけを削除します。ピン止めした履歴は対象外です。</span>
-            </span>
-            <span class="tooltip-action">
-              <button class="secondary" @click="deleteSelectedLocalFiles" :disabled="!hasLocalDeletableSelection" :title="hasLocalDeletableSelection ? '選択した履歴のローカル保存を削除する' : '削除できるローカル保存がありません'">ローカルから削除</button>
-              <span class="tooltip">選択されている履歴のうち、ローカル保存ファイルがある履歴だけをPCから削除します。ピン止めした履歴は対象外です。</span>
-            </span>
-            <span class="tooltip-action">
-              <button class="secondary danger-button" @click="deleteSelectedHistoryEntries" :disabled="!hasHistoryDeletableSelection" :title="hasHistoryDeletableSelection ? '選択した履歴を履歴から削除する' : '削除できる履歴がありません'">履歴から削除</button>
-              <span class="tooltip">選択されている履歴だけを履歴から削除します。Discord投稿やローカルファイルは削除しません。ピン止めした履歴は対象外です。</span>
-            </span>
-            <span class="tooltip-action">
-              <button class="secondary" @click="goHome" title="結果画面へ戻る">閉じる</button>
-              <span class="tooltip">履歴画面を閉じて結果画面へ戻ります。</span>
-            </span>
-          </div>
-        </div>
-        <p v-if="error" class="error">{{ error }}</p>
-        <div v-if="state.history && state.history.length" ref="historyGrid" class="history-grid" :class="{ selecting: historyDragSelecting }" @mousedown="startHistoryDragSelect">
-          <button v-for="(item, index) in state.history" :key="item.id" class="history-card" :data-history-id="item.id" :class="{ selected: isHistorySelected(item.id), discordDeleted: item.discordDeleted, localDeleted: item.localDeleted, pinned: item.pinned }" @click="selectHistory($event, index, item)" :title="'履歴を選択: ' + (item.name || '画像')" :aria-label="'履歴を選択: ' + (item.name || '画像')">
-            <span class="pin-action">
-              <span class="pin-button" :class="{ active: item.pinned }" @click.stop="toggleHistoryPinned(item)" title="ピン止め" aria-label="ピン止め"></span>
-            </span>
-            <div class="thumb-media">
-              <img v-if="item.thumbnail || isTrustedDiscordImageURL(item.url)" :src="item.thumbnail || item.url" alt="" />
-              <div v-else class="thumb-placeholder"></div>
-              <div class="history-badges">
-                <span v-if="item.pinned">ピン止め</span>
-                <span :class="{ ok: hasHistoryDiscordRecord(item) && !item.discordDeleted, muted: !hasHistoryDiscordRecord(item), deleted: item.discordDeleted }">{{ historyDiscordLabel(item) }}</span>
-                <span :class="{ ok: item.localExists, muted: !item.outputPath, deleted: item.localDeleted }">{{ historyLocalLabel(item) }}</span>
-                <span v-if="item.qrUrls && item.qrUrls.length" class="ok">QR: {{ item.qrUrls.length }}</span>
-              </div>
-            </div>
-            <span class="history-name">{{ item.name || '画像' }}</span>
-            <small>{{ item.createdAt }}</small>
-            <div v-if="item.url || item.outputPath" class="history-paths">
-              <button v-if="item.url" class="link-button inline" @click.stop="copy(item.url)" :disabled="item.discordDeleted" title="URLをクリップボードへコピー">{{ item.url }}</button>
-              <button v-if="item.outputPath && item.localExists && !item.localDeleted" class="link-button inline" @click.stop="revealResultFile($event, item)" title="保存先を開く">{{ item.outputPath }}</button>
-            </div>
-            <div v-if="item.qrUrls && item.qrUrls.length" class="qr-url-list">
-              <strong>QRコードURL</strong>
-              <button v-for="qrUrl in item.qrUrls" :key="qrUrl" class="qr-url-chip" @click="copyQRURL($event, qrUrl)" title="QRコードURLをコピー">{{ qrUrl }}</button>
-            </div>
+      <section v-else-if="isSettings" ref="settingsPanel" class="panel settings-page">
+        <div class="settings-titlebar">
+          <button v-if="state.config && isAutoCaptureDetailActive" type="button" class="secondary icon-button" title="自動撮影設定の一覧へ戻ります。" aria-label="自動撮影設定の一覧へ戻る" @click="closeAutoCaptureDetail">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5" /></svg>
           </button>
-          <div v-if="historyDragSelecting" class="selection-rect" :style="historySelectionRectStyle"></div>
-        </div>
-        <p v-else class="empty">履歴はありません。</p>
-      </section>
-
-      <section v-else-if="isSettings" class="panel settings-page">
-        <div class="section-title settings-titlebar">
-          <div>
-            <h2>設定</h2>
-            <p v-if="state.message" class="message" :class="{ warning: isError }">{{ state.message }}</p>
+          <div class="settings-title">
+            <h2>{{ isAutoCaptureDetailActive ? autoCaptureDetailTitle() : settingsTabLabel }}</h2>
+            <p v-if="isAutoCaptureDetailActive" class="subtle">{{ autoCaptureDetailDescription() }}</p>
+          </div>
+          <div class="settings-actions">
+            <span v-if="saved" class="saved" role="status">保存しました</span>
+            <button type="button" class="secondary" @click="closeSettings" title="設定画面を閉じる">閉じる</button>
+            <button v-if="state.config" type="button" @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'">{{ saving ? '保存中' : '保存' }}</button>
           </div>
         </div>
-        <div v-if="state.config && isAutoCaptureDetailActive" class="settings-detail-backbar">
-          <button type="button" class="secondary" title="自動撮影設定の一覧へ戻ります。" aria-label="自動撮影設定の一覧へ戻る" @click="closeAutoCaptureDetail">戻る</button>
-        </div>
+        <p v-if="state.message" class="message settings-message" :class="{ warning: isError }">{{ state.message }}</p>
         <div v-if="state.config" class="settings-layout">
-          <aside class="settings-topbar" aria-label="設定ナビゲーション">
-            <div class="settings-tabs" role="tablist" aria-label="設定カテゴリ">
-              <div class="settings-nav-section">
-                <strong class="settings-nav-heading">主要カテゴリ</strong>
-                <button
-                  v-for="tab in settingsTabs.filter((item) => item.group === 'primary')"
-                  :key="tab.id"
-                  type="button"
-                  role="tab"
-                  :aria-selected="settingsTab === tab.id"
-                  :class="{ active: settingsTab === tab.id, 'unsaved-setting-tab': settingTabChanged(tab.id) }"
-                  :title="tab.label + '設定を開く'"
-                  @click="selectSettingsTab(tab.id)"
-                >{{ tab.label }}</button>
-              </div>
-              <div class="settings-nav-section">
-                <strong class="settings-nav-heading">詳細・その他</strong>
-                <button
-                  v-for="tab in settingsTabs.filter((item) => item.group === 'advanced')"
-                  :key="tab.id"
-                  type="button"
-                  role="tab"
-                  :aria-selected="settingsTab === tab.id"
-                  :class="{ active: settingsTab === tab.id, 'unsaved-setting-tab': settingTabChanged(tab.id) }"
-                  :title="tab.label + '設定を開く'"
-                  @click="selectSettingsTab(tab.id)"
-                >{{ tab.label }}</button>
-              </div>
-            </div>
-          </aside>
           <p v-if="error" class="error settings-error">{{ error }}</p>
           <div v-if="changedSettingLabels.length" class="unsaved-change-list" aria-label="未保存変更のある設定項目">
             <strong>未保存変更</strong>
             <span v-for="label in changedSettingLabels" :key="label" class="unsaved-change-chip">{{ label }}</span>
           </div>
 
-          <section v-if="settingsTab === 'feature'" class="settings-group" role="tabpanel">
-            <h3>機能 ON/OFF</h3>
-            <div class="setting-row" :class="settingRowChangedClass('autoPhoto.enabled')">
-              <div><strong>VRChat写真自動処理</strong><p>VRChat上で撮影されたときに処理します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="state.config.autoPhoto.enabled" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.autoPhoto.enabled }, settingRowChangedClass('autoPhoto.photoDirectory')]">
-              <div><strong>VRChat写真の監視フォルダ</strong><p>このフォルダに追加された画像を自動処理します。</p></div>
-              <div class="settings-control-stack">
-                <input v-model="state.config.autoPhoto.photoDirectory" :disabled="!state.config.autoPhoto.enabled" />
-                <div class="inline-actions">
-                  <button type="button" class="secondary" @click="choosePhotoDirectory" :disabled="!state.config.autoPhoto.enabled" title="VRChat写真の監視フォルダを選択する">フォルダを選択</button>
-                </div>
-                <p v-if="state.config.autoPhoto.enabled && autoProcessingWatchDirectoryWarning(state.config.autoPhoto.photoDirectory)" class="setting-note warning">{{ autoProcessingWatchDirectoryWarning(state.config.autoPhoto.photoDirectory) }}</p>
-              </div>
-            </div>
-            <div class="setting-row" :class="settingRowChangedClass('screenshotAutoPost.enabled')">
-              <div><strong>スクリーンショット自動処理</strong><p>Win + Shift + Sでスクリーンショットが撮られたときに処理します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="state.config.screenshotAutoPost.enabled" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.screenshotAutoPost.enabled }, settingRowChangedClass('screenshotAutoPost.screenshotDirectory')]">
-              <div><strong>スクリーンショットの監視フォルダ</strong><p>このフォルダに追加された画像を自動処理します。</p></div>
-              <div class="settings-control-stack">
-                <input v-model="state.config.screenshotAutoPost.screenshotDirectory" :disabled="!state.config.screenshotAutoPost.enabled" />
-                <div class="inline-actions">
-                  <button type="button" class="secondary" @click="chooseScreenshotDirectory" :disabled="!state.config.screenshotAutoPost.enabled" title="スクリーンショットの監視フォルダを選択する">フォルダを選択</button>
-                </div>
-                <p v-if="state.config.screenshotAutoPost.enabled && autoProcessingWatchDirectoryWarning(state.config.screenshotAutoPost.screenshotDirectory)" class="setting-note warning">{{ autoProcessingWatchDirectoryWarning(state.config.screenshotAutoPost.screenshotDirectory) }}</p>
-              </div>
-            </div>
-            <div class="setting-row" :class="settingRowChangedClass('autoCapture.schedule.enabled')">
-              <div><strong>自動定期撮影</strong><p>ONにすると、設定した間隔でVRChatカメラ撮影を繰り返します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.enabled" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureIntervalSec')]">
-              <div><strong>定期撮影の間隔</strong><p>1回の撮影開始から次の撮影開始までの秒数です。最小10秒です。</p></div>
-              <label><input type="number" min="10" step="1" v-model.number="autoCaptureSettings.schedule.captureIntervalSec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.initialDelaySec')]">
-              <div><strong>定期撮影の初回待機</strong><p>自動定期撮影を開始してから最初の撮影まで待つ秒数です。</p></div>
-              <label><input type="number" min="0" step="1" v-model.number="autoCaptureSettings.schedule.initialDelaySec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureOnStart')]">
-              <div><strong>開始時に撮影</strong><p>AvatarBeaconのOSC基準が確定したら、定期撮影の初回待機とは別に1回撮影します。ワールド移動中は延期します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.captureOnStart" :disabled="!autoCaptureSettings.schedule.enabled" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="settingRowChangedClass('output.detectQrCodeUrls')">
-              <div><strong>QRコードURL検出</strong><p>画像内のQRコードからURLを取得します。取得したURLはDiscord本文と結果画面に表示します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="state.config.output.detectQrCodeUrls" /><span></span></label>
-            </div>
-          </section>
+          <section v-if="settingsTab === 'automation'" class="settings-group" role="tabpanel"><automation-panel /></section>
 
           <section v-if="settingsTab === 'autoCapture'" class="settings-group" role="tabpanel">
-            <h3>撮影処理</h3>
             <div v-if="!autoCaptureDetailView" class="settings-explainer">
               <strong>自動撮影は、VRChatのカメラをOSCで操作し、自動で定期的に撮影する機能です。</strong>
               <p :class="['setting-note', autoCaptureAvatarBeaconOK ? 'ok' : 'warning']">{{ autoCaptureAvatarBeaconStatusLine }}</p>
@@ -2722,105 +2096,7 @@ const vueApp = createApp({
               </div>
             </div>
             <div v-if="autoCaptureDetailView" class="settings-detail-view">
-              <div class="settings-detail-header">
-                <div>
-                  <h4>{{ autoCaptureDetailTitle() }}</h4>
-                  <p>{{ autoCaptureDetailDescription() }}</p>
-                </div>
-              </div>
-              <template v-if="autoCaptureDetailView === 'composition'">
-                <section class="auto-capture-views" aria-label="構図設定">
-                  <div class="auto-capture-views-header">
-                    <div>
-                      <h4>構図設定</h4>
-                      <p>「撮影する」がONの構図を上から順番に撮影します。</p>
-                      <p v-if="effectiveAutoCapturePreplacedLocalAnchor">フォールバックモード中は、各構図の位置、拡大率、明るさ、表示対象はOSC送信されません。</p>
-                      <p v-if="avatarOscBasisStatus?.autoFallback && !effectiveAutoCapturePreplacedLocalAnchor">AvatarBeaconのbasis受信が30秒以上ないため、フォールバックモードOFFでは通常撮影に失敗する可能性があります。</p>
-                      <p v-else-if="!effectiveAutoCapturePreplacedLocalAnchor">プレイヤー基準構図はAvatarBeaconの受信状態がreadyのときに自動追従します。</p>
-                    </div>
-                    <div class="button-row">
-                      <button type="button" class="secondary" @click="resetCameraViewsToDefaults" :disabled="effectiveAutoCapturePreplacedLocalAnchor" :title="effectiveAutoCapturePreplacedLocalAnchor ? 'フォールバックモード中は構図位置、Zoom、明るさを使いません' : '初期の3構図へ戻す'">初期3構図に戻す</button>
-                    </div>
-                  </div>
-                  <div v-if="autoCaptureViews.length" class="view-list">
-                    <article v-for="(cameraView, index) in autoCaptureViews" :key="cameraView.id" class="view-card" :class="{ 'unsaved-setting-row': settingChanged('autoCapture.views.' + index) }">
-                      <div class="view-card-main">
-                        <label class="switch compact-switch" :title="cameraView.enabled ? '撮影する' : '撮影しない'">
-                          <input type="checkbox" v-model="cameraView.enabled" />
-                          <span></span>
-                        </label>
-                        <div class="view-fields">
-                          <label>
-                            <small>構図名</small>
-                            <input v-model.trim="cameraView.name" placeholder="構図名" />
-                          </label>
-                          <label>
-                            <small>座標系</small>
-                            <select v-model="cameraView.coordinateSpace" :disabled="effectiveAutoCapturePreplacedLocalAnchor">
-                              <option value="world">ワールド</option>
-                              <option value="player_local">プレイヤー基準</option>
-                            </select>
-                          </label>
-                          <div class="view-meta">
-                            <span :class="['status-pill', cameraView.enabled ? 'ok' : 'muted']">{{ cameraView.enabled ? '撮影する' : '撮影しない' }}</span>
-                            <span class="status-pill">{{ coordinateSpaceLabel(cameraView.coordinateSpace) }}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div class="pose-grid" :class="{ disabled: effectiveAutoCapturePreplacedLocalAnchor }">
-                        <label><small>位置 X</small><input type="number" step="0.001" v-model.number="cameraView.pose.position.x" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>位置 Y</small><input type="number" step="0.001" v-model.number="cameraView.pose.position.y" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>位置 Z</small><input type="number" step="0.001" v-model.number="cameraView.pose.position.z" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>回転 X</small><input type="number" step="0.001" v-model.number="cameraView.pose.rotation.x" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>回転 Y</small><input type="number" step="0.001" v-model.number="cameraView.pose.rotation.y" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>回転 Z</small><input type="number" step="0.001" v-model.number="cameraView.pose.rotation.z" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>拡大率</small><input type="number" min="20" max="150" step="0.1" v-model.number="cameraView.zoom" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>明るさ</small><input type="number" min="-10" max="10" step="0.1" v-model.number="cameraView.exposure" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                        <label><small>構図反映待機 (ms)</small><input type="number" min="0" max="30000" step="50" v-model.number="cameraView.settleDelayMs" :disabled="effectiveAutoCapturePreplacedLocalAnchor" title="0の場合は撮影・出力の共通待機値を使います" /></label>
-                        <label><small>撮影前追加待機 (ms)</small><input type="number" min="0" max="30000" step="50" v-model.number="cameraView.captureDelayMs" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /></label>
-                      </div>
-                      <div class="view-mask-controls" :class="{ disabled: effectiveAutoCapturePreplacedLocalAnchor }">
-                        <label><input type="checkbox" v-model="cameraView.localPlayer" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> 自分</label>
-                        <label><input type="checkbox" v-model="cameraView.remotePlayer" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> 他ユーザー</label>
-                        <label><input type="checkbox" v-model="cameraView.environment" :disabled="effectiveAutoCapturePreplacedLocalAnchor" /> ワールド</label>
-                      </div>
-                      <div class="view-actions">
-                        <button type="button" class="secondary" @click="moveAutoCaptureView(cameraView, -1)" :disabled="index === 0" :title="index === 0 ? '先頭なので上へ移動できません' : 'この構図を上へ移動'">↑</button>
-                        <button type="button" class="secondary" @click="moveAutoCaptureView(cameraView, 1)" :disabled="index === autoCaptureViews.length - 1" :title="index === autoCaptureViews.length - 1 ? '末尾なので下へ移動できません' : 'この構図を下へ移動'">↓</button>
-                        <button type="button" class="secondary" @click="saveCurrentCameraPoseToView(cameraView)" :disabled="effectiveAutoCapturePreplacedLocalAnchor" :title="effectiveAutoCapturePreplacedLocalAnchor ? 'フォールバックモード中は構図位置を使いません' : '現在の位置をこの構図へ取得する'">現在位置を取得</button>
-                        <button type="button" class="secondary" @click="moveCameraToView(cameraView)" :disabled="effectiveAutoCapturePreplacedLocalAnchor" :title="effectiveAutoCapturePreplacedLocalAnchor ? 'フォールバックモード中はVRChat内で配置済みのローカルアンカーCameraを使います' : 'この構図の位置へカメラを移動する'">この位置に移動</button>
-                        <button type="button" class="secondary" @click="testAutoCaptureView(cameraView)" title="この構図をテスト撮影する">テスト撮影</button>
-                        <button type="button" class="secondary" @click="duplicateAutoCaptureView(cameraView)" title="この構図を複製する">複製</button>
-                        <button type="button" class="secondary danger-button" @click="deleteAutoCaptureView(cameraView)" title="この構図を削除する">削除</button>
-                      </div>
-                      <p v-if="autoCaptureTestResults[cameraView.id]" :class="['setting-note', autoCaptureTestResults[cameraView.id].ok ? 'ok' : 'warning']">
-                        {{ autoCaptureTestResults[cameraView.id].message }}
-                      </p>
-                      <div v-if="autoCaptureTestResults[cameraView.id]" class="auto-capture-test-result">
-                        <small>更新: {{ autoCaptureTestResults[cameraView.id].updatedAt }}</small>
-                        <div v-if="autoCaptureTestResults[cameraView.id].results.length" class="test-result-list">
-                          <div v-for="(result, resultIndex) in autoCaptureTestResults[cameraView.id].results" :key="cameraView.id + '-test-' + resultIndex" class="test-result-item">
-                            <img v-if="result.thumbnail" :src="result.thumbnail" alt="" class="test-result-thumb" />
-                            <dl class="test-result-meta">
-                              <div><dt>保存先</dt><dd>{{ result.outputPath || result.sourcePath || 'なし' }}</dd></div>
-                              <div><dt>sidecar</dt><dd>{{ result.sidecarPath || 'なし' }}</dd></div>
-                              <div><dt>Discord URL</dt><dd>{{ result.url || 'なし' }}</dd></div>
-                              <div v-if="result.error"><dt>エラー</dt><dd>{{ result.error }}</dd></div>
-                            </dl>
-                            <button type="button" class="secondary" @click="revealAutoCaptureResult(result)" :disabled="!(result.outputPath || result.sourcePath)" :title="(result.outputPath || result.sourcePath) ? '撮影結果を保存先で表示する' : '表示できる保存先がありません'">表示</button>
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  </div>
-                  <p v-else class="empty">構図設定がありません。</p>
-                  <div class="composition-count-actions" aria-label="構図の追加削除">
-                    <button type="button" class="secondary composition-count-button" @click="addAutoCaptureView" title="構図を追加する">＋</button>
-                    <button type="button" class="secondary composition-count-button" @click="deleteLastAutoCaptureView" :disabled="!autoCaptureViews.length" :title="autoCaptureViews.length ? '末尾の構図を削除する' : '削除できる構図がありません'">－</button>
-                  </div>
-                </section>
-              </template>
-              <template v-else-if="autoCaptureDetailView === 'capture'">
+              <template v-if="autoCaptureDetailView === 'capture'">
                 <div class="settings-explainer">
                   <strong>自動撮影の待機時間</strong>
                   <p>各操作の待機時間をミリ秒単位で調整できます。短くしすぎると、カメラ反映前の画像や空のSpout senderを取得する場合があります。</p>
@@ -3097,15 +2373,25 @@ const vueApp = createApp({
                 <button type="button" class="secondary" title="フォールバックモードの自動ON/OFF設定を開きます。" aria-label="フォールバックモードの詳細設定" @click="openAutoCaptureDetail('fallback')">詳細設定</button>
               </div>
             </div>
-            <div class="setting-row" :class="settingRowChangedClass('autoCapture.views')">
-              <div>
-                <strong>構図設定</strong>
-                <p>撮影する構図、座標系、位置、拡大率、明るさ、表示対象、並び順を設定します。</p>
-                <p>有効な構図: {{ enabledAutoCaptureViewCount }} / {{ autoCaptureViews.length }}</p>
-              </div>
-              <div class="settings-overview-controls">
-                <button type="button" class="secondary" title="構図設定の詳細画面を開きます。" aria-label="構図設定の詳細設定" @click="openAutoCaptureDetail('composition')">詳細設定</button>
-              </div>
+            <div class="setting-row">
+              <div><strong>構図</strong><p>位置、拡大率、写すもの、撮る順番はカメラ画面で決めます。いまは{{ autoCaptureViews.length }}個のうち{{ enabledAutoCaptureViewCount }}個を撮影します。</p></div>
+              <button type="button" class="secondary" @click="navigateTo('camera')">カメラ画面を開く</button>
+            </div>
+            <div class="setting-row" :class="settingRowChangedClass('autoCapture.schedule.enabled')">
+              <div><strong>自動定期撮影</strong><p>ONにすると、設定した間隔でVRChatカメラ撮影を繰り返します。</p></div>
+              <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.enabled" /><span></span></label>
+            </div>
+            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureIntervalSec')]">
+              <div><strong>定期撮影の間隔</strong><p>1回の撮影開始から次の撮影開始までの秒数です。最小10秒です。</p></div>
+              <label><input type="number" min="10" step="1" v-model.number="autoCaptureSettings.schedule.captureIntervalSec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
+            </div>
+            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.initialDelaySec')]">
+              <div><strong>定期撮影の初回待機</strong><p>自動定期撮影を開始してから最初の撮影まで待つ秒数です。</p></div>
+              <label><input type="number" min="0" step="1" v-model.number="autoCaptureSettings.schedule.initialDelaySec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
+            </div>
+            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureOnStart')]">
+              <div><strong>開始時に撮影</strong><p>AvatarBeaconのOSC基準が確定したら、定期撮影の初回待機とは別に1回撮影します。ワールド移動中は延期します。</p></div>
+              <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.captureOnStart" :disabled="!autoCaptureSettings.schedule.enabled" /><span></span></label>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.idle')">
               <div>
@@ -3150,7 +2436,6 @@ const vueApp = createApp({
           </section>
 
           <section v-if="settingsTab === 'osc'" class="settings-group" role="tabpanel">
-            <h3>OSC</h3>
             <div class="settings-explainer">
               <strong>VRChat OSCの送受信と、他アプリへのOSC転送を設定します。</strong>
               <p>VRChatから届くOSCは、通常1つの受信ポートを1つのアプリがlistenします。ClipForVRChatがそのポートを使っている間、別アプリも同じポートで安定して同時受信できる前提にはできません。</p>
@@ -3180,12 +2465,6 @@ const vueApp = createApp({
               <label>
                 <input type="number" min="1" step="1" v-model.number="autoCaptureSettings.osc.poseFreshnessSec" />
               </label>
-            </div>
-            <div class="setting-row">
-              <div><strong>カメラOSCリセット</strong><p>VRChat User CameraのOSC操作状態を戻したいときに使います。</p></div>
-              <div class="settings-control-stack">
-                <button type="button" class="secondary" @click="resetCameraOSC" title="User CameraのOSC状態を初期化する">カメラOSCをリセット</button>
-              </div>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.playerLocal.basisSource', 'autoCapture.playerLocal.basisPose', 'autoCapture.playerLocal.calibrated')">
               <div><strong>プレイヤー基準の取得元</strong><p>AvatarBeaconを使う avatar_osc が通常の取得元です。manual は専用ギミックなしで手動保存した基準位置を使うフォールバックです。</p></div>
@@ -3248,110 +2527,13 @@ const vueApp = createApp({
                 <button type="button" class="secondary" @click="addOSCForwardTarget" :disabled="!autoCaptureSettings.osc.forward.enabled" :title="autoCaptureSettings.osc.forward.enabled ? 'OSC転送先を追加する' : 'OSC転送をONにすると追加できます'">転送先を追加</button>
               </div>
             </div>
-            <section class="osc-log-panel" aria-label="OSC受信ログ">
-              <div class="osc-log-header">
-                <div>
-                  <h4>OSC受信ログ</h4>
-                  <p>受信とforwardの一時ログです。通常の診断ログファイルには保存されません。</p>
-                </div>
-                <div class="inline-actions">
-                  <button type="button" class="secondary" @click="applyAvatarBeaconExcludeOSCFilter" title="AvatarBeacon basis parameter以外だけを表示する正規表現フィルタを適用する">AvatarBeacon以外</button>
-                  <button type="button" class="secondary" @click="applyAvatarBeaconOnlyOSCFilter" title="AvatarBeacon basis parameterとversionだけを表示する正規表現フィルタを適用する">AvatarBeaconのみ</button>
-                  <button type="button" class="secondary" @click="copyVisibleOSCLog" :disabled="filteredOSCLogEntries.length === 0" :title="filteredOSCLogEntries.length === 0 ? 'コピーできるOSCログがありません' : '表示中のOSCログをコピーする'">表示中ログをコピー</button>
-                </div>
-              </div>
-              <label>
-                <small>正規表現フィルタ</small>
-                <input v-model="oscLogFilter" placeholder="/avatar/parameters/avatar_beacon/coord|avatar_beacon/forward|usercamera" />
-              </label>
-              <p v-if="oscLogFilterError" class="setting-note warning">正規表現エラー: {{ oscLogFilterError }}</p>
-              <div class="osc-log-list" role="log" aria-live="polite">
-                <div v-for="entry in filteredOSCLogEntries" :key="entry.seq" class="osc-log-row">
-                  <span class="osc-log-time">{{ entry.time || '-' }}</span>
-                  <span :class="['status-pill', entry.status === 'error' || entry.status === 'invalid' ? 'warning' : entry.status === 'skipped' ? 'muted' : 'ok']">{{ oscLogDirectionLabel(entry.direction) }}</span>
-                  <span class="osc-log-main">{{ formatOSCLogLine(entry) }}</span>
-                </div>
-                <p v-if="filteredOSCLogEntries.length === 0" class="empty">表示できるOSCログはありません。</p>
-              </div>
-            </section>
-            <section class="osc-log-panel" aria-label="OSC送信ログ">
-              <div class="osc-log-header">
-                <div>
-                  <h4>OSC送信ログ</h4>
-                  <p>ClipForVRChatから送信したOSCだけを表示します。</p>
-                </div>
-                <button type="button" class="secondary" @click="copyVisibleOSCSendLog" :disabled="filteredOSCSendLogEntries.length === 0" :title="filteredOSCSendLogEntries.length === 0 ? 'コピーできるOSC送信ログがありません' : '表示中のOSC送信ログをコピーする'">表示中ログをコピー</button>
-              </div>
-              <div class="osc-log-list" role="log" aria-live="polite">
-                <div v-for="entry in filteredOSCSendLogEntries" :key="'send-' + entry.seq" class="osc-log-row">
-                  <span class="osc-log-time">{{ entry.time || '-' }}</span>
-                  <span :class="['status-pill', entry.status === 'error' || entry.status === 'invalid' ? 'warning' : entry.status === 'skipped' ? 'muted' : 'ok']">{{ oscLogDirectionLabel(entry.direction) }}</span>
-                  <span class="osc-log-main">{{ formatOSCLogLine(entry) }}</span>
-                </div>
-                <p v-if="filteredOSCSendLogEntries.length === 0" class="empty">表示できるOSC送信ログはありません。</p>
-              </div>
-            </section>
-            <section class="osc-log-panel" aria-label="OSCデバッグ送信">
-              <div class="osc-log-header">
-                <div>
-                  <h4>OSCデバッグ送信</h4>
-                  <p>現在のVRChat OSC送信先へ任意のOSCを送信します。<br />例: /chatbox/input test</p>
-                </div>
-              </div>
-              <div class="osc-debug-send">
-                <input v-model="debugOSCInput" @keydown.enter.prevent="sendDebugOSC" placeholder="/chatbox/input test" />
-                <button type="button" @click="sendDebugOSC" :disabled="debugOSCSending || !String(debugOSCInput || '').trim()" :title="debugOSCSending ? '送信中です' : '入力したOSCを送信する'">{{ debugOSCSending ? '送信中' : '送信' }}</button>
-              </div>
-              <p v-if="debugOSCResult" :class="['setting-note', debugOSCResult.ok ? 'ok' : 'warning']">
-                {{ debugOSCResult.message }}
-                <span v-if="debugOSCResult.target"> / {{ debugOSCResult.target }}</span>
-                <span v-if="debugOSCResult.address"> / {{ debugOSCResult.address }} {{ debugOSCResult.typeTags }}</span>
-              </p>
-            </section>
-          </section>
-
-          <section v-if="settingsTab === 'process'" class="settings-group" role="tabpanel">
-            <h3>縮小処理</h3>
-            <div class="setting-row" :class="settingRowChangedClass('output.uploadDiscord')">
-              <div><strong>ローカル保存</strong><p>処理した画像をローカルに保存します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="state.config.output.saveLocal" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.output.saveLocal }, settingRowChangedClass('image.outputDirectory')]">
-              <div><strong>出力先フォルダ</strong><p>ローカル保存時の保存先です。初期値はアプリと同じ場所にある output フォルダです。</p></div>
-              <div class="input-with-button">
-                <input v-model="state.config.image.outputDirectory" @blur="sanitizeOutputDirectory" placeholder="./output" :disabled="!state.config.output.saveLocal" />
-                <button class="secondary" @click="chooseOutputDirectory" :disabled="!state.config.output.saveLocal" :title="state.config.output.saveLocal ? '出力先フォルダを選ぶ' : 'ローカル保存をONにすると選べます'">選択</button>
-              </div>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.output.saveLocal }, settingRowChangedClass('image.suffix')]">
-              <div>
-                <strong>ファイル名サフィックス</strong>
-                <p>ローカル保存時のファイル名末尾に付ける文字です。</p>
-                <p>例: {{ outputExample }}</p>
-              </div>
-              <label>
-                <input v-model="state.config.image.suffix" :disabled="!state.config.output.saveLocal" />
-              </label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !usesEncodedImageOutput }, settingRowChangedClass('image.outputFormat')]">
-              <div><strong>出力形式</strong><p>保存やDiscord投稿に使う画像形式です。PNGは画質を保ちやすく、JPGは写真向きです。</p></div>
-              <label>
-                <select v-model="state.config.image.outputFormat" :disabled="!usesEncodedImageOutput">
-                  <option value="png">PNG</option>
-                  <option value="jpg">JPG</option>
-                </select>
-              </label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !usesEncodedImageOutput || !isJpegOutput }, settingRowChangedClass('image.jpegQuality')]">
-              <div><strong>JPEG品質</strong><p>{{ isJpegOutput ? 'JPG出力時の画質です。数字が大きいほど高画質です。Discord投稿でも使います。' : 'PNG出力では使用しません。' }}</p></div>
-              <label>
-                <input type="number" min="1" max="100" v-model.number="state.config.image.jpegQuality" :disabled="!usesEncodedImageOutput || !isJpegOutput" />
-              </label>
+            <div class="setting-row">
+              <div><strong>送受信の記録</strong><p>OSCの記録、手動送信、カメラの状態の初期化は接続画面にあります。</p></div>
+              <button type="button" class="secondary" @click="navigateTo('connection')">接続画面を開く</button>
             </div>
           </section>
 
           <section v-if="settingsTab === 'other'" class="settings-group" role="tabpanel">
-            <h3>その他</h3>
             <div class="setting-row">
               <div>
                 <strong>PC起動時に自動起動</strong>
@@ -3375,128 +2557,16 @@ const vueApp = createApp({
             </div>
           </section>
 
-          <section v-if="settingsTab === 'webhook'" class="settings-group" role="tabpanel">
-            <h3>投稿処理</h3>
-            <div class="setting-row">
-              <div><strong>Discord投稿</strong><p>縮小した画像をDiscord Webhookへ投稿し、VRChatで使うURLを取得します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="state.config.output.uploadDiscord" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.output.uploadDiscord }, settingRowChangedClass('output.copySingleUrlToClipboard')]">
-              <div><strong>投稿URLの自動コピー</strong><p>Discordに投稿したURLをクリップボードに保存します。</p></div>
-              <label class="switch"><input type="checkbox" v-model="state.config.output.copySingleUrlToClipboard" :disabled="!state.config.output.uploadDiscord" /><span></span></label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.output.uploadDiscord }, settingRowChangedClass('discord.webhookUrl')]">
-              <div>
-                <strong>通常投稿用Webhook URL</strong>
-                <p>Discordの投稿先チャンネルでWebhookを作成し、そのURLを貼り付けます。空の時は投稿できません。</p>
-                <button class="link-button" @click="openURL(webhookGuideUrl)" :disabled="!state.config.output.uploadDiscord" :title="state.config.output.uploadDiscord ? 'DiscordのWebhook作成方法を開く' : 'Discord投稿をONにすると開けます'">Discord公式: Webhookの作成方法</button>
-              </div>
-              <label>
-                <input type="password" v-model="state.config.discord.webhookUrl" placeholder="https://discord.com/api/webhooks/..." :disabled="!state.config.output.uploadDiscord" :class="{ 'attention-input': shouldWarnMissingPrimaryWebhook() }" />
-              </label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.output.uploadDiscord || !state.config.autoPhoto.enabled }, settingRowChangedClass('autoPhoto.webhookUrl')]">
-              <div><strong>VRChat写真用Webhook URL</strong><p>通常投稿とは別の投稿先にしたい場合だけ入力します。空の場合は通常投稿用Webhook URLへ投稿します。</p></div>
-              <label>
-                <input type="password" v-model="state.config.autoPhoto.webhookUrl" placeholder="空なら通常投稿用Webhook URLを使用" :disabled="!state.config.output.uploadDiscord || !state.config.autoPhoto.enabled" />
-                <p v-if="state.config.output.uploadDiscord && state.config.autoPhoto.enabled" :class="['setting-note', webhookFallbackNoteClass(state.config.autoPhoto.webhookUrl, state.config.autoPhoto.enabled)]">{{ webhookFallbackNote(state.config.autoPhoto.webhookUrl, state.config.autoPhoto.enabled) }}</p>
-              </label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.output.uploadDiscord || !state.config.screenshotAutoPost.enabled }, settingRowChangedClass('screenshotAutoPost.webhookUrl')]">
-              <div><strong>スクリーンショット用Webhook URL</strong><p>通常投稿とは別の投稿先にしたい場合だけ入力します。空の場合は通常投稿用Webhook URLへ投稿します。</p></div>
-              <label>
-                <input type="password" v-model="state.config.screenshotAutoPost.webhookUrl" placeholder="空なら通常投稿用Webhook URLを使用" :disabled="!state.config.output.uploadDiscord || !state.config.screenshotAutoPost.enabled" />
-                <p v-if="state.config.output.uploadDiscord && state.config.screenshotAutoPost.enabled" :class="['setting-note', webhookFallbackNoteClass(state.config.screenshotAutoPost.webhookUrl, state.config.screenshotAutoPost.enabled)]">{{ webhookFallbackNote(state.config.screenshotAutoPost.webhookUrl, state.config.screenshotAutoPost.enabled) }}</p>
-              </label>
-            </div>
-            <div class="setting-row" :class="[{ disabled: !state.config.autoCapture.discord.enabled }, settingRowChangedClass('autoCapture.discord.webhookUrl')]">
-              <div><strong>自動撮影用Webhook URL</strong><p>通常投稿とは別の投稿先にしたい場合だけ入力します。空の場合は通常投稿用Webhook URLへ投稿します。</p></div>
-              <label>
-                <input type="password" v-model="state.config.autoCapture.discord.webhookUrl" placeholder="空なら通常投稿用Webhook URLを使用" :disabled="!state.config.autoCapture.discord.enabled" />
-                <p v-if="state.config.autoCapture.discord.enabled" :class="['setting-note', webhookFallbackNoteClass(state.config.autoCapture.discord.webhookUrl, true)]">{{ webhookFallbackNote(state.config.autoCapture.discord.webhookUrl, true) }}</p>
-              </label>
-            </div>
-          </section>
         </div>
       </section>
 
-      <section v-else class="workspace">
-        <div class="drop-zone">
-          <div class="drop-card">
-            <div class="drop-icon">画像</div>
-            <h2>画像をここにドラッグ&ドロップ</h2>
-            <p>複数画像をまとめて処理できます。config.json をドロップすると設定画面を開きます。</p>
-            <span class="tooltip-action">
-              <button @click="processClipboard" title="クリップボード画像を処理する">クリップボード画像を処理</button>
-              <span class="tooltip">クリップボードにある画像を縮小し、設定に応じて保存やDiscord投稿を行います。</span>
-            </span>
-          </div>
-        </div>
-
-        <div class="result-panel">
-          <div class="result-heading">
-            <div>
-              <h2>{{ isError ? '確認が必要です' : '結果' }}</h2>
-              <p class="subtle">サムネイル上の表示からURLコピーやローカル保存先の表示ができます。</p>
-            </div>
-            <div class="result-actions">
-              <span class="tooltip-action">
-                <button class="secondary clear-button" @click="clearResults" :disabled="processing" :title="processing ? '処理中です' : '結果一覧を消す'">クリア</button>
-                <span class="tooltip">結果一覧から非表示にします。Discord上の画像や履歴データは削除しません。</span>
-              </span>
-              <span class="tooltip-action">
-                <button class="secondary" @click="openHistory" :disabled="processing" :title="processing ? '処理中です' : '履歴画面を開く'">履歴</button>
-                <span class="tooltip">過去の処理履歴を表示します。Discord、ローカル保存、QRコードURLの状態確認や削除操作ができます。</span>
-              </span>
-            </div>
-          </div>
-          <p v-if="state.message" class="message" :class="{ warning: isError }">{{ state.message }}</p>
-          <div v-if="processing && totalProcessingCount" class="overall-progress">
-            <div><span>全体の進捗</span><strong>{{ processedCount }} / {{ totalProcessingCount }}</strong></div>
-            <div class="progress-track"><span :style="{ width: overallProgress + '%' }"></span></div>
-          </div>
-          <p v-if="error" class="error">{{ error }}</p>
-
-          <div v-if="hasResultItems" class="thumb-grid">
-            <article v-for="(item, index) in resultItems" :key="item.name + item.outputPath + item.url + item.error + index" class="thumb-card">
-              <div class="thumb-media" :class="{ actionable: hasResultImageAction(item) }" :title="resultImageActionLabel(item)">
-                <img v-if="item.thumbnail" :src="item.thumbnail" alt="" />
-                <div v-else class="thumb-placeholder">
-                  <span class="progress-ring" :style="{ '--progress': (item.progress || 35) + '%' }"></span>
-                </div>
-                <div v-if="item.processing" class="processing-overlay">
-                  <span class="progress-ring" :style="{ '--progress': (item.progress || 35) + '%' }"></span>
-                  <strong>処理中</strong>
-                </div>
-                <div v-else-if="hasResultImageAction(item)" class="result-action-overlay" aria-hidden="true">
-                  <div v-if="canCopyResultURL(item)" class="result-action-zone copy-zone">
-                    <strong>URLをコピー</strong>
-                    <span>Discord投稿URL</span>
-                  </div>
-                  <div v-if="canRevealResultFile(item)" class="result-action-zone reveal-zone">
-                    <strong>保存先で表示</strong>
-                    <span>Explorerで画像を選択</span>
-                  </div>
-                </div>
-                <button v-if="canCopyResultURL(item)" class="result-action-button result-action-copy" @click="copyResultURL($event, item)" aria-label="URLをコピー" title="URLをコピー"></button>
-                <button v-if="canRevealResultFile(item)" class="result-action-button result-action-reveal" @click="revealResultFile($event, item)" aria-label="保存先で表示" title="保存先で表示"></button>
-              </div>
-              <span>{{ item.name }}</span>
-              <div v-if="item.qrUrls && item.qrUrls.length" class="qr-url-list">
-                <strong>QRコードURL</strong>
-                <button v-for="qrUrl in item.qrUrls" :key="qrUrl" class="qr-url-chip" @click="copyQRURL($event, qrUrl)" title="QRコードURLをコピー">{{ qrUrl }}</button>
-              </div>
-              <small v-if="item.error" class="error">{{ item.error }}</small>
-            </article>
-          </div>
-          <p v-else class="empty">まだ処理結果はありません。</p>
-        </div>
-      </section>
+      </div>
+      </template>
 
       <div v-if="dragging" class="drop-overlay">
         <div>
           <strong>ここにドロップ</strong>
-          <span>画像ファイルまたは config.json を処理できます</span>
+          <span>画像は処理して写真に追加、config.json は設定として開きます</span>
         </div>
       </div>
       <div v-if="pendingSettingsLeave" class="modal-backdrop" role="dialog" aria-modal="true">
@@ -3544,9 +2614,53 @@ const vueApp = createApp({
           <p v-if="error" class="error">{{ error }}</p>
           <div class="button-row dialog-actions">
             <button @click="confirmAutoPostSettings" :disabled="saving" :title="saving ? '保存中です' : 'この内容で保存する'">{{ saving ? '保存中' : '確認して保存' }}</button>
-            <button class="secondary" @click="openAutoProcessingSettings" :disabled="saving" :title="saving ? '保存中です' : '機能設定を開く'">機能設定を開く</button>
-            <button class="secondary" @click="openDiscordWebhookSettings" :disabled="saving" :title="saving ? '保存中です' : 'Discord投稿設定を開く'">Discord投稿設定を開く</button>
+            <button class="secondary" @click="openAutoProcessingSettings" :disabled="saving" :title="saving ? '保存中です' : '画像の扱いを開く'">画像の扱いを開く</button>
             <button class="secondary" @click="cancelAutoPostConfirmation" :disabled="saving" :title="saving ? '保存中です' : '確認を閉じる'">キャンセル</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="postingConfirmation" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="posting-title">
+        <div class="confirm-dialog">
+          <h2 id="posting-title">Discordへ投稿する画像が変わります</h2>
+          <ul class="confirmation-list">
+            <li v-for="item in postingConfirmation.items" :key="item.id">
+              <strong>{{ item.label }}</strong>
+              <span>{{ item.started ? 'これから届く画像を投稿します。' : '投稿先または見張るフォルダが変わります。' }}</span>
+              <span :class="{ warning: !item.target }">投稿先: {{ item.targetLabel }}</span>
+              <span v-if="item.directory">見張るフォルダ: {{ item.directory }}</span>
+              <span v-if="item.warning" class="warning">{{ item.warning }}</span>
+            </li>
+          </ul>
+          <div class="button-row dialog-actions">
+            <button type="button" @click="answerPosting(true)">この内容で投稿する</button>
+            <button type="button" class="secondary" @click="answerPosting(false)">変更をやめる</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="deleteRequest" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+        <div class="confirm-dialog">
+          <h2 id="delete-title">{{ deleteRequest.items.length }}枚の写真をどこから消しますか</h2>
+          <div class="delete-options">
+            <label class="check-line"><input type="checkbox" v-model="deleteRequest.discord" :disabled="!deletableTargets.discord.length || deleteRequest.busy" />Discordの投稿（{{ deletableTargets.discord.length }}件）</label>
+            <label class="check-line"><input type="checkbox" v-model="deleteRequest.local" :disabled="!deletableTargets.local.length || deleteRequest.busy" />PCに保存したファイル（{{ deletableTargets.local.length }}件）</label>
+            <label class="check-line"><input type="checkbox" v-model="deleteRequest.entry" :disabled="!deletableTargets.entry.length || deleteRequest.busy" />この一覧（{{ deletableTargets.entry.length }}件）</label>
+          </div>
+          <p>Discordの投稿とファイルは元に戻せません。一覧から消すと、このアプリからDiscordの投稿を消せなくなります。</p>
+          <p v-if="deletableTargets.pinned.length">ピン留めした{{ deletableTargets.pinned.length }}枚は残します。</p>
+          <p v-if="deleteRequest.error" class="error">{{ deleteRequest.error }}</p>
+          <div class="button-row dialog-actions">
+            <button type="button" class="danger-solid" @click="confirmDelete" :disabled="!deleteReady">{{ deleteRequest.busy ? '削除しています' : '削除' }}</button>
+            <button type="button" class="secondary" @click="deleteRequest = null" :disabled="deleteRequest.busy">キャンセル</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="question" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="question-title">
+        <div class="confirm-dialog">
+          <h2 id="question-title">{{ question.title }}</h2>
+          <p>{{ question.message }}</p>
+          <div class="button-row dialog-actions">
+            <button type="button" class="danger-solid" @click="answerQuestion(true)">{{ question.action }}</button>
+            <button type="button" class="secondary" @click="answerQuestion(false)">キャンセル</button>
           </div>
         </div>
       </div>
@@ -3561,6 +2675,10 @@ const vueApp = createApp({
     </main>
   `
 })
+
+for (const component of [AppIcon, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, PhotoScreen]) {
+  vueApp.component(component.name, component)
+}
 
 try {
   setBootStatus('Vueをマウントしています。')

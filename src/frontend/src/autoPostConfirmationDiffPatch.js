@@ -49,12 +49,16 @@ function primaryWebhook(config) {
   return String(config?.discord?.webhookUrl || '').trim()
 }
 
+// uploadEnabled は種類ごとの投稿設定を返す。種類ごとの設定がない古い設定では全体の設定を使う。
+function uploadEnabled(config, source) {
+  return Boolean(config?.automation?.[source]?.uploadDiscord ?? config?.output?.uploadDiscord)
+}
+
 function autoPhotoSnapshot(vm, config) {
   const autoPhoto = config?.autoPhoto || {}
-  const output = config?.output || {}
   const target = effectiveWebhookURL(vm, autoPhoto.webhookUrl, primaryWebhook(config))
   return {
-    enabled: Boolean(output.uploadDiscord && autoPhoto.enabled),
+    enabled: Boolean(uploadEnabled(config, 'photo') && autoPhoto.enabled),
     directory: String(autoPhoto.photoDirectory || ''),
     target: String(target || '')
   }
@@ -62,10 +66,9 @@ function autoPhotoSnapshot(vm, config) {
 
 function screenshotSnapshot(vm, config) {
   const screenshot = config?.screenshotAutoPost || {}
-  const output = config?.output || {}
   const target = effectiveWebhookURL(vm, screenshot.webhookUrl, primaryWebhook(config))
   return {
-    enabled: Boolean(output.uploadDiscord && screenshot.enabled),
+    enabled: Boolean(uploadEnabled(config, 'screenshot') && screenshot.enabled),
     directory: String(screenshot.screenshotDirectory || ''),
     target: String(target || '')
   }
@@ -95,10 +98,9 @@ function buildCurrentAutoPostConfirmationItems(vm, config) {
   const autoCapture = config?.autoCapture || {}
   const autoCaptureSchedule = autoCapture.schedule || {}
   const autoCaptureDiscord = autoCapture.discord || {}
-  const output = config?.output || {}
   const primary = primaryWebhook(config)
 
-  if (output.uploadDiscord && autoPhoto.enabled) {
+  if (uploadEnabled(config, 'photo') && autoPhoto.enabled) {
     const target = effectiveWebhookURL(vm, autoPhoto.webhookUrl, primary)
     items.push({
       label: 'VRChat写真自動処理',
@@ -107,7 +109,7 @@ function buildCurrentAutoPostConfirmationItems(vm, config) {
       warning: watchDirectoryWarning(vm, autoPhoto.photoDirectory)
     })
   }
-  if (output.uploadDiscord && screenshot.enabled) {
+  if (uploadEnabled(config, 'screenshot') && screenshot.enabled) {
     const target = effectiveWebhookURL(vm, screenshot.webhookUrl, primary)
     items.push({
       label: 'スクリーンショット自動処理',
