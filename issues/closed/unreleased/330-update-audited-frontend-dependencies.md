@@ -27,4 +27,4 @@ issue 329の作業ブランチでCIを確認したところ、`Build Windows exe
 - [x] `package-lock.json` だけを `npm audit fix` で更新し、監査が0件になる。
 - [x] 更新後にフロントエンドのテスト、ビルド、操作確認が通る。
 - [x] `go.mod`、CI、ReleaseのGoを1.26.12へ揃え、呼び出している脆弱性が0件になる。
-- [ ] GitHub ActionsのWindowsビルドが通る。
+- [x] GitHub ActionsのWindowsビルドが通る。
