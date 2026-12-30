@@ -49,7 +49,7 @@
 | 325 | [v0.1.8-rc6を公開して実機確認可能にする](325-release-v0.1.8-rc6.md) | 要対応 | `v0.1.8-rc6` | Release Notesと対象Issueを更新し、prereleaseと3種類の配布Assetを作成・確認する。 |
 | 327 | [GUIをシンプルでモダンなデザインへ刷新する](327-refresh-gui-design.md) | 要確認 | 未定 | 左サイドバー、余白の少ないレイアウト、統一配色、ライト/ダーク追従、既定ウィンドウ拡大へ刷新する。Windows実機確認待ち。 |
 | 329 | [採用したUI再設計案を実アプリへ実装する](329-implement-adopted-ui-redesign.md) | 要確認 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を実装する。 |
-| 330 | [フロントエンド依存の脆弱性監査エラーを解消する](330-update-audited-frontend-dependencies.md) | 要確認 | 未定 | CIの `npm audit` 失敗を、範囲指定内の依存更新で解消する。 |
+| 330 | [CIの脆弱性監査エラーを解消する](330-update-audited-frontend-dependencies.md) | 要確認 | 未定 | `npm audit` と `govulncheck` の失敗を、依存とGoのパッチ更新で解消する。 |
 
 ## 状態の意味
 

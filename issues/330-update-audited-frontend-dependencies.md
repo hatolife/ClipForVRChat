@@ -1,4 +1,4 @@
-# フロントエンド依存の脆弱性監査エラーを解消する
+# CIの脆弱性監査エラーを解消する
 
 ## 指示
 
@@ -15,7 +15,8 @@ issue 329の作業ブランチでCIを確認したところ、`Build Windows exe
 ## 問題
 
 - `vite`、`vue`、`@vue/server-renderer`、`source-map-js` に新しい脆弱性情報が公開され、監査が失敗する。
-- lockfileは `develop` と同じ内容だったため、`develop` でも次のCI実行時に失敗する見込み。
+- Go 1.26.7の標準ライブラリ（`net/http`、`crypto/tls`、`crypto/x509`、`mime/multipart`）にも新しい脆弱性情報が公開され、`govulncheck` が失敗する。修正版は1.26.12までに揃っている。
+- lockfileとGoの版は `develop` と同じ内容だったため、`develop` でも次のCI実行時に失敗する見込み。
 
 ## 期待する挙動
 
@@ -25,4 +26,5 @@ issue 329の作業ブランチでCIを確認したところ、`Build Windows exe
 
 - [x] `package-lock.json` だけを `npm audit fix` で更新し、監査が0件になる。
 - [x] 更新後にフロントエンドのテスト、ビルド、操作確認が通る。
+- [x] `go.mod`、CI、ReleaseのGoを1.26.12へ揃え、呼び出している脆弱性が0件になる。
 - [ ] GitHub ActionsのWindowsビルドが通る。
