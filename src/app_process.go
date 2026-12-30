@@ -18,7 +18,7 @@ func (a *App) ClearResults() UIState {
 		}
 	}
 	if len(ids) > 0 {
-		if history, err := appcore.MarkHistoryCleared(appcore.HistoryPath(a.configPath), ids); err == nil {
+		if history, err := a.state.Config.HistoryOutputs().MarkCleared(appcore.HistoryPath(a.configPath), ids); err == nil {
 			a.state.History = history
 		}
 	}
@@ -47,7 +47,7 @@ func (a *App) SaveConfigAndProcess(cfg appcore.Config, paths []string) (UIState,
 	}
 	copyErr := copySingleURLIfNeeded(cfg, results)
 	appcore.AnnotateResultsWithVRChatContext(cfg, results)
-	if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); historyErr == nil {
+	if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), results); historyErr == nil {
 		a.state.History = history
 	}
 	visibleResults := userVisibleResults(results)
@@ -95,7 +95,7 @@ func (a *App) ProcessToState(paths []string) (UIState, error) {
 	}
 	copyErr := copySingleURLIfNeeded(cfg, results)
 	appcore.AnnotateResultsWithVRChatContext(cfg, results)
-	if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); historyErr == nil {
+	if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), results); historyErr == nil {
 		a.state.History = history
 	}
 	a.state.Config = cfg
@@ -128,7 +128,7 @@ func (a *App) Process(paths []string) ([]appcore.Result, error) {
 	}
 	_ = copySingleURLIfNeeded(cfg, results)
 	appcore.AnnotateResultsWithVRChatContext(cfg, results)
-	_, _ = appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results)
+	_, _ = cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), results)
 	a.logProcessingResultLocked("process_api", results, userVisibleResults(results), "")
 	return results, nil
 }

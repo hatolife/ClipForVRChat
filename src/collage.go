@@ -67,7 +67,7 @@ func (a *App) saveCollage(cfg appcore.Config, img image.Image) (appcore.Result, 
 	appcore.AnnotateResultsWithVRChatContext(cfg, results)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, err := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results)
+	history, err := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), results)
 	if err != nil {
 		return result, err
 	}

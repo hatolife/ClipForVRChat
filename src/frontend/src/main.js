@@ -14,6 +14,7 @@ import { ConnectionScreen } from './connectionScreen.js'
 import { AppIcon } from './icons.js'
 import { MiniWindow } from './miniWindow.js'
 import { PhotoScreen } from './photoScreen.js'
+import { canDeleteHistoryLocal } from './photoLibrary.js'
 import { newAutoCaptureView, oscForwardTargetIsSelf, uniqueAutoCaptureViewId, withAutoCaptureDefaults, withCameraViewDefaults } from './autoCaptureSettings.js'
 import { formatOSCLogLine, normalizeAvatarOSCBasisStatus, oscLogDirectionLabel } from './oscText.js'
 import { autoProcessingWatchDirectoryWarning, isTrustedDiscordImageURL, maskWebhook } from './postingSafety.js'
@@ -848,9 +849,7 @@ const vueApp = createApp({
     canDeleteHistoryDiscord(item) {
       return !!(item && !item.pinned && !item.discordDeleted && this.hasHistoryDiscordRecord(item) && item.discordMessageId && item.discordWebhookId)
     },
-    canDeleteHistoryLocal(item) {
-      return !!(item && !item.pinned && item.outputPath && !item.localDeleted && item.localExists)
-    },
+    canDeleteHistoryLocal,
     async copy(url) {
       if (!url) return
       this.logUserAction('button_click', 'copy_text')

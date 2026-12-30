@@ -129,7 +129,7 @@ func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Confi
 				appcore.AppendDiagnosticLog(logPath, "auto-photo url copy failed: %v", err)
 			}
 			appcore.AnnotateResultsWithVRChatContext(cfg, results)
-			if history, err := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); err == nil {
+			if history, err := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), results); err == nil {
 				a.state.History = history
 			}
 			event.Result = results[0]
@@ -246,7 +246,7 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
-		if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
+		if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
 			a.state.History = history
 		}
 		a.state.Message = fmt.Sprintf("自動撮影で%d件撮影しました。", len(visible))

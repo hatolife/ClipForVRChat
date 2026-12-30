@@ -280,7 +280,7 @@ func (a *App) executeAutoCaptureTest(cfg appcore.Config, viewID string, release 
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
-		if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
+		if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
 			a.state.History = history
 		}
 		a.state.Message = fmt.Sprintf("自動撮影テストで%d件撮影しました。", len(visible))

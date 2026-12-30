@@ -25,6 +25,7 @@ type HistoryEntry struct {
 	Pinned           bool     `json:"pinned,omitempty"`
 	DiscordDeleted   bool     `json:"discordDeleted"`
 	LocalExists      bool     `json:"localExists,omitempty"`
+	LocalReadOnly    bool     `json:"localReadOnly,omitempty"`
 	LocalDeleted     bool     `json:"localDeleted,omitempty"`
 	CreatedAt        string   `json:"createdAt"`
 	ClearedAt        string   `json:"clearedAt,omitempty"`
@@ -50,15 +51,41 @@ func HistoryPath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "history.json")
 }
 
+// HistoryOutputs は通常の保存先と、表示だけに使う定期撮影の保存先を区別する。
+// 定期撮影にはVRChatが撮影した原本が含まれるため、削除可能な範囲に加えない。
+type HistoryOutputs struct {
+	managed string
+	capture string
+}
+
+func (c Config) HistoryOutputs() HistoryOutputs {
+	return HistoryOutputs{managed: c.Image.OutputDirectory, capture: c.AutoCapture.Output.Directory}
+}
+
+func (o HistoryOutputs) managedDir() string {
+	if strings.TrimSpace(o.managed) == "" {
+		return "output"
+	}
+	return o.managed
+}
+
 func LoadHistory(path string) ([]HistoryEntry, error) {
-	return LoadHistoryWithBaseDir(path, filepath.Dir(path))
+	return HistoryOutputs{}.Load(path)
 }
 
 func LoadHistoryWithBaseDir(path string, baseDir string) ([]HistoryEntry, error) {
-	return LoadHistoryWithManagedOutputDir(path, baseDir, filepath.Join(baseDir, "output"))
+	return HistoryOutputs{}.load(path, baseDir)
 }
 
 func LoadHistoryWithManagedOutputDir(path string, baseDir string, outputDir string) ([]HistoryEntry, error) {
+	return HistoryOutputs{managed: outputDir}.load(path, baseDir)
+}
+
+func (o HistoryOutputs) Load(path string) ([]HistoryEntry, error) {
+	return o.load(path, filepath.Dir(path))
+}
+
+func (o HistoryOutputs) load(path, baseDir string) ([]HistoryEntry, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- history path is derived from the active app config path.
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -70,7 +97,7 @@ func LoadHistoryWithManagedOutputDir(path string, baseDir string, outputDir stri
 	if err := json.Unmarshal(data, &history); err != nil {
 		return nil, err
 	}
-	enrichHistoryStatus(history, baseDir, outputDir)
+	o.refreshFiles(history, baseDir)
 	return history, nil
 }
 
@@ -86,10 +113,15 @@ func SaveHistory(path string, history []HistoryEntry) error {
 }
 
 func AddResultsToHistory(path string, results []Result) ([]HistoryEntry, error) {
-	history, err := LoadHistory(path)
+	return HistoryOutputs{}.AddResults(path, results)
+}
+
+func (o HistoryOutputs) AddResults(path string, results []Result) ([]HistoryEntry, error) {
+	history, err := o.Load(path)
 	if err != nil {
 		return history, err
 	}
+	originalCount := len(history)
 	now := time.Now().Format(time.RFC3339)
 	for i := range results {
 		if results[i].Error != "" || !ResultHasUserVisibleWork(results[i]) {
@@ -125,7 +157,7 @@ func AddResultsToHistory(path string, results []Result) ([]HistoryEntry, error) 
 		history = append([]HistoryEntry{entry}, history...)
 		results[i].HistoryID = entry.ID
 	}
-	enrichHistoryStatus(history, filepath.Dir(path), filepath.Join(filepath.Dir(path), "output"))
+	o.refreshFiles(history[:len(history)-originalCount], filepath.Dir(path))
 	return history, SaveHistory(path, history)
 }
 
@@ -143,7 +175,11 @@ func ResultHasUserVisibleWork(result Result) bool {
 }
 
 func MarkHistoryCleared(path string, ids []string) ([]HistoryEntry, error) {
-	history, err := LoadHistoryWithBaseDir(path, filepath.Dir(path))
+	return HistoryOutputs{}.MarkCleared(path, ids)
+}
+
+func (o HistoryOutputs) MarkCleared(path string, ids []string) ([]HistoryEntry, error) {
+	history, err := o.Load(path)
 	if err != nil {
 		return history, err
 	}
@@ -167,7 +203,11 @@ func MarkHistoryCleared(path string, ids []string) ([]HistoryEntry, error) {
 }
 
 func SetHistoryPinned(path string, id string, pinned bool) ([]HistoryEntry, error) {
-	history, err := LoadHistory(path)
+	return HistoryOutputs{}.SetPinned(path, id, pinned)
+}
+
+func (o HistoryOutputs) SetPinned(path string, id string, pinned bool) ([]HistoryEntry, error) {
+	history, err := o.Load(path)
 	if err != nil {
 		return history, err
 	}
@@ -181,7 +221,11 @@ func SetHistoryPinned(path string, id string, pinned bool) ([]HistoryEntry, erro
 }
 
 func DeleteHistoryEntries(path string, ids []string) ([]HistoryEntry, int, error) {
-	history, err := LoadHistory(path)
+	return HistoryOutputs{}.DeleteEntries(path, ids)
+}
+
+func (o HistoryOutputs) DeleteEntries(path string, ids []string) ([]HistoryEntry, int, error) {
+	history, err := o.Load(path)
 	if err != nil {
 		return history, 0, err
 	}
@@ -202,11 +246,16 @@ func DeleteHistoryEntries(path string, ids []string) ([]HistoryEntry, int, error
 }
 
 func DeleteLocalHistoryFiles(path string, ids []string) ([]HistoryEntry, int, error) {
-	return DeleteLocalHistoryFilesWithManagedOutputDir(path, ids, filepath.Join(filepath.Dir(path), "output"))
+	return HistoryOutputs{}.DeleteLocalFiles(path, ids)
 }
 
 func DeleteLocalHistoryFilesWithManagedOutputDir(path string, ids []string, outputDir string) ([]HistoryEntry, int, error) {
-	history, err := LoadHistory(path)
+	return HistoryOutputs{managed: outputDir}.DeleteLocalFiles(path, ids)
+}
+
+func (o HistoryOutputs) DeleteLocalFiles(path string, ids []string) ([]HistoryEntry, int, error) {
+	outputDir := o.managedDir()
+	history, err := o.Load(path)
 	if err != nil {
 		return history, 0, err
 	}
@@ -217,7 +266,7 @@ func DeleteLocalHistoryFilesWithManagedOutputDir(path string, ids []string, outp
 	}
 	deleted := 0
 	for i := range history {
-		if !idSet[history[i].ID] || history[i].Pinned || strings.TrimSpace(history[i].OutputPath) == "" || history[i].LocalDeleted {
+		if !idSet[history[i].ID] || history[i].Pinned || history[i].LocalReadOnly || strings.TrimSpace(history[i].OutputPath) == "" || history[i].LocalDeleted {
 			continue
 		}
 		if err := removeHistoryOutputFile(history[i].OutputPath, filepath.Dir(path), outputDir); err != nil {
@@ -228,7 +277,7 @@ func DeleteLocalHistoryFilesWithManagedOutputDir(path string, ids []string, outp
 		history[i].LocalDeletedAt = now
 		deleted++
 	}
-	enrichHistoryStatus(history, filepath.Dir(path), outputDir)
+	o.refreshFiles(history, filepath.Dir(path))
 	return history, deleted, SaveHistory(path, history)
 }
 
@@ -254,7 +303,11 @@ func PurgeUnavailableHistory(path string) ([]HistoryEntry, int, error) {
 }
 
 func PurgeDiscordDeletedHistory(path string, deleteOutput bool) ([]HistoryEntry, int, error) {
-	history, err := LoadHistory(path)
+	return HistoryOutputs{}.PurgeDiscordDeleted(path, deleteOutput)
+}
+
+func (o HistoryOutputs) PurgeDiscordDeleted(path string, deleteOutput bool) ([]HistoryEntry, int, error) {
+	history, err := o.Load(path)
 	if err != nil {
 		return history, 0, err
 	}
@@ -265,7 +318,7 @@ func PurgeDiscordDeletedHistory(path string, deleteOutput bool) ([]HistoryEntry,
 			kept = append(kept, entry)
 			continue
 		}
-		if deleteOutput {
+		if deleteOutput && !entry.LocalReadOnly {
 			_ = removeHistoryOutputFile(entry.OutputPath, filepath.Dir(path), filepath.Join(filepath.Dir(path), "output"))
 			_ = removeHistorySidecarFile(entry.OutputPath, filepath.Dir(path), filepath.Join(filepath.Dir(path), "output"))
 		}
@@ -297,19 +350,25 @@ func removeHistorySidecarFile(path string, baseDir string, outputDir string) err
 	return nil
 }
 
-func enrichHistoryStatus(history []HistoryEntry, baseDir string, outputDir string) {
+func (o HistoryOutputs) refreshFiles(history []HistoryEntry, baseDir string) {
+	managed := o.managedDir()
 	for i := range history {
-		history[i].LocalExists = localHistoryFileExists(history[i], baseDir, outputDir)
+		entry := &history[i]
+		entry.LocalExists = false
+		entry.LocalReadOnly = false
+		if entry.LocalDeleted {
+			continue
+		}
+		path := ResolveManagedHistoryOutputPath(entry.OutputPath, baseDir, managed)
+		if path == "" && entry.Kind == SourceAutoCapture {
+			path = ResolveManagedHistoryOutputPath(entry.OutputPath, baseDir, o.capture)
+			entry.LocalReadOnly = path != ""
+		}
+		if path != "" {
+			stat, err := os.Stat(path)
+			entry.LocalExists = err == nil && stat.Mode().IsRegular()
+		}
 	}
-}
-
-func localHistoryFileExists(entry HistoryEntry, baseDir string, outputDir string) bool {
-	path := ResolveManagedHistoryOutputPath(entry.OutputPath, baseDir, outputDir)
-	if path == "" || entry.LocalDeleted {
-		return false
-	}
-	stat, err := os.Stat(path)
-	return err == nil && !stat.IsDir()
 }
 
 func ResolveHistoryOutputPath(path string, baseDir string) string {
