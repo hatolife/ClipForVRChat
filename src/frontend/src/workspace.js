@@ -1,16 +1,18 @@
 import { api } from './appApi.js'
-import { openCollage } from './collageEditor.js'
 import { collagePhotoPaths, scheduleViews } from './collageModel.js'
 import { missingWebhookSources, postingChanges } from './automationRules.js'
 import { connectionAdvice } from './connectionAdvice.js'
 
 const connectionPollMs = 3000
 
-// workspace は写真、カメラ、自動化、接続の各画面が共有する状態と操作を持つ。
+// workspace は写真、カメラ、マルチカメラ、自動化、接続の各画面が共有する状態と操作を持つ。
 export const workspace = {
   data() {
     return {
-      collageOpen: false,
+      multiCameraRequest: null,
+      multiCameraDraft: null,
+      multiCameraBusy: false,
+      dollyRunning: false,
       savedConfigJSON: '',
       configDirty: false,
       configTimer: null,
@@ -150,35 +152,30 @@ export const workspace = {
       this.logUserAction('button_click', `posting_confirmation accepted=${accepted}`)
       confirmation?.resolve(accepted)
     },
-    async showCollage(mode, items = []) {
-      if (this.collageOpen || this.processing || !this.state.config) return
-      const paths = collagePhotoPaths(items)
-      if (paths.length !== items.length || paths.length > 7) {
+    async showMultiCamera(mode, items = []) {
+      if (this.processing || !this.state.config) return
+      const files = collagePhotoPaths(items)
+      if (files.length !== items.length || files.length > 7) {
         this.showToast('端末にある写真を7枚まで選んでください。')
         return
       }
-      this.collageOpen = true
-      try {
-        if (!(await this.flushConfig())) return
-        const next = await openCollage(api, this, mode, paths)
-        // 投稿確認はネイティブのダイアログが閉じてから表示する。
-        if (next !== undefined) {
-          this.state.config.scheduledCollage = next
-          this.commitConfig()
-          if (await this.flushConfig()) {
-            await this.refreshCaptureStatus()
-            this.showToast(next ? '定期撮影にコラージュを適用しました。' : '定期撮影のコラージュを解除しました。')
-          }
-        }
-      } catch (err) {
-        this.error = String(err)
-      } finally {
-        this.collageOpen = false
-      }
+      await this.navigateTo('multiCamera', { mode, files })
     },
-    async saveCollageView(view) {
+    async applyScheduledCollage(layout) {
+      this.state.config.scheduledCollage = layout
+      this.commitConfig()
+      if (!(await this.flushConfig())) return false
+      await this.refreshCaptureStatus()
+      this.showToast(layout ? '定期撮影にこの配置を適用しました。' : '定期撮影の合成を解除しました。')
+      return true
+    },
+    async saveCollageView(view, editBase) {
       const target = this.autoCaptureViews.find(v => v.id === view.id)
       if (!target) throw new Error('構図が見つかりません。')
+      // 構図の編集中に「カメラ」へ移り、同じ構図を変更した場合は古い下書きで上書きしない。
+      if (JSON.stringify(target) !== editBase) {
+        throw new Error('この構図は別の画面で変更されました。キャンセルしてから編集し直してください。')
+      }
       Object.assign(target, view)
       this.commitConfig()
       if (!(await this.flushConfig())) throw new Error(this.error || '構図を保存できませんでした。')
@@ -245,6 +242,7 @@ export const workspace = {
       }
     },
     async setMini(enabled) {
+      if (this.multiCameraBusy) return
       this.logUserAction('button_click', `mini_window enabled=${enabled}`)
       if (enabled) await this.flushConfig()
       try {

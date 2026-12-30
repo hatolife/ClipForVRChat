@@ -1,39 +1,44 @@
-dialog.collage {
-  width: min(1150px, 96vw);
-  max-width: 96vw;
-  height: min(820px, 94vh);
-  max-height: 94vh;
-  padding: 0;
-  margin: auto;
-  border: 0;
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+.collage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   color: var(--text);
-  background: var(--sunken);
-  font: inherit;
+  background: var(--bg);
 }
-dialog.collage[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden }
-.collage::backdrop, .collage .cl-editor::backdrop { background: #10162680 }
-.collage header, .collage .cl-row, .collage main label {
+.collage .cl-toolbar { display: flex; gap: 14px; align-items: center; padding: 9px 16px; border-bottom: 1px solid var(--line) }
+.collage .cl-toolbar small { margin-left: auto }
+.collage .cl-description { color: var(--text-2); font-size: 13px }
+.collage .cl-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 32%, 420px); min-height: 0 }
+.collage .cl-row, .collage .cl-preview label, .collage .cl-controls label {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
 }
-.collage header { padding: 12px 20px; background: var(--raised); border-bottom: 1px solid var(--line) }
-.collage header strong { font-size: 17px }
-.collage header button { margin-left: auto }
-.collage main { display: grid; grid-template-columns: minmax(0,1fr) minmax(308px, 32%); min-height: 0 }
 .collage fieldset { margin: 0; padding: 0; min-width: 0; border: 0 }
-.collage section, .collage fieldset.cl-controls { padding: 16px; overflow: auto; min-width: 0 }
+.collage .cl-modes { display: flex; align-items: center; flex: none; gap: 3px; padding: 3px; background: var(--sunken); border-radius: 7px }
+.collage .cl-preview, .collage fieldset.cl-controls { padding: 14px 16px; min-height: 0; overflow: auto; min-width: 0 }
+.collage .cl-preview { background: var(--sunken) }
 .collage fieldset.cl-controls { background: var(--raised); border-left: 1px solid var(--line) }
-.collage .cl-stage { margin: 10px 0; display: grid; place-items: center; background: #152331; color: white; border-radius: 8px; height: clamp(160px, 42vh, 420px); overflow: hidden }
+.collage .cl-stage { margin-bottom: 10px; display: grid; place-items: center; background: #152331; color: white; border-radius: 8px; height: clamp(180px, min(44vh, 35vw), 620px); overflow: hidden }
 .collage img { width: 100%; height: 100%; object-fit: contain; min-height: 0 }
 .collage h3 { font-size: 14px; margin: 16px 0 10px; border-top: 1px solid var(--line); padding-top: 12px }
 .collage h3:first-child { margin-top: 0; padding: 0; border: 0 }
-.collage main label, .collage .cl-row { margin: 8px 0; font-size: 13px }
+.collage .cl-preview label, .collage .cl-controls label, .collage .cl-row { margin: 8px 0; font-size: 13px }
 .collage button, .collage select, .collage input:not([type]) {
-  padding: 6px 9px; font: inherit; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised);
+  padding: 4px 9px; font: inherit; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised);
   color: var(--text); min-width: 0; width: auto; max-width: 100%;
 }
-.collage button:hover:not(:disabled) { background: var(--accent-soft) }
+.collage button:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong) }
+.collage .cl-modes button { border-color: transparent; background: transparent; color: var(--text-2); font-size: 13px; min-height: 26px }
+.collage .cl-modes button.picked, .collage .cl-modes button.picked:hover:not(:disabled) { background: var(--raised); border-color: var(--line); color: var(--accent-text); font-weight: 600 }
+.collage .cl-count { font-size: 12px; margin-left: 8px; font-weight: 400; color: var(--text-2) }
+.collage .cl-row h3 { margin: 0 auto 0 0; padding: 0; border: 0 }
+.collage .cl-controls > .cl-row:first-child { margin-top: 0 }
+.collage .cl-actions button { padding: 6px 14px }
+.collage .cl-actions { margin-block: 12px }
+.collage .cl-actions .picked { font-weight: 600 }
+.collage .cl-toolbar select { flex: none; width: auto }
+
 .collage button.picked { background: var(--accent); border-color: var(--accent); color: var(--on-accent) }
 .collage button.picked:hover:not(:disabled) { background: var(--accent-hover) }
 .collage :disabled:not(fieldset) { opacity: .55; cursor: default }
@@ -43,12 +48,7 @@ dialog.collage[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); o
 .collage input[type=checkbox] { width: auto }
 .collage p, .collage small, .collage output { display: block; font-size: 13px; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere }
 .collage .failure { color: var(--danger) }
-@media (max-width: 740px) {
-  .collage main { display: block; overflow: auto }
-  .collage .cl-stage { height: 32vh }
-}
-.collage .cl-stage.cl-compact { height: clamp(130px, 25vh, 260px) }
-.collage .cl-dolly { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--raised) }
+.collage .cl-dolly { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line) }
 .collage .cl-map { display: grid; grid-template-columns: 32px minmax(0,1fr) minmax(0,1.25fr) auto; gap: 6px; margin-top: 6px }
 .collage .cl-dolly p { margin-top: 6px }
 .collage .cl-dolly output { font-weight: 600; color: var(--accent) }
@@ -74,7 +74,7 @@ dialog.collage[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); o
 .collage .cl-quick { gap: 12px }
 .collage .cl-quick button { padding: 9px 14px; font-weight: 600 }
 .collage .cl-quick small { flex: 1 1 200px }
-.collage .cl-options { margin: 8px 0; padding: 8px 10px; background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; font-size: 13px }
+.collage .cl-options { margin: 8px 0; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; font-size: 13px }
 .collage .cl-options summary { cursor: pointer; font-weight: 600 }
 .collage .cl-canvas polygon.picking { cursor: crosshair }
 .collage .cl-center {
@@ -85,23 +85,26 @@ dialog.collage[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); o
               linear-gradient(#ffd161,#ffd161) center / 100% 1px no-repeat;
 }
 
-.collage .cl-editor {
-  width: min(440px, 92vw);
-  max-height: 90vh;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-  margin: auto;
-  color: var(--text);
-  background: var(--raised);
-}
-.collage .cl-editor:not([open]) { display: none }
+.collage .cl-editor { min-width: 0; background: var(--raised) }
+.collage .cl-editor:focus { outline: none }
 .collage .cl-editor .camera-preview { height: clamp(100px, 20vh, 180px); width: auto; max-width: 100%; aspect-ratio: 16/9; justify-self: center; border-radius: 7px }
 .collage .cl-editor .cl-row { justify-content: end; margin: 0 }
 .collage .cl-editor .chip.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent) }
+@media (max-width: 900px) {
+  .collage .cl-description { display: none }
+  .collage .cl-body { grid-template-columns: minmax(0, 1fr) 304px }
+  .collage .cl-preview, .collage fieldset.cl-controls { padding: 10px }
+  .collage .cl-map { grid-template-columns: 30px minmax(0, 1fr) auto }
+  .collage .cl-map > :nth-child(3) { grid-row: 2; grid-column: 2 / -1 }
+}
+@media (max-width: 720px) {
+  .collage .cl-body { display: block; overflow: auto }
+  .collage .cl-preview, .collage fieldset.cl-controls, .collage .cl-editor { overflow: visible; border-left: 0 }
+  .collage .cl-editor { border-top: 1px solid var(--line) }
+  .collage .cl-stage { height: 36vh }
+}
 @media (max-height: 700px) {
-  .collage header { padding: 6px 12px }
-  .collage section, .collage fieldset.cl-controls { padding: 10px }
+  .collage .cl-toolbar { padding: 6px 12px }
+  .collage .cl-preview, .collage fieldset.cl-controls { padding: 10px }
   .collage .cl-stage { height: 32vh }
 }

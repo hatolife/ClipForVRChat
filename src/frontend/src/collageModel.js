@@ -132,7 +132,7 @@ export function spoutViews(views, edited) {
   const opposite = edited || JSON.parse(JSON.stringify(diagonal))
   if (!edited) {
     opposite.id = oppositeID
-    opposite.name = '反対側の斜め（コラージュ）'
+    opposite.name = '反対側の斜め（マルチカメラ）'
     opposite.pose.position.x *= -1
     opposite.pose.rotation.y *= -1
     opposite.pose.rotation.z *= -1

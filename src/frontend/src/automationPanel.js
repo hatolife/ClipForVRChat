@@ -28,7 +28,7 @@ export const AutomationPanel = {
       if (source.id === 'autoCapture') {
         const interval = intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)
         const count = this.app.enabledAutoCaptureViewCount
-        return interval + '、' + (this.app.scheduledViews.length ? 'コラージュ（' + count + '構図）' : count + '構図')
+        return interval + '、' + (this.app.scheduledViews.length ? '合成（' + count + '構図）' : count + '構図')
       }
       const folder = String(valueAt(this.config, source.directoryPath) || '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')
       return folder ? `${folder} を見張る` : '見張るフォルダが未設定です'

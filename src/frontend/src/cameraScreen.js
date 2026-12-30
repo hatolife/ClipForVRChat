@@ -17,7 +17,7 @@ export const CameraScreen = {
     schedule() { return this.app.autoCaptureSettings.schedule },
     intervalText() {
       const count = this.app.scheduledViews.length
-      const target = count ? 'コラージュ（' + count + '構図）' : this.app.enabledAutoCaptureViewCount + '構図'
+      const target = count ? '合成（' + count + '構図）' : this.app.enabledAutoCaptureViewCount + '構図'
       return intervalLabel(this.schedule.captureIntervalSec) + 'に' + target
     },
     canReset() { return defaultViewIds.has(this.view?.id) },
@@ -147,7 +147,7 @@ export const CameraScreen = {
     },
     async remove(view) {
       if (this.app.scheduledViews.includes(view.id)) {
-        this.app.showToast('定期撮影のコラージュで使っています。先に割り当てを変更してください。')
+        this.app.showToast('定期撮影の合成で使っています。先に割り当てを変更してください。')
         return
       }
       if (!(await this.app.ask({ title: `構図「${view.name}」を削除しますか`, message: '撮った写真は消えません。', action: '構図を削除' }))) return
@@ -168,7 +168,7 @@ export const CameraScreen = {
     },
     async resetAll() {
       if (this.app.scheduledViews.some(id => !defaultViewIds.has(id))) {
-        this.app.showToast('定期撮影のコラージュで追加した構図を使っています。先に割り当てを変更してください。')
+        this.app.showToast('定期撮影の合成で追加した構図を使っています。先に割り当てを変更してください。')
         return
       }
       if (!(await this.app.ask({ title: '最初の3構図に戻しますか', message: 'いまの構図はすべて消えます。撮った写真は消えません。', action: '3構図に戻す' }))) return
@@ -198,8 +198,7 @@ export const CameraScreen = {
   template: `
     <section class="camera">
       <aside class="shots" aria-label="構図の一覧">
-        <button type="button" class="secondary" @click="app.showCollage('Spout')" :disabled="testing">コラージュ撮影</button>
-        <button v-if="app.scheduledViews.length" type="button" class="secondary" @click="app.showCollage('順次撮影')" :disabled="testing">定期撮影の合成を編集</button>
+        <button v-if="app.scheduledViews.length" type="button" class="secondary" @click="app.showMultiCamera('順次撮影')" :disabled="testing">定期撮影の合成を編集</button>
         <article v-for="item in views" :key="item.id" class="shot" :class="{ on: view && item.id === view.id, off: !included(item) }">
           <button type="button" class="shot-image" :aria-label="item.name + 'を編集'" :aria-pressed="Boolean(view && item.id === view.id)" @click="selectedId = item.id">
             <img v-if="latestPhotos[item.id] && app.photoSource(latestPhotos[item.id])" :src="app.photoSource(latestPhotos[item.id])" alt="" @error="app.photoFailed(latestPhotos[item.id])" />
