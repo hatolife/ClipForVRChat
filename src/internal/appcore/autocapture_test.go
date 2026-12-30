@@ -330,7 +330,7 @@ func TestFinishUserCameraStateAlwaysDisablesLockAndFlying(t *testing.T) {
 	}
 	defer client.close()
 
-	(AutoCaptureRunner{Config: cfg}).finishUserCameraState(client)
+	(AutoCaptureRunner{Config: cfg}).finishUserCameraState(client, "test")
 
 	samples := withoutVersionNoticePackets(readOSCPacketSamples(t, conn))
 	if len(samples) != 2 {

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/hatolife/ClipForVRChat/internal/collage"
 )
 
 const (
@@ -34,6 +36,7 @@ const (
 )
 
 type Config struct {
+	ScheduledCollage   *collage.Layout          `json:"scheduledCollage,omitempty"`
 	Image              ImageConfig              `json:"image"`
 	Output             OutputConfig             `json:"output"`
 	Discord            DiscordConfig            `json:"discord"`

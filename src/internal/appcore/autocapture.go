@@ -118,8 +118,16 @@ type PresenceUser struct {
 type AutoCaptureRunner struct {
 	Config                  Config
 	Handler                 func(AutoCaptureEvent)
+	OnCameraReleased        func()
+	RequireSession          bool
+	KeepStreaming           bool
+	CollageParkingPose      func() *CameraPoseConfig
+	Feedback                CameraFeedback
+	lastMove                cameraMove
 	ReserveSourcePath       func(string)
 	RefreshPlayerLocalBasis func() (CameraPoseConfig, string, error)
+	keepCameraFlying        bool
+	cameraStateFinished     bool
 }
 
 type CameraPoseSnapshot struct {
@@ -233,6 +241,18 @@ func ResetUserCameraOSC(ctx context.Context, cfg Config) error {
 	return nil
 }
 
+// A scheduled capture shares VRChat's Stream camera with the collage editor.
+// Even a brief Streaming=false unregisters senders. A later ON is not a restore.
+func (r AutoCaptureRunner) preserveSpout() bool {
+	ac := r.Config.AutoCapture
+	if ac.Capture.Mode != "stream" {
+		return false
+	}
+	streaming := ac.Restore.Snapshot.Streaming
+	return ac.Schedule.Enabled || r.KeepStreaming || r.Config.ScheduledCollage != nil || r.CollageParkingPose != nil ||
+		(ac.Restore.Enabled && ac.Restore.PreferSnapshot && streaming != nil && *streaming)
+}
+
 func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err error) {
 	cfg := r.Config
 	cfg.Normalize()
@@ -259,16 +279,23 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 		return nil, fmt.Errorf("撮影ONの構図がありません。撮影する構図を1つ以上ONにしてください。")
 	}
 	batchID := newBatchID(time.Now())
-	users, confidence, presenceLogPath := SnapshotVRChatPresenceWithSource(ac.Presence.OutputLogDirectory)
-	world := SnapshotVRChatWorld(ac.Presence.OutputLogDirectory)
-	if !ac.Presence.WatchOutputLog {
-		users = nil
+	var users []PresenceUser
+	var confidence, presenceLogPath string
+	var world AutoCaptureVRChatMetadata
+	if ac.Presence.WatchOutputLog {
+		users, confidence, presenceLogPath = SnapshotVRChatPresenceWithSource(ac.Presence.OutputLogDirectory)
+		world = SnapshotVRChatWorld(ac.Presence.OutputLogDirectory)
+	} else {
 		confidence = "unknown"
-		world = AutoCaptureVRChatMetadata{}
 	}
 	sidecarUsers := autoCaptureSidecarUsers(ac, users)
-	photoDir := autoCapturePhotoDirectory(cfg)
-	before := scanAutoCapturePhotoFiles(photoDir, ac.Output.Directory)
+	var photoDir string
+	before := make(map[string]time.Time)
+	// Stream receives frames from Spout, never by watching the photo directory.
+	if ac.Capture.Mode == "photo" {
+		photoDir = autoCapturePhotoDirectory(cfg)
+		before = scanAutoCapturePhotoFiles(photoDir, ac.Output.Directory)
+	}
 	diagAutoCapture(logPath, "run_once prepared: batch_id=%q views=%d total_views=%d users=%d sidecar_users=%d users_confidence=%q watch_output_log=%t output_log_dir=%q output_log_path=%q photo_dir=%q output_dir=%q before_files=%d before_latest=%s",
 		batchID,
 		len(views),
@@ -292,7 +319,7 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 	}
 	defer client.close()
 	streamStarted := false
-	defer r.finishUserCameraState(client)
+	defer r.finishUserCameraStateOnce(client, batchID)
 	if ac.Capture.PreplacedLocalAnchorEnabled() {
 		diagAutoCapture(logPath, "camera restore skipped: preplaced_local_anchor=true")
 		if ac.Idle.Enabled {
@@ -300,7 +327,7 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 		}
 	}
 	defer func() {
-		if err == nil || !streamStarted {
+		if err == nil || !streamStarted || r.preserveSpout() {
 			return
 		}
 		diagAutoCapture(logPath, "stream cleanup begin: reason=%q", "run_once_error")
@@ -357,6 +384,9 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 	} else {
 		diagAutoCapture(logPath, "camera auto open skipped: open_before_batch=false capture_mode=%q", ac.Capture.Mode)
 	}
+	if ac.Capture.Mode == "stream" && (r.preserveSpout() || r.RequireSession || r.Feedback.Pose != nil) {
+		return r.captureStreamBatchWithSession(ctx, client, batchID, views, sidecarUsers, users, confidence, world)
+	}
 	results = make([]Result, 0, len(views))
 	for i, view := range views {
 		if err := ctx.Err(); err != nil {
@@ -388,16 +418,78 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 	return results, nil
 }
 
-func (r AutoCaptureRunner) finishUserCameraState(client oscClient) {
+func (r *AutoCaptureRunner) finishUserCameraStateOnce(client oscClient, batchID string) {
+	if r.cameraStateFinished {
+		return
+	}
+	r.cameraStateFinished = true
+	r.finishUserCameraState(client, batchID)
+}
+
+func (r AutoCaptureRunner) finishUserCameraState(client oscClient, batchID string) {
 	logPath := r.Config.DiagnosticLogPath
-	if !r.Config.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		if r.Config.AutoCapture.Restore.Enabled {
-			r.restoreUserCameraState(client)
+	started := time.Now()
+	diagAutoCapture(logPath, "camera finish begin: batch_id=%q preplaced_local_anchor=%t restore_enabled=%t idle_enabled=%t", batchID, r.Config.AutoCapture.Capture.PreplacedLocalAnchorEnabled(), r.Config.AutoCapture.Restore.Enabled, r.Config.AutoCapture.Idle.Enabled)
+	defer func() {
+		diagAutoCapture(logPath, "camera finish end: batch_id=%q duration_ms=%d", batchID, time.Since(started).Milliseconds())
+	}()
+	cfg := r.Config.AutoCapture
+	if !cfg.Capture.PreplacedLocalAnchorEnabled() {
+		var target AutoCaptureUserCameraState
+		if cfg.Restore.Enabled {
+			target = mergeUserCameraRestoreState(cfg.Restore)
+		}
+		if r.preserveSpout() && (r.CollageParkingPose != nil || cfg.Idle.Enabled || target.Pose != nil) {
+			if err := prepareParkingMotion(client); err != nil {
+				diagAutoCapture(logPath, "camera parking motion error: err=%v", err)
+			}
+			// Restore motion settings only after the camera has reached the
+			// final pose and left flight. An explicit idle option takes priority.
+			if target.SmoothMovement != nil && *target.SmoothMovement {
+				defer sendRestoreBool(client, logPath, "/usercamera/SmoothMovement", true)
+			}
+			if target.LookAtMe != nil && *target.LookAtMe && (!cfg.Idle.Enabled || cfg.Idle.View.LookAtMe == nil) {
+				defer sendRestoreBool(client, logPath, "/usercamera/LookAtMe", true)
+			}
+			target.SmoothMovement, target.LookAtMe = nil, nil
+			time.Sleep(cameraTrackingReleaseDelay)
+		}
+		moved := false
+		if cfg.Restore.Enabled {
+			// Sending both positions back to back can make a late snapshot
+			// response look like the result of an explicit idle move.
+			if r.preserveSpout() && cfg.Idle.Enabled {
+				target.Pose = nil
+			}
+			moved = r.restoreUserCameraState(client, target)
 		} else {
 			diagAutoCapture(logPath, "camera restore skipped: enabled=false")
 		}
 		if err := r.applyIdleCameraState(client); err != nil {
 			diagAutoCapture(logPath, "idle camera apply error: err=%v", err)
+		} else if cfg.Idle.Enabled {
+			moved = true
+		}
+		if r.preserveSpout() {
+			if !moved && r.CollageParkingPose != nil {
+				// A stationary camera may not have sent a recent /Pose. Do
+				// not leave it at the last shot after a previous Dolly park.
+				resolved := r.CollageParkingPose()
+				pose := parkingPoseOrDefault(resolved)
+				move := r.Feedback.beginMove(pose)
+				if resolved != nil {
+					move.verticalDrop = verticalParkingDrop(cfg.Idle)
+				}
+				err := sendCollageParkingPose(client, &pose)
+				if err == nil {
+					_, _, _, err = r.Feedback.correctParking(client, move, logPath)
+				}
+				diagAutoCapture(logPath, "collage batch parking: err=%v", err)
+			} else if moved && !cfg.Idle.Enabled {
+				// Applying a pose can put VRChat into flying mode on the next
+				// frame. This final release must also run on cancellation.
+				time.Sleep(cameraPoseSettleBeforeFlyingOff)
+			}
 		}
 	}
 	if err := r.sendUserCameraLock(client, "batch", false, "batch_finish"); err != nil {
@@ -408,19 +500,23 @@ func (r AutoCaptureRunner) finishUserCameraState(client oscClient) {
 	}
 }
 
-func (r AutoCaptureRunner) restoreUserCameraState(client oscClient) {
-	normalized := r.Config
-	normalized.Normalize()
-	cfg := normalized.AutoCapture
+func (r AutoCaptureRunner) restoreUserCameraState(client oscClient, target AutoCaptureUserCameraState) (poseSent bool) {
+	cfg := r.Config.AutoCapture
 	restore := cfg.Restore
 	logPath := r.Config.DiagnosticLogPath
-	if !restore.Enabled {
-		diagAutoCapture(logPath, "camera restore skipped: enabled=false")
-		return
-	}
-	target := mergeUserCameraRestoreState(restore)
 	if !cfg.Capture.OpenCameraBeforeBatch && !cfg.Capture.CloseCameraAfterBatch {
 		suppressFallbackCameraActivationState(&target, restore.Snapshot)
+	}
+	if r.preserveSpout() {
+		// A stale OFF or a switch to Photo/closed mode also removes the
+		// sender. Keep restoring pose, optics and masks independently.
+		target.Mode = nil
+		target.Streaming = nil
+		target.Lock = nil
+		target.Flying = nil
+		if r.CollageParkingPose != nil {
+			target.DollyPathsStayVisible = boolStatePtr(false)
+		}
 	}
 	modeSummary := "<missing>"
 	if target.Mode != nil {
@@ -463,6 +559,7 @@ func (r AutoCaptureRunner) restoreUserCameraState(client oscClient) {
 		}); err != nil {
 			diagAutoCapture(logPath, "camera restore send error: address=%q err=%v", "/usercamera/Pose", err)
 		} else {
+			poseSent = true
 			diagAutoCapture(logPath, "camera restore send success: address=%q", "/usercamera/Pose")
 		}
 	}
@@ -521,6 +618,7 @@ func (r AutoCaptureRunner) restoreUserCameraState(client oscClient) {
 		sendRestoreBoolCompat(client, logPath, "/usercamera/Streaming", *target.Streaming)
 	}
 	diagAutoCapture(logPath, "camera restore complete")
+	return poseSent
 }
 
 func (r AutoCaptureRunner) applyIdleCameraState(client oscClient) error {
@@ -547,6 +645,12 @@ func (r AutoCaptureRunner) applyIdleCameraState(client oscClient) error {
 	if err := r.applyCameraView(client, idle.View); err != nil {
 		diagAutoCapture(logPath, "idle camera pose error: err=%v", err)
 		return err
+	}
+	if r.preserveSpout() {
+		r.lastMove.verticalDrop = verticalParkingDrop(idle)
+		if _, _, _, err := r.Feedback.correctParking(client, r.lastMove, logPath); err != nil {
+			return err
+		}
 	}
 	sentOptions := sendOptionalFloat(client, "/usercamera/Zoom", idle.View.Zoom) +
 		sendOptionalFloat(client, "/usercamera/Exposure", idle.View.Exposure) +
@@ -927,15 +1031,21 @@ func (r *AutoCaptureRunner) applyCameraView(client oscClient, view CameraViewCon
 	} else {
 		diagAutoCapture(logPath, "camera pose resolved: view_id=%q view_name=%q coordinate_space=%q world_pose=%+v", view.ID, view.Name, view.CoordinateSpace, pose)
 	}
-	if err := r.sendUserCameraFlying(client, view.ID, true, "before_pose"); err != nil {
-		return err
+	if !r.keepCameraFlying {
+		if err := r.sendUserCameraFlying(client, view.ID, true, "before_pose"); err != nil {
+			return err
+		}
 	}
 	diagAutoCapture(logPath, "osc send begin: address=%q view_id=%q", "/usercamera/Pose", view.ID)
+	r.lastMove = r.Feedback.beginMove(pose)
 	poseErr := client.sendFloats("/usercamera/Pose", []float32{
 		float32(pose.Position.X), float32(pose.Position.Y), float32(pose.Position.Z),
 		float32(pose.Rotation.X), float32(pose.Rotation.Y), float32(pose.Rotation.Z),
 	})
-	flyingOffErr := r.sendUserCameraFlying(client, view.ID, false, "after_pose")
+	var flyingOffErr error
+	if !r.keepCameraFlying {
+		flyingOffErr = r.sendUserCameraFlying(client, view.ID, false, "after_pose")
+	}
 	if poseErr != nil {
 		diagAutoCapture(logPath, "osc send error: address=%q view_id=%q err=%v", "/usercamera/Pose", view.ID, poseErr)
 		return poseErr
@@ -1133,30 +1243,14 @@ func (r AutoCaptureRunner) recoverEmptySpoutSenderList(ctx context.Context, clie
 		ac.Stream.RecoveryOffDelayMS,
 		ac.Stream.RecoveryRestartDelayMS,
 	)
-	if ac.Capture.OpenCameraBeforeBatch {
-		if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", false, "spout_sender_recovery_off:"+viewID); err != nil {
-			diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", "off", viewID, err)
+	// A missing sender may require reopening the camera for a shared
+	// batch. A standalone test only asks the existing camera for Spout.
+	preserve := r.preserveSpout()
+	if preserve {
+		diagAutoCapture(logPath, "spout sender camera open: view_id=%q mode=2", viewID)
+		if err := client.sendInt("/usercamera/Mode", 2); err != nil {
 			return err
 		}
-		if !sleepContext(ctx, time.Duration(ac.Stream.RecoveryOffDelayMS)*time.Millisecond) {
-			diagAutoCapture(logPath, "spout sender recovery cancelled: phase=%q view_id=%q err=%v", "off_wait", viewID, ctx.Err())
-			return ctx.Err()
-		}
-		if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", true, "spout_sender_recovery_on_after_off:"+viewID); err != nil {
-			diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", "on_after_off", viewID, err)
-			return err
-		}
-		if !sleepContext(ctx, time.Duration(ac.Stream.RecoveryRestartDelayMS)*time.Millisecond) {
-			diagAutoCapture(logPath, "spout sender recovery cancelled: phase=%q view_id=%q err=%v", "on_after_off_wait", viewID, ctx.Err())
-			return ctx.Err()
-		}
-		after, err := autoCaptureListSpoutSenders(ctx, ac.Stream, logPath)
-		if err != nil {
-			diagAutoCapture(logPath, "spout sender recovery recheck error: view_id=%q err=%v", viewID, err)
-			return nil
-		}
-		diagAutoCapture(logPath, "spout sender recovery complete: view_id=%q before_senders=%d after_senders=%d toggled=%t", viewID, len(list.Senders), len(after.Senders), true)
-		return nil
 	}
 	if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", true, "spout_sender_recovery_on:"+viewID); err != nil {
 		diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", "on", viewID, err)
@@ -1176,28 +1270,40 @@ func (r AutoCaptureRunner) recoverEmptySpoutSenderList(ctx context.Context, clie
 		return nil
 	}
 	diagAutoCapture(logPath, "spout sender recovery escalate: reason=%q view_id=%q after_on_senders=%d", "on_only_no_sender", viewID, len(after.Senders))
-	if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", false, "spout_sender_recovery_off:"+viewID); err != nil {
-		diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", "off", viewID, err)
-		return err
+	toggle := !preserve
+	phase := "spout_sender_recovery_retry_on"
+	if toggle {
+		if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", false, "spout_sender_recovery_off:"+viewID); err != nil {
+			diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", "off", viewID, err)
+			return err
+		}
+		if !sleepContext(ctx, time.Duration(ac.Stream.RecoveryOffDelayMS)*time.Millisecond) {
+			diagAutoCapture(logPath, "spout sender recovery cancelled: phase=%q view_id=%q err=%v", "off_wait", viewID, ctx.Err())
+			return ctx.Err()
+		}
+		phase = "spout_sender_recovery_on_after_off"
 	}
-	if !sleepContext(ctx, time.Duration(ac.Stream.RecoveryOffDelayMS)*time.Millisecond) {
-		diagAutoCapture(logPath, "spout sender recovery cancelled: phase=%q view_id=%q err=%v", "off_wait", viewID, ctx.Err())
-		return ctx.Err()
-	}
-	if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", true, "spout_sender_recovery_on_after_off:"+viewID); err != nil {
-		diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", "on_after_off", viewID, err)
+	if err := sendCameraBoolCompat(client, logPath, "/usercamera/Streaming", true, phase+":"+viewID); err != nil {
+		diagAutoCapture(logPath, "spout sender recovery error: phase=%q view_id=%q err=%v", phase, viewID, err)
 		return err
 	}
 	if !sleepContext(ctx, time.Duration(ac.Stream.RecoveryRestartDelayMS)*time.Millisecond) {
-		diagAutoCapture(logPath, "spout sender recovery cancelled: phase=%q view_id=%q err=%v", "on_after_off_wait", viewID, ctx.Err())
+		diagAutoCapture(logPath, "spout sender recovery cancelled: phase=%q view_id=%q err=%v", phase+"_wait", viewID, ctx.Err())
 		return ctx.Err()
 	}
 	toggledAfter, err := autoCaptureListSpoutSenders(ctx, ac.Stream, logPath)
 	if err != nil {
-		diagAutoCapture(logPath, "spout sender recovery toggled recheck error: view_id=%q err=%v", viewID, err)
+		diagAutoCapture(logPath, "spout sender recovery final recheck error: view_id=%q err=%v", viewID, err)
 		return nil
 	}
-	diagAutoCapture(logPath, "spout sender recovery complete: view_id=%q before_senders=%d after_senders=%d toggled=%t", viewID, len(list.Senders), len(toggledAfter.Senders), true)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if preserve && len(toggledAfter.Senders) == 0 {
+		diagAutoCapture(logPath, "spout sender recovery failed: view_id=%q reason=%q after_senders=0", viewID, "sender_not_found")
+		return fmt.Errorf("Spout senderを復旧できませんでした。VRChatでStream Cameraを開いてSpout出力を有効にし、「sender一覧更新」で表示を確認してから再実行してください。OSCリセット後はCameraの再準備が必要です。")
+	}
+	diagAutoCapture(logPath, "spout sender recovery complete: view_id=%q before_senders=%d after_senders=%d toggled=%t", viewID, len(list.Senders), len(toggledAfter.Senders), toggle)
 	return nil
 }
 

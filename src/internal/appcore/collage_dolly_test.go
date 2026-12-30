@@ -1,0 +1,267 @@
+package appcore
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func TestCollageDollyGrouping(t *testing.T) {
+	views := DefaultCameraViews()
+	views[0].CoordinateSpace = "world"
+	ids := []string{views[1].ID, views[0].ID, views[1].ID, views[2].ID}
+	setup, err := WriteCollageDolly(t.TempDir(), views, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(setup.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var points []dollyPoint
+	if err = json.Unmarshal(data, &points); err != nil || len(points) != 6 || setup.Count != 3 || !bytes.Contains(data, []byte(`"X"`)) {
+		t.Fatal(string(data), err)
+	}
+	for i, index := range []int{1, 0, 2} {
+		p := points[i*2]
+		if p != points[i*2+1] || p.PathIndex != i || p.Index != -1 || p.Duration != 60 || p.Position != dollyVector(views[index].Pose.Position) || p.Rotation != dollyVector(views[index].Pose.Rotation) || p.IsLocal != (index != 0) || p.Zoom != *views[index].Zoom {
+			t.Fatalf("path %d: %+v", i, p)
+		}
+	}
+	if _, err := collagePoints(views, []string{"", views[0].ID}); err == nil {
+		t.Fatal("empty view")
+	}
+	views = append(views, CameraViewConfig{ID: "4", CoordinateSpace: "world"}, CameraViewConfig{ID: "5", CoordinateSpace: "world"})
+	if _, err := collagePoints(views, append(ids, "4", "5")); err == nil {
+		t.Fatal("too many views")
+	}
+}
+
+func TestCollageDollyOSC(t *testing.T) {
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	cfg := AutoCaptureOSCConfig{Host: "127.0.0.1", SendPort: server.LocalAddr().(*net.UDPAddr).Port}
+	dir := t.TempDir()
+	paths := filepath.Join(dir, "VRChat", "CameraPaths")
+	if err = os.MkdirAll(paths, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(paths, "VRChat_CameraPath_123.json")
+	if err = os.WriteFile(original, []byte(`[{"Index":1}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setup := DollySetup{Path: filepath.Join(dir, "test file.json")}
+	exports := make(chan string, 1)
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	go func() { done <- StartCollageDolly(ctx, cfg, &setup, exports) }()
+	if err = server.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"/dolly/Play,F", "/dolly/Export,", "/usercamera/Mode,i", "/usercamera/Streaming,T", "/usercamera/DollyPathsStayVisible,F", "/usercamera/LookAtMe,F", "/usercamera/SmoothMovement,F", "/usercamera/SmoothingStrength,f", "/dolly/Import,s", "/dolly/Play,T"} {
+		var packet [2048]byte
+		n, _, err := server.ReadFromUDP(packet[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr, tags, payload, ok := ParseOSCPacket(packet[:n])
+		if addr == avatarBeaconVersionOSCAddress {
+			n, _, err = server.ReadFromUDP(packet[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr, tags, payload, ok = ParseOSCPacket(packet[:n])
+		}
+		if !ok || addr+tags != expected {
+			t.Fatalf("expected %s got %s%s", expected, addr, tags)
+		}
+		if addr == "/usercamera/SmoothingStrength" && !bytes.Equal(payload, []byte{0x3d, 0xcc, 0xcc, 0xcd}) {
+			t.Fatalf("expected float32(0.1), got %x", payload)
+		}
+		if addr == "/dolly/Export" {
+			exports <- original
+		}
+		if addr == "/dolly/Import" {
+			path, _, ok := readOSCString(payload, 0)
+			if !ok || path != setup.Path {
+				t.Fatal(path)
+			}
+		}
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(setup.Backup); err != nil || string(data) != `[{"Index":1}]` {
+		t.Fatal(err)
+	}
+	if err = backupDolly(filepath.Join(dir, "other.json"), &setup); err == nil {
+		t.Fatal("unexpected export accepted")
+	}
+}
+
+func TestCollageSingleSender(t *testing.T) {
+	l := testLayout()
+	for i := range l.Panels {
+		l.Panels[i].Sender = "VRCSender1"
+	}
+	plan, err := l.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := &bufferCloser{}
+	pipe := &framePipe{in: in, out: io.NopCloser(bytes.NewReader([]byte{1, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 33, 0, 0, 255}))}
+	s := CollageStream{plan: plan, names: []string{"VRCSender1", "VRCSender1"}, inputs: map[string]*framePipe{"VRCSender1": pipe}, cancel: func() {}}
+	img, d, err := s.Frame()
+	if err != nil || d != 0 || in.String() != "F" || img.RGBAAt(3, 10).R != 33 || img.RGBAAt(100, 10).R != 33 {
+		t.Fatal("shared frame", err)
+	}
+}
+
+func TestCollageSingleSenderProcess(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fake helper uses /bin/sh")
+	}
+	helper := filepath.Join(t.TempDir(), "helper")
+	script := `#!/bin/sh
+read -r name
+[ "$name" = "VRCSender1" ] || exit 1
+[ "$(dd bs=1 count=1 2>/dev/null)" = F ] || exit 1
+printf '\001\000\000\000\001\000\000\000\012\000\000\000\000\000\000\000\041\000\000\377'
+`
+	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	l := testLayout()
+	for i := range l.Panels {
+		l.Panels[i].Sender = "VRCSender1"
+	}
+	s, err := NewCollageStream(context.Background(), AutoCaptureStreamConfig{SpoutHelperPath: helper}, l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if len(s.inputs) != 1 {
+		t.Fatal("duplicate receiver")
+	}
+	img, delta, err := s.Frame()
+	if err != nil || delta != 0 || img.RGBAAt(3, 10).R != 33 || img.RGBAAt(100, 10).R != 33 {
+		t.Fatal("single receiver", err)
+	}
+}
+
+func TestCollageDollyAbortOnBadExport(t *testing.T) {
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	cfg := AutoCaptureOSCConfig{Host: "127.0.0.1", SendPort: server.LocalAddr().(*net.UDPAddr).Port}
+	exports := make(chan string, 1)
+	exports <- "untrusted.json"
+	if err = StartCollageDolly(context.Background(), cfg, &DollySetup{}, exports); err == nil {
+		t.Fatal("expected abort")
+	}
+	if err = server.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var packet [2048]byte
+		n, _, err := server.ReadFromUDP(packet[:])
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr, tags, _, _ := ParseOSCPacket(packet[:n])
+		if addr == "/dolly/Import" || tags == ",T" {
+			t.Fatalf("unexpected %s %s", addr, tags)
+		}
+	}
+}
+
+func TestCollageReloadDoesNotExportOrResetCamera(t *testing.T) {
+	conn, port := listenOSCUserCameraPackets(t)
+	defer conn.Close()
+	if err := ReloadCollageDolly(context.Background(), AutoCaptureOSCConfig{Host: "127.0.0.1", SendPort: port}, "follow.json"); err != nil {
+		t.Fatal(err)
+	}
+	packets := withoutVersionNoticePackets(readOSCPacketSamples(t, conn))
+	if len(packets) != 3 || packets[0].Address != "/dolly/Play" || packets[0].Bool || packets[1].Address != "/dolly/Import" || packets[2].Address != "/dolly/Play" || !packets[2].Bool {
+		t.Fatal(packets)
+	}
+}
+
+func TestCollageDollyParking(t *testing.T) {
+	setup, err := WriteParkingDolly(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(setup.Path)
+	var points []dollyPoint
+	if err != nil || json.Unmarshal(b, &points) != nil || len(points) != 2 || points[0] != points[1] || !points[0].IsLocal || points[0].Position.Y != -100 {
+		t.Fatal(string(b), err)
+	}
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	cfg := AutoCaptureOSCConfig{Host: "127.0.0.1", SendPort: server.LocalAddr().(*net.UDPAddr).Port}
+	if err = ParkCollageDolly(context.Background(), cfg, &setup, nil); err != nil {
+		t.Fatal(err)
+	}
+	if setup.ParkingSentAt.IsZero() || !setup.FlyingOffSentAt.After(setup.ParkingSentAt) {
+		t.Fatal("missing pose and flight feedback boundaries")
+	}
+	if err = server.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"/dolly/Play,F", "/usercamera/DollyPathsStayVisible,F", "/usercamera/Lock,F",
+		"/usercamera/LookAtMe,F", "/usercamera/SmoothMovement,F", "/dolly/Import,s", "/usercamera/Pose,ffffff", "/usercamera/Flying,F"} {
+		var packet [2048]byte
+		n, _, e := server.ReadFromUDP(packet[:])
+		if e != nil {
+			t.Fatal(e)
+		}
+		addr, tags, payload, ok := ParseOSCPacket(packet[:n])
+		if addr == avatarBeaconVersionOSCAddress {
+			n, _, e = server.ReadFromUDP(packet[:])
+			if e != nil {
+				t.Fatal(e)
+			}
+			addr, tags, payload, ok = ParseOSCPacket(packet[:n])
+		}
+		if !ok || addr+tags != expected {
+			t.Fatal(expected, addr, tags)
+		}
+		if addr == "/dolly/Import" {
+			name, _, ok := readOSCString(payload, 0)
+			if !ok || name != setup.Path {
+				t.Fatal(name)
+			}
+		}
+		if addr == "/usercamera/Pose" && (len(payload) != 24 || !bytes.Equal(payload[4:8], []byte{0xc2, 0xc8, 0, 0})) {
+			t.Fatal("expected parking Y=-100", payload)
+		}
+	}
+	if err := server.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	var extra [2048]byte
+	if n, _, err := server.ReadFromUDP(extra[:]); !os.IsTimeout(err) {
+		t.Fatalf("unexpected command after parking: %q (%v)", extra[:n], err)
+	}
+}
