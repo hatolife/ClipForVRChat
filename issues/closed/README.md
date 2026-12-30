@@ -196,6 +196,7 @@
 | 225 | [自動撮影用Webhook URLをDiscord投稿タブへ移動する](unreleased/225-move-autocapture-webhook-to-discord-tab.md) | 完了 | 未定 | 自動撮影用Webhook URLをDiscord投稿タブへ移し、投稿先設定を同じ場所にまとめた。 |
 | 226 | [フォールバックモードを構図設定の上へ移動する](unreleased/226-move-fallback-mode-above-composition.md) | 完了 | 未定 | 自動撮影タブ概要で構図設定の上にフォールバックモードを表示し、詳細画面に入らず切り替えられるようにした。 |
 | 227 | [OSC送信ログを分離し任意OSC送信欄を追加する](unreleased/227-split-osc-send-log-and-debug-send.md) | 完了 | 未定 | OSCタブで受信ログと送信ログを分離し、デバッグ用に任意OSCを送信できる入力欄を追加した。 |
+| 228 | [全Markdownドキュメントを現状仕様に合わせて更新する](unreleased/228-update-all-markdown-documents.md) | 完了 | 未定 | リポジトリ内のMarkdownを横断確認し、現行ドキュメントのリンク切れ確認とRelease公開Asset運用の説明更新を完了した。 |
 | 229 | [ウィンドウ終了時にも未保存設定の保存確認を出す](unreleased/229-confirm-unsaved-settings-on-window-close.md) | 完了 | 未定 | 設定画面で未保存変更がある状態の×ボタンや複数起動による既存終了で、保存確認ダイアログを出すようにした。 |
 | 230 | [保存せず終了した設定変更を一時変更として復元する](unreleased/230-restore-unsaved-settings-draft-from-single-instance.md) | 完了 | 未定 | 未保存変更をsingle-instance配下へ一時保存し、次回起動時に保存せず一時状態として復元するようにした。 |
 | 231 | [未保存変更がある設定項目名をハイライトする](unreleased/231-highlight-unsaved-settings-fields.md) | 完了 | 未定 | 保存前に変更された設定項目名を設定画面上部へハイライト表示するようにした。 |
@@ -286,4 +287,7 @@
 | 317 | [v0.1.8-rc3 release candidateを作成する](maintenance-only/317-create-v018-rc3.md) | 完了 | 整理のみ | `v0.1.8-rc3` を作成し、Release workflow、GitHub Release、公開Asset、zip内容を確認した。 |
 | 318 | [Windows C++のmin/max macro衝突対策を再発防止として記録する](unreleased/318-document-windows-minmax-macro-prevention.md) | 完了 | 未定 | Windows header由来の `min` / `max` macro衝突対策をAGENTS.mdへ明文化した。 |
 | 319 | [master/developを同一状態にして作業ブランチを削除する](maintenance-only/319-sync-master-develop-and-delete-work-branch.md) | 完了 | 整理のみ | `master` と `develop` を同一commitへ揃え、作業ブランチをlocal/remoteから削除した。 |
-| 321 | [UIを一から設計した場合のモックHTMLを作成する](unreleased/321-design-ui-mock-from-scratch.md) | 完了 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を静的HTMLのモックとして作成した。 |
+| 320 | [security_audit_prompt.md の監査を実施する](investigation-only/320-run-security-audit-prompt.md) | 完了 | 未定 | 指定プロンプトに沿って監査し、`reports/2026-07-08_061355/` に結果を作成した。 |
+| 321 | [設定保存時の自動処理投稿確認を対象設定変更時だけ表示する](v0.1.8/321-confirm-auto-post-only-when-target-settings-change.md) | 完了 | `v0.1.8` | 自動処理の監視フォルダや送信先が変わった保存時だけ投稿確認を表示する。 |
+| 322 | [Release公開Assetを規約どおり3種類に限定する](v0.1.8-rc5/322-limit-release-assets-to-three-files.md) | 完了 | `v0.1.8-rc5` | AvatarBeacon packageはzip内だけに同梱し、GitHub Releaseの公開Assetを3種類へ限定した。 |
+| 328 | [UIを一から設計した場合のモックHTMLを作成する](unreleased/328-design-ui-mock-from-scratch.md) | 完了 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を静的HTMLのモックとして作成した。 |

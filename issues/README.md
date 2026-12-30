@@ -41,9 +41,13 @@
 | 201 | [a36でStream Camera起動済みでもSpout取得が透明フレームになる](201-a36-spout-transparent-frame-with-stream-camera-active.md) | 要確認 | `v0.1.8` | sender frame番号不変かつ全透明のSpout失敗を明確なエラー文で切り分ける。helper改善は実機確認が必要。 |
 | 202 | [Spout helperに録画デバッグ出力を追加し起動コンソールを隠す](202-add-spout-helper-debug-recording-and-hide-console.md) | 要確認 | `v0.1.8` | Spout helperで受信RGBAフレームとmetadata/logを保存できるデバッグ引数を追加し、テスト撮影から有効化できるようにする。 |
 | 208 | [自動撮影説明を改善し、カメラ自動起動/終了を既定OFFにする](208-improve-auto-capture-help-and-disable-camera-auto-open-close.md) | 要確認 | `v0.1.8` | 自動撮影説明とAvatarBeacon状態表示を整理し、Camera OSCの不安定さを避けるためカメラ自動起動/終了を設定化して既定OFFにする。 |
-| 228 | [全Markdownドキュメントを現状仕様に合わせて更新する](228-update-all-markdown-documents.md) | 要対応 | 未定 | リポジトリ内のMarkdownを横断確認し、古い説明や矛盾を現状仕様に合わせて整理する。 |
 | 241 | [AvatarBeacon_mainとAvatarBeacon_12を追加しparameter pathをavatar_beacon配下へ変更する](241-add-avatarbeacon-main-and-12-prefabs-with-prefixed-parameters.md) | 要確認 | 未定 | AvatarBeaconのmain方式Prefabを通常版として追加し、12方式Prefabと `avatar_beacon/...` parameter pathへ移行する。 |
-| 320 | [GUIをシンプルでモダンなデザインへ刷新する](320-refresh-gui-design.md) | 要確認 | 未定 | 左サイドバー、余白の少ないレイアウト、統一配色、ライト/ダーク追従、既定ウィンドウ拡大へ刷新する。Windows実機確認待ち。 |
+| 284 | [実機確認を減らす自動検証基盤を追加する](284-add-automated-verification-infrastructure.md) | 要確認 | `v0.1.8-rc4` | C++/Frontend/OSC/実Wails GUIの自動検証を段階的にCIへ追加する。 |
+| 285 | [Webhook URL保存時の確認ダイアログ循環を防ぐ](285-prevent-repeated-settings-confirmation-dialogs.md) | 要確認 | `v0.1.8-rc5` | 重要設定確認と自動投稿確認を各1回に限定し、確認後の保存を完了させる。 |
+| 323 | [自動撮影中の設定保持・終了処理・定期撮影UI・待機時間調整を改善する](323-improve-autocapture-interaction-and-timing.md) | 要確認 | `v0.1.8-rc6` | 設定保持、Camera Lock/Flying解除、定期撮影UI移動、ms待機設定、構図ごとの最新basis反映を行う。 |
+| 324 | [設定画面を縦ナビゲーションとカテゴリ別ペインへ再設計する](324-redesign-settings-with-vertical-navigation.md) | 要確認 | `v0.1.8-rc6` | 横タブを左の縦ナビゲーションへ変え、縮小・投稿・撮影と補助設定を整理する。 |
+| 325 | [v0.1.8-rc6を公開して実機確認可能にする](325-release-v0.1.8-rc6.md) | 要対応 | `v0.1.8-rc6` | Release Notesと対象Issueを更新し、prereleaseと3種類の配布Assetを作成・確認する。 |
+| 327 | [GUIをシンプルでモダンなデザインへ刷新する](327-refresh-gui-design.md) | 要確認 | 未定 | 左サイドバー、余白の少ないレイアウト、統一配色、ライト/ダーク追従、既定ウィンドウ拡大へ刷新する。Windows実機確認待ち。 |
 
 ## 状態の意味
 
