@@ -14,6 +14,10 @@ import { ConnectionScreen } from './connectionScreen.js'
 import { AppIcon } from './icons.js'
 import { MiniWindow } from './miniWindow.js'
 import { PhotoScreen } from './photoScreen.js'
+import { newAutoCaptureView, oscForwardTargetIsSelf, uniqueAutoCaptureViewId, withAutoCaptureDefaults, withCameraViewDefaults } from './autoCaptureSettings.js'
+import { formatOSCLogLine, normalizeAvatarOSCBasisStatus, oscLogDirectionLabel } from './oscText.js'
+import { autoProcessingWatchDirectoryWarning, isTrustedDiscordImageURL, maskWebhook } from './postingSafety.js'
+import { buildSensitiveSettingsConfirmationItems, changedPathsFromBaseline, parseBaseline, serializeSettings, settingLabelForPath } from './settingsChanges.js'
 import { workspace } from './workspace.js'
 
 function startupErrorMessage(error) {
@@ -153,127 +157,22 @@ const vueApp = createApp({
     },
     hasUnsavedSettings() {
       if (!this.isSettings || !this.state.config || !this.settingsBaseline) return false
-      return this.serializeSettings(this.state.config) !== this.settingsBaseline
+      return serializeSettings(this.state.config) !== this.settingsBaseline
     },
     changedSettingLabels() {
       if (!this.hasUnsavedSettings) return []
-      let baseline
-      try {
-        baseline = JSON.parse(this.settingsBaseline || '{}')
-      } catch {
-        return ['設定']
-      }
-      const labels = new Set()
-      for (const path of this.changedSettingPaths(baseline, this.state.config)) {
-        labels.add(this.settingLabelForPath(path))
-      }
-      return [...labels].filter(Boolean).slice(0, 24)
+      const paths = changedPathsFromBaseline(this.settingsBaseline, this.state.config)
+      if (!paths) return ['設定']
+      return [...new Set(paths.map(settingLabelForPath))].filter(Boolean).slice(0, 24)
     },
     updateSettings() {
       return this.state.config?.update || { checkEnabled: true, notificationEnabled: true }
     },
     autoCaptureSettings() {
-      if (!this.state.config) return {}
-      if (!this.state.config.autoCapture) {
-        this.state.config.autoCapture = {}
-      }
-      const autoCapture = this.state.config.autoCapture
-      autoCapture.schedule ||= {}
-      if (autoCapture.schedule.captureOnStart === undefined) autoCapture.schedule.captureOnStart = true
-      autoCapture.osc ||= {}
-      autoCapture.osc.forward ||= {}
-      if (autoCapture.osc.forward.enabled === undefined) autoCapture.osc.forward.enabled = false
-      autoCapture.osc.forward.mode ||= 'all'
-      autoCapture.osc.forward.targets ||= []
-      autoCapture.playerLocal ||= {}
-      autoCapture.playerLocal.basisSource ||= 'avatar_osc'
-      autoCapture.playerLocal.avatarOsc ||= {}
-      autoCapture.capture ||= {}
-      if (autoCapture.capture.preplacedLocalAnchor === undefined) autoCapture.capture.preplacedLocalAnchor = false
-      if (autoCapture.capture.autoEnablePreplacedLocalAnchor === undefined) autoCapture.capture.autoEnablePreplacedLocalAnchor = false
-      if (!Number.isFinite(Number(autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes)) || Number(autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes) <= 0) autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes = 5
-      if (autoCapture.capture.autoDisablePreplacedLocalAnchor === undefined) autoCapture.capture.autoDisablePreplacedLocalAnchor = false
-      if (autoCapture.capture.openCameraBeforeBatch === undefined) autoCapture.capture.openCameraBeforeBatch = false
-      if (autoCapture.capture.closeCameraAfterBatch === undefined) autoCapture.capture.closeCameraAfterBatch = false
-      if (autoCapture.capture.autoLevelRollBeforeShot === undefined) autoCapture.capture.autoLevelRollBeforeShot = true
-      if (!Number.isFinite(Number(autoCapture.capture.settleDelayMs))) autoCapture.capture.settleDelayMs = 1500
-      if (!Number.isFinite(Number(autoCapture.capture.buttonReleaseDelayMs))) autoCapture.capture.buttonReleaseDelayMs = 200
-      autoCapture.stream ||= {}
-      if (!Number.isFinite(Number(autoCapture.stream.startDelayMs))) autoCapture.stream.startDelayMs = 1000
-      if (!Number.isFinite(Number(autoCapture.stream.recoveryOnDelayMs))) autoCapture.stream.recoveryOnDelayMs = 800
-      if (!Number.isFinite(Number(autoCapture.stream.recoveryOffDelayMs))) autoCapture.stream.recoveryOffDelayMs = 300
-      if (!Number.isFinite(Number(autoCapture.stream.recoveryRestartDelayMs))) autoCapture.stream.recoveryRestartDelayMs = 1200
-      if (autoCapture.stream.debugRecordingEnabled === undefined) autoCapture.stream.debugRecordingEnabled = false
-      if (!autoCapture.stream.debugFrameCount) autoCapture.stream.debugFrameCount = 8
-      autoCapture.output ||= {}
-      autoCapture.presence ||= {}
-      autoCapture.discord ||= {}
-      autoCapture.idle ||= {}
-      if (autoCapture.idle.enabled === undefined) autoCapture.idle.enabled = false
-      autoCapture.idle.view ||= {}
-      const idleView = autoCapture.idle.view
-      idleView.id ||= 'idle'
-      idleView.name ||= '待機位置'
-      idleView.coordinateSpace ||= 'player_local'
-      idleView.pose ||= {}
-      idleView.pose.position ||= {}
-      idleView.pose.rotation ||= {}
-      if (idleView.pose.position.x === undefined) idleView.pose.position.x = 0
-      if (idleView.pose.position.y === undefined) idleView.pose.position.y = -5
-      if (idleView.pose.position.z === undefined) idleView.pose.position.z = 0
-      if (idleView.pose.rotation.x === undefined) idleView.pose.rotation.x = 0
-      if (idleView.pose.rotation.y === undefined) idleView.pose.rotation.y = 0
-      if (idleView.pose.rotation.z === undefined) idleView.pose.rotation.z = 0
-      if (idleView.zoom === undefined) idleView.zoom = 45
-      if (idleView.exposure === undefined || idleView.exposure === null) idleView.exposure = 0
-      autoCapture.restore ||= {}
-      autoCapture.restore.fallback ||= {}
-      if (autoCapture.restore.enabled === undefined) autoCapture.restore.enabled = true
-      if (autoCapture.restore.preferSnapshot === undefined) autoCapture.restore.preferSnapshot = true
-      if (!autoCapture.restore.snapshotFreshnessSec) autoCapture.restore.snapshotFreshnessSec = 10
-      if (!Number.isFinite(Number(autoCapture.restore.modeDelayMs))) autoCapture.restore.modeDelayMs = 150
-      const restoreFallback = autoCapture.restore.fallback
-      if (restoreFallback.mode === undefined) restoreFallback.mode = 0
-      if (restoreFallback.streaming === undefined) restoreFallback.streaming = false
-      if (restoreFallback.smoothMovement === undefined) restoreFallback.smoothMovement = true
-      if (restoreFallback.restorePose === undefined) restoreFallback.restorePose = false
-      restoreFallback.pose ||= {}
-      restoreFallback.pose.position ||= {}
-      restoreFallback.pose.rotation ||= {}
-      if (restoreFallback.pose.position.x === undefined) restoreFallback.pose.position.x = 0
-      if (restoreFallback.pose.position.y === undefined) restoreFallback.pose.position.y = 0
-      if (restoreFallback.pose.position.z === undefined) restoreFallback.pose.position.z = 0
-      if (restoreFallback.pose.rotation.x === undefined) restoreFallback.pose.rotation.x = 0
-      if (restoreFallback.pose.rotation.y === undefined) restoreFallback.pose.rotation.y = 0
-      if (restoreFallback.pose.rotation.z === undefined) restoreFallback.pose.rotation.z = 0
-      if (restoreFallback.zoom === undefined) restoreFallback.zoom = 45
-      if (restoreFallback.exposure === undefined || restoreFallback.exposure === 4) restoreFallback.exposure = 0
-      if (restoreFallback.focalDistance === undefined) restoreFallback.focalDistance = 1.5
-      if (restoreFallback.aperture === undefined) restoreFallback.aperture = 15
-      if (restoreFallback.showUiInCamera === undefined) restoreFallback.showUiInCamera = false
-      if (restoreFallback.lock === undefined) restoreFallback.lock = false
-      if (restoreFallback.localPlayer === undefined) restoreFallback.localPlayer = true
-      if (restoreFallback.remotePlayer === undefined) restoreFallback.remotePlayer = true
-      if (restoreFallback.environment === undefined) restoreFallback.environment = true
-      if (restoreFallback.greenScreen === undefined) restoreFallback.greenScreen = false
-      if (restoreFallback.autoLevelRoll === undefined) restoreFallback.autoLevelRoll = true
-      autoCapture.views ||= []
-      return autoCapture
+      return this.state.config ? withAutoCaptureDefaults(this.state.config) : {}
     },
     autoCaptureViews() {
-      const views = this.autoCaptureSettings.views || []
-      views.forEach((view, index) => {
-        view.sortOrder = Number.isFinite(Number(view.sortOrder)) ? Number(view.sortOrder) : index
-        view.pose ||= {}
-        view.pose.position ||= {}
-        view.pose.rotation ||= {}
-        if (view.zoom === undefined || view.zoom === null) view.zoom = 45
-        if (view.exposure === undefined || view.exposure === null) view.exposure = 0
-        if (view.localPlayer === undefined || view.localPlayer === null) view.localPlayer = true
-        if (view.remotePlayer === undefined || view.remotePlayer === null) view.remotePlayer = true
-        if (view.environment === undefined || view.environment === null) view.environment = true
-      })
-      return views.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      return withCameraViewDefaults(this.autoCaptureSettings.views || [])
     },
     enabledAutoCaptureViewCount() {
       return this.autoCaptureViews.filter((view) => view.enabled).length
@@ -312,13 +211,9 @@ const vueApp = createApp({
     },
     sensitiveSettingsConfirmationItems() {
       if (!this.hasUnsavedSettings) return []
-      let baseline
-      try {
-        baseline = JSON.parse(this.settingsBaseline || '{}')
-      } catch {
-        return []
-      }
-      return this.buildSensitiveSettingsConfirmationItems(baseline, this.state.config || {})
+      const baseline = parseBaseline(this.settingsBaseline)
+      if (!baseline) return []
+      return buildSensitiveSettingsConfirmationItems(baseline, this.state.config || {})
     },
     shouldConfirmSensitiveSettings() {
       return this.sensitiveSettingsConfirmationItems.length > 0
@@ -445,123 +340,9 @@ const vueApp = createApp({
         this.dragging = false
       }
     },
-    serializeSettings(config) {
-      return JSON.stringify(config || {})
-    },
-    changedSettingPaths(before, after, prefix = '') {
-      if (this.serializeSettings(before) === this.serializeSettings(after)) return []
-      if (!before || !after || typeof before !== 'object' || typeof after !== 'object') return [prefix || 'config']
-      if (Array.isArray(before) || Array.isArray(after)) return [prefix || 'config']
-      const keys = new Set([...Object.keys(before), ...Object.keys(after)])
-      const paths = []
-      for (const key of keys) {
-        const child = prefix ? `${prefix}.${key}` : key
-        paths.push(...this.changedSettingPaths(before[key], after[key], child))
-      }
-      return paths
-    },
-    valueAtPath(source, path) {
-      return String(path || '').split('.').reduce((current, key) => {
-        if (current === undefined || current === null) return undefined
-        return current[key]
-      }, source)
-    },
-    confirmationValueLabel(value, path = '') {
-      if (path.toLowerCase().includes('webhookurl')) {
-        return value ? this.maskWebhook(value) : '未設定'
-      }
-      if (typeof value === 'boolean') return value ? 'ON' : 'OFF'
-      if (value === undefined || value === null || value === '') return '未設定'
-      return String(value)
-    },
-    buildSensitiveSettingsConfirmationItems(before, after) {
-      const definitions = [
-        { path: 'output.uploadDiscord', purpose: '通常処理のDiscord投稿', label: 'Discord投稿', tab: 'automation' },
-        { path: 'discord.webhookUrl', purpose: '通常処理のDiscord投稿', label: '通常投稿用Webhook URL', tab: 'automation' },
-        { path: 'automation.photo.uploadDiscord', purpose: 'VRChat写真自動処理', label: 'Discord投稿', tab: 'automation' },
-        { path: 'automation.screenshot.uploadDiscord', purpose: 'スクリーンショット自動処理', label: 'Discord投稿', tab: 'automation' },
-        { path: 'autoPhoto.enabled', purpose: 'VRChat写真自動処理', label: '自動処理', tab: 'automation' },
-        { path: 'autoPhoto.photoDirectory', purpose: 'VRChat写真自動処理', label: '監視フォルダ', tab: 'automation' },
-        { path: 'autoPhoto.webhookUrl', purpose: 'VRChat写真自動処理', label: '専用Webhook URL', tab: 'automation' },
-        { path: 'screenshotAutoPost.enabled', purpose: 'スクリーンショット自動処理', label: '自動処理', tab: 'automation' },
-        { path: 'screenshotAutoPost.screenshotDirectory', purpose: 'スクリーンショット自動処理', label: '監視フォルダ', tab: 'automation' },
-        { path: 'screenshotAutoPost.webhookUrl', purpose: 'スクリーンショット自動処理', label: '専用Webhook URL', tab: 'automation' },
-        { path: 'autoCapture.schedule.enabled', purpose: '自動定期撮影', label: '自動定期撮影', tab: 'autoCapture' },
-        { path: 'autoCapture.discord.enabled', purpose: '自動撮影Discord投稿', label: 'Discord自動投稿', tab: 'autoCapture', detail: 'metadata' },
-        { path: 'autoCapture.discord.webhookUrl', purpose: '自動撮影Discord投稿', label: '専用Webhook URL', tab: 'automation' }
-      ]
-      const items = []
-      for (const definition of definitions) {
-        const beforeValue = this.valueAtPath(before, definition.path)
-        const afterValue = this.valueAtPath(after, definition.path)
-        if (this.serializeSettings(beforeValue) === this.serializeSettings(afterValue)) continue
-        items.push({
-          key: definition.path,
-          tab: definition.tab,
-          detail: definition.detail || '',
-          text: `${definition.purpose}のために${definition.label}を${this.confirmationValueLabel(beforeValue, definition.path)}から${this.confirmationValueLabel(afterValue, definition.path)}に変更した。`
-        })
-      }
-      return items
-    },
-    settingLabelForPath(path) {
-      const exactLabels = {
-        'autoCapture.osc.vrcHost': 'OSCホスト',
-        'autoCapture.osc.vrcInPort': 'OSC送信ポート',
-        'autoCapture.osc.appOutPort': 'OSC受信ポート',
-        'autoCapture.osc.poseFreshnessSec': '現在位置取得の有効秒数',
-        'autoCapture.osc.forward.enabled': 'OSC転送',
-        'autoCapture.osc.forward.mode': '転送モード',
-        'autoCapture.capture.autoEnablePreplacedLocalAnchor': 'フォールバックモードを自動ON',
-        'autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes': 'フォールバック自動ON待機時間',
-        'autoCapture.capture.autoDisablePreplacedLocalAnchor': 'フォールバックモードを自動OFF',
-        'autoCapture.capture.preplacedLocalAnchor': 'フォールバックモード',
-        'autoCapture.idle.enabled': '待機カメラ位置',
-        'autoCapture.idle.view': '待機カメラ位置',
-        'autoCapture.playerLocal.basisSource': 'プレイヤー基準の取得元',
-        'autoCapture.playerLocal.calibrated': 'manual基準位置',
-        'autoCapture.playerLocal.updatedAt': 'manual基準位置',
-        'autoCapture.playerLocal.basisPose': 'manual基準位置',
-        'autoCapture.playerLocal.avatarOsc.parameterPrefix': 'AvatarBeacon parameter prefix',
-        'autoCapture.playerLocal.avatarOsc.positionScale': 'AvatarBeacon position scale',
-        'autoCapture.playerLocal.avatarOsc.positiveFlagThreshold': 'AvatarBeacon sign threshold',
-        'autoCapture.playerLocal.avatarOsc.freshnessSec': 'AvatarBeacon受信の有効秒数',
-        'autoCapture.playerLocal.avatarOsc.maxAbsPosition': 'AvatarBeacon position上限',
-        'autoCapture.playerLocal.avatarOsc.maxAbsForward': 'AvatarBeacon forward上限'
-      }
-      if (exactLabels[path]) return exactLabels[path]
-      if (path === 'autoCapture.osc.forward.targets') return 'OSC転送先'
-      if (path.startsWith('autoCapture.osc.forward.targets.')) return 'OSC転送先'
-      if (path.startsWith('autoCapture.playerLocal.basisPose.')) return 'manual基準位置'
-      if (path.startsWith('image.')) return '画像変換'
-      if (path.startsWith('output.uploadDiscord') || path.startsWith('discord.')) return 'Discord投稿'
-      if (path.startsWith('output.saveLocal') || path.startsWith('output.local') || path.startsWith('output.detectQrCodeUrls')) return '処理結果'
-      if (path.startsWith('automation.')) return '画像の扱い'
-      if (path.startsWith('autoPhoto.')) return 'VRChat写真自動処理'
-      if (path.startsWith('screenshotAutoPost.')) return 'スクリーンショット自動処理'
-      if (path.startsWith('update.')) return 'その他 更新確認'
-      if (path.startsWith('autoCapture.osc.')) return '自動撮影 OSC'
-      if (path.startsWith('autoCapture.capture.preplacedLocalAnchor')) return 'フォールバックモード'
-      if (path.startsWith('autoCapture.idle.')) return '待機カメラ位置'
-      if (path.startsWith('autoCapture.capture.')) return '自動撮影 撮影方式'
-      if (path.startsWith('autoCapture.views.')) return '構図設定'
-      if (path.startsWith('autoCapture.schedule.')) return '自動定期撮影'
-      if (path.startsWith('autoCapture.stream.') || path.startsWith('autoCapture.output.')) return '自動撮影 撮影・出力'
-      if (path.startsWith('autoCapture.discord.')) return '自動撮影 Discord投稿'
-      if (path.startsWith('autoCapture.restore.')) return '撮影後復元'
-      if (path.startsWith('autoCapture.presence.')) return '同席ユーザー情報'
-      if (path.startsWith('autoCapture.playerLocal.')) return 'プレイヤー基準'
-      return '設定'
-    },
     changedSettingPathList() {
       if (!this.hasUnsavedSettings) return []
-      let baseline
-      try {
-        baseline = JSON.parse(this.settingsBaseline || '{}')
-      } catch {
-        return []
-      }
-      return this.changedSettingPaths(baseline, this.state.config)
+      return changedPathsFromBaseline(this.settingsBaseline, this.state.config) || []
     },
     settingChanged(...prefixes) {
       const paths = this.changedSettingPathList()
@@ -581,7 +362,7 @@ const vueApp = createApp({
       return paths.some((path) => autoCaptureSettingsCategory(path) === tabId || prefixes.some((prefix) => path === prefix.replace(/\.$/, '') || path.startsWith(prefix)))
     },
     rememberSettingsBaseline(options = {}) {
-      this.settingsBaseline = this.serializeSettings(this.state.settingsBaselineConfig || this.state.config)
+      this.settingsBaseline = serializeSettings(this.state.settingsBaselineConfig || this.state.config)
       if (options.resetView === false) return
       this.settingsTab = this.includeAutomationSettings ? 'automation' : 'autoCapture'
       this.autoCaptureDetailView = ''
@@ -817,52 +598,8 @@ const vueApp = createApp({
     effectiveWebhookURL(specificWebhookURL, primaryWebhookURL = this.state.config?.discord?.webhookUrl) {
       return String(specificWebhookURL || primaryWebhookURL || '').trim()
     },
-    maskWebhook(value) {
-      const text = String(value || '').trim()
-      if (!text) return ''
-      const parts = text.split('/')
-      if (parts.length < 2) return '(設定済み)'
-      const id = parts[parts.length - 2] || ''
-      const token = parts[parts.length - 1] || ''
-      const shortToken = token.length > 8 ? `${token.slice(0, 4)}...${token.slice(-4)}` : '****'
-      return `${id}/${shortToken}`
-    },
-    normalizedWatchDirectory(path) {
-      return String(path || '')
-        .trim()
-        .replace(/^"+|"+$/g, '')
-        .replace(/\\/g, '/')
-        .replace(/\/+$/g, '')
-    },
-    autoProcessingWatchDirectoryWarning(path) {
-      const normalized = this.normalizedWatchDirectory(path)
-      if (!normalized) return '監視フォルダが未設定です。'
-      const lower = normalized.toLowerCase()
-      if (/^[a-z]:$/i.test(normalized) || normalized === '/') {
-        return 'ドライブ直下やルートフォルダは監視範囲が広すぎます。専用フォルダを指定してください。'
-      }
-      const parts = lower.split('/').filter(Boolean)
-      const leaf = parts[parts.length - 1] || ''
-      if (/^[a-z]:$/i.test(parts[0] || '') && parts.length <= 2) {
-        return 'ユーザーフォルダ全体に近い場所です。専用フォルダを指定してください。'
-      }
-      if (/^[a-z]:$/i.test(parts[0] || '') && parts[1] === 'users' && parts.length <= 3) {
-        return 'ユーザーフォルダ全体に近い場所です。専用フォルダを指定してください。'
-      }
-      if (parts[0] === 'home' && parts.length <= 2) {
-        return 'ユーザーフォルダ全体に近い場所です。専用フォルダを指定してください。'
-      }
-      if (parts[0] === 'users' && parts.length <= 2) {
-        return 'ユーザーフォルダ全体に近い場所です。専用フォルダを指定してください。'
-      }
-      if (parts.length >= 3 && parts[0] === 'users' && ['desktop', 'downloads', 'documents', 'pictures', 'videos', 'music', 'onedrive'].includes(leaf)) {
-        return '広い既知フォルダです。意図しない画像が自動投稿されないよう、専用フォルダを推奨します。'
-      }
-      if (['desktop', 'downloads', 'documents', 'pictures', 'videos', 'music', 'onedrive'].includes(leaf)) {
-        return '広い既知フォルダです。意図しない画像が自動投稿されないよう、専用フォルダを推奨します。'
-      }
-      return ''
-    },
+    maskWebhook,
+    autoProcessingWatchDirectoryWarning,
     requestAutoPostConfirmation(action) {
       this.pendingAutoPostConfirmation = action
       this.logUserAction('settings_confirmation_required', `auto_post ${action}`)
@@ -1100,16 +837,7 @@ const vueApp = createApp({
         this.error = String(err)
       }
     },
-    isTrustedDiscordImageURL(url) {
-      try {
-        const parsed = new URL(String(url || ''))
-        return parsed.protocol === 'https:' &&
-          ['cdn.discordapp.com', 'media.discordapp.net'].includes(parsed.hostname.toLowerCase()) &&
-          parsed.pathname.startsWith('/attachments/')
-      } catch {
-        return false
-      }
-    },
+    isTrustedDiscordImageURL,
     hasHistoryDiscordRecord(item) {
       return !!(item && this.isTrustedDiscordImageURL(item.url))
     },
@@ -1156,45 +884,11 @@ const vueApp = createApp({
       })
     },
     newAutoCaptureView(overrides = {}) {
-      const id = overrides.id || this.uniqueAutoCaptureViewId('view')
-      return {
-        id,
-        name: overrides.name || `構図 ${this.autoCaptureViews.length + 1}`,
-        enabled: overrides.enabled ?? true,
-        sortOrder: overrides.sortOrder ?? this.autoCaptureViews.length,
-        coordinateSpace: overrides.coordinateSpace || 'world',
-        pose: {
-          position: { x: 0, y: 0, z: 0, ...(overrides.pose?.position || {}) },
-          rotation: { x: 0, y: 0, z: 0, ...(overrides.pose?.rotation || {}) }
-        },
-        zoom: overrides.zoom ?? 45,
-        exposure: overrides.exposure ?? 0,
-        focalDistance: overrides.focalDistance ?? null,
-        aperture: overrides.aperture ?? null,
-        lookAtMe: overrides.lookAtMe ?? null,
-        showUiInCamera: overrides.showUiInCamera ?? null,
-        localPlayer: overrides.localPlayer ?? true,
-        remotePlayer: overrides.remotePlayer ?? true,
-        environment: overrides.environment ?? true,
-        settleDelayMs: overrides.settleDelayMs ?? 0,
-        captureDelayMs: overrides.captureDelayMs ?? 0,
-        calibrated: overrides.calibrated ?? false
-      }
-    },
-    uniqueAutoCaptureViewId(prefix) {
-      const used = new Set(this.autoCaptureViews.map((view) => view.id))
-      const base = String(prefix || 'view').trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'view'
-      let id = base
-      let index = 2
-      while (used.has(id)) {
-        id = `${base}-${index}`
-        index += 1
-      }
-      return id
+      return newAutoCaptureView(this.autoCaptureViews, overrides)
     },
     duplicateAutoCaptureView(view) {
       const copy = JSON.parse(JSON.stringify(view || {}))
-      copy.id = this.uniqueAutoCaptureViewId(`${copy.id || 'view'}-copy`)
+      copy.id = uniqueAutoCaptureViewId(this.autoCaptureViews, `${copy.id || 'view'}-copy`)
       copy.name = `${copy.name || '構図'} コピー`
       copy.sortOrder = this.autoCaptureViews.indexOf(view) + 1
       const index = this.autoCaptureSettings.views.indexOf(view)
@@ -1218,12 +912,7 @@ const vueApp = createApp({
       if (index >= 0) targets.splice(index, 1)
     },
     oscForwardTargetIsSelf(target) {
-      const osc = this.autoCaptureSettings.osc
-      if (!target || Number(target.port) !== Number(osc.appOutPort)) return false
-      const targetHost = String(target.host || '127.0.0.1').trim().toLowerCase()
-      const receiveHost = String(osc.vrcHost || '127.0.0.1').trim().toLowerCase()
-      const loopback = new Set(['', '127.0.0.1', 'localhost', '::1'])
-      return targetHost === receiveHost || (loopback.has(targetHost) && loopback.has(receiveHost))
+      return oscForwardTargetIsSelf(this.autoCaptureSettings.osc, target)
     },
     moveAutoCaptureView(view, direction) {
       const views = this.autoCaptureViews
@@ -1442,32 +1131,6 @@ const vueApp = createApp({
         this.spoutSendersLoading = false
       }
     },
-    normalizeAvatarOSCBasisStatus(status) {
-      const pickNumber = (value) => (Number.isFinite(Number(value)) ? Number(value) : null)
-      const position = status?.position || status?.basisPose?.position || status?.pose?.position || null
-      const normalizedPosition = position && typeof position === 'object'
-        ? {
-            x: pickNumber(position.x),
-            y: pickNumber(position.y),
-            z: pickNumber(position.z)
-          }
-        : null
-      const yaw = pickNumber(status?.yaw ?? status?.rotationYaw ?? status?.basisPose?.rotation?.y ?? status?.pose?.rotation?.y)
-      const state = String(status?.state || status?.receiverState || status?.status || '').trim()
-      return {
-        available: status?.available ?? status?.enabled ?? status?.receiving ?? status?.fresh ?? state === 'ready',
-        state,
-        lastReceivedAt: String(status?.lastReceivedAt || status?.lastReceived || status?.updatedAt || '').trim(),
-        position: normalizedPosition,
-        yaw,
-        error: String(status?.error || status?.diagnostic || '').trim(),
-        message: String(status?.message || '').trim(),
-        sourcePrefix: String(status?.sourcePrefix || status?.prefix || status?.parameterPrefix || '').trim(),
-        rawSampleCount: Number.isFinite(Number(status?.rawSampleCount)) ? Number(status.rawSampleCount) : 0,
-        lastReceivedAddress: String(status?.lastReceivedAddress || '').trim(),
-        autoFallback: Boolean(status?.autoFallback)
-      }
-    },
     avatarOSCBasisStatusClass() {
       if (!this.avatarOscBasisStatus) return 'muted'
       if (this.avatarOscBasisStatus.autoFallback) return 'warning'
@@ -1518,7 +1181,7 @@ const vueApp = createApp({
       }
       this.avatarOscStatusLoading = true
       try {
-        this.avatarOscBasisStatus = this.normalizeAvatarOSCBasisStatus(await api.GetAvatarOSCBasisStatus())
+        this.avatarOscBasisStatus = normalizeAvatarOSCBasisStatus(await api.GetAvatarOSCBasisStatus())
         this.applyAutoFallbackModeFromStatus()
       } catch (err) {
         this.avatarOscBasisStatus = {
@@ -1626,33 +1289,8 @@ const vueApp = createApp({
         this.startupShortcutUpdating = false
       }
     },
-    oscLogDirectionLabel(direction) {
-      switch (direction) {
-        case 'receive':
-          return '受信'
-        case 'send':
-          return '送信'
-        case 'forward':
-          return '転送'
-        default:
-          return direction || '-'
-      }
-    },
-    formatOSCLogLine(entry) {
-      if (!entry) return ''
-      const parts = [
-        entry.time || '',
-        this.oscLogDirectionLabel(entry.direction),
-        entry.status || '',
-        entry.address || '',
-        entry.typeTags || '',
-        entry.values || '',
-        entry.remote ? `remote=${entry.remote}` : '',
-        entry.target ? `target=${entry.target}` : '',
-        entry.error ? `error=${entry.error}` : ''
-      ].filter(Boolean)
-      return parts.join(' | ')
-    },
+    oscLogDirectionLabel,
+    formatOSCLogLine,
     async sendDebugOSC() {
       const line = String(this.debugOSCInput || '').trim()
       if (!line || this.debugOSCSending) return

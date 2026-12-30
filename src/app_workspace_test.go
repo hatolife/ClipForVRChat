@@ -23,11 +23,35 @@ func newWorkspaceTestApp(t *testing.T) *App {
 	cfg.AutoCapture.Output.Directory = t.TempDir()
 	cfg.AutoCapture.Schedule.CaptureOnStart = false
 	cfg.Normalize()
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Config: cfg})
+	app := NewApp(filepath.Join(tempDirForBackgroundTasks(t), "config.json"), UIState{Config: cfg})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	app.ctx = ctx
 	return app
+}
+
+// tempDirForBackgroundTasks は監視などが停止時の記録を書き終えるまで、削除をやり直す一時フォルダーを返す。
+func tempDirForBackgroundTasks(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "clipforvrchat-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			time.Sleep(20 * time.Millisecond)
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("一時フォルダーを削除できません: %v", err)
+				return
+			}
+		}
+	})
+	return dir
 }
 
 func waitForAutoCapturePhase(t *testing.T, app *App, phase string) AutoCaptureStatus {
