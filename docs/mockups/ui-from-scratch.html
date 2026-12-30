@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ClipForVRChat UI再設計モック</title>
+<meta name="claude:search" content="ClipForVRChatのUIを一から設計し直した静的モック。写真、カメラ、自動化、接続、ミニウィンドウの5画面を、薄いラベンダー色の地に白いアプリ画面として縦に並べ、設計意図と現行にない要素を添えている。UI mockup, wireframe, redesign concept.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono&display=swap">
+<style>
+:root{--ground:#cfd3f5;--ink:#181a24;--sub:#5c6072;--line:#e3e4ea;--soft:#f4f4f7;--acc:#4453c6;--acc-soft:#e8eafb;--ok:#1d7a4c;--warn:#9a5a00;--mono:"IBM Plex Mono",Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--ground);color:var(--ink);color-scheme:light;font:16px/1.7 "IBM Plex Sans JP","Yu Gothic UI",Meiryo,sans-serif;overflow-x:clip}
+.wrap{max-width:1272px;margin:auto;padding:0 16px}
+.top{padding-block:clamp(24px,4vw,44px) 20px}
+h1,h2,h3,p,ul,figure{margin:0}
+.top h1{font-size:clamp(28px,4.4vw,42px);line-height:1.15;font-weight:600}
+.top p{max-width:46em;margin-top:12px}
+.shot{padding-bottom:clamp(36px,5vw,64px)}
+.shot>header{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 32px;align-items:baseline;padding-bottom:14px}
+.shot h2{font-size:24px;line-height:1.3;font-weight:600}
+@media(max-width:760px){.shot>header{grid-template-columns:minmax(0,1fr)}}
+.fit{overflow:hidden;border-radius:10px;box-shadow:0 18px 50px #2a2f6a3d}
+.win{width:1240px;height:780px;transform-origin:0 0;background:#fff;font-size:13px;line-height:1.5;display:grid;grid-template-rows:48px minmax(0,1fr);overflow:hidden}
+/* アプリ共通 */
+.bar{display:flex;align-items:center;gap:18px;padding:0 14px;border-bottom:1px solid var(--line)}
+.bar b{font-size:14px;font-weight:600}
+.modes{display:flex;height:100%}
+.modes span{display:flex;align-items:center;padding:0 14px;color:var(--sub);border-bottom:2px solid transparent}
+.modes .on{color:var(--ink);font-weight:600;border-color:var(--acc)}
+.grow{flex:1}
+.state{display:flex;align-items:center;gap:7px;color:var(--sub)}
+.dot{width:8px;height:8px;border-radius:50%;background:#28a068;flex:none}.dot.w{background:#dc8f1c}.dot.x{background:#b9bcc8}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 13px;border-radius:6px;border:1px solid #cdcfd9;background:#fff;white-space:nowrap}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:500}
+.btn.s{height:27px;padding:0 10px;font-size:12px}
+.sub{color:var(--sub)}.sm{font-size:12px}
+.mono{font-family:var(--mono);font-size:12px}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.scene{display:block;width:100%;height:100%}
+h3{font-size:14px;font-weight:600}
+/* 写真 */
+.lib{display:grid;grid-template-columns:minmax(0,1fr) 330px}
+.feed{padding:12px 14px;overflow:hidden}
+.tools{display:flex;gap:7px;align-items:center;margin-bottom:14px}
+.search{flex:1;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:6px;background:var(--soft);color:var(--sub)}
+.sess{display:flex;align-items:baseline;gap:10px;margin:0 0 7px}
+.row{display:flex;gap:5px;height:158px;margin-bottom:5px}
+.row.l{height:196px}
+.ph{position:relative;overflow:hidden;border-radius:4px;flex:1.78}
+.ph.v{flex:.5625}.ph.sq{flex:1}
+.ph.sel{outline:3px solid var(--acc);outline-offset:-3px}
+.ph.sel::after{content:"";position:absolute;inset:3px;border:2px solid #fff;border-radius:2px}
+.tag{position:absolute;left:7px;bottom:7px;display:flex;gap:4px}
+.tag span{padding:1px 7px;border-radius:4px;background:#12141dcc;color:#fff;font-size:11px}
+.end{margin-bottom:18px}
+.insp{border-left:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:13px;overflow:hidden}
+.insp .big{height:170px;border-radius:5px;overflow:hidden}
+.url{display:flex;border:1px solid #cdcfd9;border-radius:6px;overflow:hidden}
+.url span{flex:1;padding:7px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv{display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 10px}
+.kv i{font-style:normal;color:var(--sub)}
+.people{display:flex;flex-wrap:wrap;gap:4px}.people span{padding:1px 8px;border-radius:4px;background:var(--soft)}
+.foot{margin-top:auto;display:flex;gap:7px}
+hr{width:100%;margin:0;border:0;border-top:1px solid var(--line)}
+/* カメラ */
+.cam{display:grid;grid-template-columns:212px minmax(0,1fr) 268px;grid-template-rows:minmax(0,1fr) 74px}
+.shots{border-right:1px solid var(--line);padding:12px;display:grid;align-content:start;gap:10px}
+.sc{display:grid;gap:4px}.sc .im{height:105px;border-radius:5px;overflow:hidden}
+.sc.on .im{outline:3px solid var(--acc);outline-offset:1px}
+.sc p{display:flex;justify-content:space-between;align-items:center}
+.sc.off .im{opacity:.38}
+.stage{position:relative;background:#f1f2f9;overflow:hidden}
+.stage>svg{position:absolute;inset:0;width:100%;height:100%}
+.view{position:absolute;right:14px;top:14px;width:236px;padding:5px;border-radius:7px;background:#fff;box-shadow:0 3px 14px #2a2f6a29}
+.view div{height:127px;border-radius:4px;overflow:hidden}.view p{padding:4px 4px 0}
+.hint{position:absolute;left:14px;top:12px;color:var(--sub)}
+.prop{border-left:1px solid var(--line);padding:14px;display:grid;align-content:start;gap:14px}
+.f3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.fld{border:1px solid #cdcfd9;border-radius:6px;padding:3px 8px 4px;display:grid;font-family:var(--mono)}
+.fld i{font:11px "IBM Plex Sans JP",sans-serif;color:var(--sub)}
+.sl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
+.sl u{grid-column:1/-1;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--acc) var(--v),#dcdde6 0);position:relative}
+.sl u::after{content:"";position:absolute;left:var(--v);top:-5px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#fff;border:2px solid var(--acc)}
+.chk{display:flex;gap:6px}.chk span{flex:1;text-align:center;padding:4px 0;border-radius:6px;background:var(--acc-soft);color:var(--acc);font-weight:500}
+.run{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 16px;border-top:1px solid var(--line)}
+.run strong{font-size:27px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.time{flex:1;display:flex;gap:3px;align-items:center;height:30px}
+.time i{flex:1;height:8px;border-radius:2px;background:var(--acc)}.time i.n{background:#dcdde6}.time i.now{height:22px}
+/* 自動化 */
+.auto{padding:18px 22px;display:grid;align-content:start;gap:18px}
+.mx{display:grid;grid-template-columns:300px repeat(5,minmax(0,1fr));border-top:1px solid var(--line)}
+.mx>div{padding:13px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:2px}
+.mx .h{background:var(--soft);padding-block:9px;font-weight:600}
+.mx .c{align-items:center;text-align:center}
+.mx .src{flex-direction:row;align-items:center;justify-content:flex-start;gap:12px}
+.mx .dis{opacity:.42}
+.tk{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--acc);color:#fff}
+.tk.n{background:#fff;border:1.5px solid #c3c5d1}
+.sw{width:36px;height:20px;border-radius:10px;background:var(--acc);position:relative;flex:none}.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}.sw.n{background:#a5a8b6}.sw.n::after{right:auto;left:3px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.three section{display:grid;gap:9px;align-content:start}
+.ln{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.ln .in{flex:0 1 230px;height:30px;padding:4px 10px;border:1px solid #cdcfd9;border-radius:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 接続 */
+.con{padding:18px 22px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:18px}
+.chain{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1.15fr) 150px minmax(0,1fr);align-items:stretch}
+.node{padding:14px 16px;border-radius:8px;background:var(--soft);display:grid;gap:8px;align-content:start}
+.node.me{background:var(--acc);color:#fff}
+.node p{display:flex;gap:8px;align-items:center}
+.wire{display:grid;align-content:center;text-align:center;color:var(--sub);font-size:12px;gap:5px}
+.wire i{display:block;height:2px;background:var(--acc)}.wire i.n{background:repeating-linear-gradient(90deg,#a5a8b6 0 6px,#0000 6px 11px)}
+.log{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:26px;min-height:0}
+.lg{display:grid;grid-template-rows:auto minmax(0,1fr);gap:9px}
+.tb{display:grid;align-content:start;border-top:1px solid var(--line)}
+.tb p{display:grid;grid-template-columns:96px 46px minmax(0,1fr) 120px;gap:10px;padding:5px 4px;border-bottom:1px solid var(--line);font:12px/1.6 var(--mono)}
+.tb .out{color:var(--acc)}
+/* ミニ */
+.desk{width:1240px;height:620px;transform-origin:0 0;position:relative;font-size:13px;line-height:1.5}
+.mini{position:absolute;right:34px;bottom:34px;width:326px;border-radius:10px;background:#fff;box-shadow:0 16px 44px #0006;overflow:hidden}
+.mini .hd{display:flex;align-items:center;gap:8px;padding:9px 12px}
+.mini .im{height:183px;position:relative}
+.mini .ac{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;padding:10px 12px}
+.mini .th{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0 12px 10px}.mini .th div{height:41px;border-radius:3px;overflow:hidden}
+.mini .ft{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-top:1px solid var(--line)}
+.notes{background:#fff;padding-block:clamp(28px,4vw,52px)}
+.notes .wrap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 48px}
+.notes h2{font-size:24px;line-height:1.3;font-weight:600;margin-bottom:12px}
+.notes ul{padding-left:1.2em;display:grid;gap:8px}
+@media(max-width:760px){.notes .wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap top">
+<h1>写真を主役に組み直したClipForVRChat</h1>
+<p>設定カテゴリを順に開く作りをやめ、「写真」「カメラ」「自動化」の3つの作業場に分けた案です。絵としてのモックなので操作はできません。写真、ワールド名、ユーザー名、数値は見本です。</p>
+</div>
+
+<main class="wrap">
+<section class="shot"><header><h2>写真</h2><p>起動するとすぐ写真が並びます。結果と履歴は1つにまとめ、遊んだワールドごとに区切ります。画像はウィンドウのどこに落としても処理が始まります。</p></header>
+<div class="fit"><div class="win"><div class="bar" data-on="0"></div><div class="lib">
+<div class="feed">
+<div class="tools"><div class="search"><svg class="i" viewBox="0 0 20 20"><path d="M9 4a5 5 0 1 0 0 10a5 5 0 0 0 0-10M13 13l4 4"/></svg>ワールド、一緒にいた人、日付で探す</div><span class="btn">すべての種類</span><span class="btn">ピン留めのみ</span></div>
+<div class="sess"><h3>夜明け前の屋上</h3><span class="sub">今日 22:10から、4人と一緒に</span></div>
+<div class="row l" data-p="roof,2,16|roof,1,v|roof,3,16,sel,QR"></div>
+<div class="row end" data-p="roof,1,16|roof,4,16|roof,2,sq|roof,0,16"></div>
+<div class="sess"><h3>しおさい海岸</h3><span class="sub">昨日 21:32から、2人と一緒に</span></div>
+<div class="row" data-p="sea,2,16|sea,1,16|sea,3,v|sea,0,16"></div>
+<div class="row" data-p="wood,2,16|wood,1,sq|snow,2,16|snow,3,16"></div>
+</div>
+<aside class="insp"><div class="big" data-s="roof,3"></div>
+<div><h3>夜明け前の屋上</h3><span class="sub">今日 22:41、自動撮影「正面」</span></div>
+<div class="url"><span class="mono">https://cdn.discordapp.com/att…</span></div>
+<span class="btn p">URLをコピー</span>
+<hr>
+<div class="kv"><i>Discord</i><span>投稿済み</span><i>保存先</i><span class="mono">output\VRC_224108_2048.png</span><i>サイズ</i><span>2048 × 1152、1.8 MB</span><i>一緒に</i><div class="people"><span>しらたま</span><span>Kinako</span><span>ミナト</span><span>sora_07</span></div><i>QR</i><span style="color:var(--acc)">example.com/event/night</span></div>
+<div class="foot"><span class="btn">保存先を開く</span><span class="btn">ピン留め</span><span class="btn" style="color:#b3312b">削除</span></div></aside>
+</div></div></div></section>
+
+<section class="shot"><header><h2>カメラ</h2><p>構図は数字の一覧ではなく、自分を真上から見た図の上で動かします。左に撮れる絵、中央に配置、右に細かい数値。次の撮影までの時間は下に出し続けます。</p></header>
+<div class="fit"><div class="win"><div class="bar" data-on="1"></div><div class="cam">
+<div class="shots">
+<div class="sc"><div class="im" data-s="roof,1"></div><p><b>正面</b><span class="sw"></span></p></div>
+<div class="sc"><div class="im" data-s="roof,back"></div><p><b>背後</b><span class="sw"></span></p></div>
+<div class="sc on"><div class="im" data-s="roof,side"></div><p><b>斜め</b><span class="sw"></span></p></div>
+<div class="sc off"><div class="im" data-s="roof,far"></div><p><b>引き</b><span class="sw n"></span></p></div>
+<span class="btn">構図を追加</span></div>
+<div class="stage" id="stage"><span class="hint">上が自分の正面。カメラをつまんで動かす</span><div class="view"><div data-s="roof,side"></div><p class="sm sub">斜めから撮れる絵（予想）</p></div></div>
+<div class="prop"><div class="ln"><h3>斜め</h3><span class="sub sm">自分についてくる</span></div>
+<div class="f3"><span class="fld"><i>左右 m</i>0.80</span><span class="fld"><i>高さ m</i>0.20</span><span class="fld"><i>前後 m</i>1.10</span></div>
+<div class="f3"><span class="fld"><i>上下角</i>8°</span><span class="fld"><i>向き</i>-145°</span><span class="fld"><i>傾き</i>0°</span></div>
+<div class="sl"><span>拡大率</span><span class="mono">45</span><u style="--v:19%"></u></div>
+<div class="sl"><span>明るさ</span><span class="mono">0</span><u style="--v:50%"></u></div>
+<div style="display:grid;gap:6px"><span>写すもの</span><div class="chk"><span>自分</span><span>他の人</span><span>ワールド</span></div></div>
+<hr>
+<span class="btn">いまのカメラ位置を使う</span><span class="btn">VRChatのカメラをここへ動かす</span><span class="btn p">1枚ためし撮り</span></div>
+<div class="run"><div><strong>3:42</strong><div class="sub sm">次の撮影まで</div></div><div class="time" id="time"></div><span class="sub">5分ごとに3構図</span><span class="btn">間隔を変える</span><span class="btn p">自動撮影を止める</span></div>
+</div></div></div></section>
+
+<section class="shot"><header><h2>自動化</h2><p>「どの画像を」「どうするか」を1枚の表で決めます。いま機能、処理、Discord投稿の3か所に分かれている設定が、丸をつけるだけになります。</p></header>
+<div class="fit"><div class="win" style="height:610px"><div class="bar" data-on="2"></div><div class="auto">
+<div class="ln"><h3 style="font-size:17px">届いた画像の扱い</h3><span class="sub">変更はすぐ保存。Discordへの投稿を増やすときだけ確認します</span></div>
+<div class="mx" id="mx"></div>
+<div class="three">
+<section><h3>縮小</h3><div class="ln"><span>大きさの上限</span><span class="in">2048 × 2048</span></div><div class="ln"><span>形式</span><span class="in">PNG</span></div><div class="ln"><span>名前の末尾</span><span class="in mono">_2048</span></div></section>
+<section><h3>保存先</h3><div class="ln"><span>通常</span><span class="in mono">D:\Pictures\Clip</span></div><div class="ln"><span>自動撮影</span><span class="in mono">D:\Pictures\AutoCapture</span></div><span class="sub sm">空き容量 214 GB</span></section>
+<section><h3>Discordの投稿先</h3><div class="ln"><span>ふだんの投稿</span><span class="in">#vrc-写真</span></div><div class="ln"><span>自動撮影</span><span class="in">#定点カメラ</span></div><span style="color:var(--acc)">投稿先を追加</span></section>
+</div>
+</div></div></div></section>
+
+<section class="shot"><header><h2>接続</h2><p>右上の接続表示を押すと開く画面です。撮れないときに、VRChat、このアプリ、他のアプリのどこで止まっているかが線を見れば分かります。</p></header>
+<div class="fit"><div class="win" style="height:655px"><div class="bar" data-on="9" data-w="1"></div><div class="con">
+<div class="chain">
+<div class="node"><h3>VRChat</h3><p><i class="dot"></i>OSC オン</p><p><i class="dot"></i>AvatarBeacon 受信中</p><p><i class="dot w"></i>カメラが閉じています</p></div>
+<div class="wire"><span>受信 9001</span><i></i><i></i><span>送信 9000</span></div>
+<div class="node me"><h3>ClipForVRChat</h3><p>自分の位置 x 1.00、y 1.20、z 3.00</p><p>向き 90.0°、0.1秒前</p><p>映像 VRCSender1、1920 × 1080</p></div>
+<div class="wire"><span>転送 9101</span><i class="n"></i><span>停止中</span></div>
+<div class="node"><h3>他のOSCアプリ</h3><p><i class="dot x"></i>フェイストラッキング</p><span class="sub sm">同じ信号を使うアプリへ、ここから分けて送ります。</span><span class="btn s" style="justify-self:start">転送を始める</span></div>
+</div>
+<div class="log"><div class="lg"><div class="ln"><h3>やりとりの記録</h3><span class="grow"></span><span class="btn s">位置情報を隠す</span><span class="btn s">一時停止</span><span class="btn s">コピー</span></div><div class="tb" id="log"></div></div>
+<div style="display:grid;align-content:start;gap:12px"><h3>いま必要なこと</h3><p>VRChatでカメラを開いてください。閉じたままだと、次の自動撮影は失敗します。</p><span class="btn p">もう一度確認する</span><hr><h3>困ったとき</h3><span class="btn">カメラの状態を初期化</span><span class="btn">不具合報告用データを作る</span></div></div>
+</div></div></div></section>
+
+<section class="shot"><header><h2>遊んでいる間のミニウィンドウ</h2><p>VRChatの横に置いておく小さな窓です。撮れた写真のURLをコピーして貼る、という一番多い操作だけを残しました。</p></header>
+<div class="fit"><div class="desk" id="desk"><div class="mini"><div class="hd"><i class="dot"></i><b>夜明け前の屋上</b><span class="grow"></span><svg class="i" viewBox="0 0 20 20"><path d="M11 4h5v5M16 4l-6 6M9 5H4v11h11v-5"/></svg></div><div class="im" data-s="roof,2"></div><div class="ac"><span class="btn p">URLをコピー</span><span class="btn">開く</span><span class="btn">消す</span></div><div class="th"><div data-s="roof,1"></div><div data-s="roof,3"></div><div data-s="roof,back"></div><div data-s="roof,4"></div></div><div class="ft"><span>次の撮影まで <b>3:42</b></span><span class="btn s">止める</span></div></div></div></div></section>
+</main>
+
+<section class="notes"><div class="wrap">
+<div><h2>いまのUIから変えたこと</h2><ul><li>結果と履歴を1つの写真一覧にした。</li><li>構図の編集を、数値の表から配置図に変えた。</li><li>機能、処理、Discord投稿の設定を1枚の表にまとめた。</li><li>OSCの設定と診断を、使うときだけ開く接続画面へ移した。</li></ul></div>
+<div><h2>作るなら新しく必要なもの</h2><ul><li>撮影場所と時刻から、写真をワールドごとに区切る仕組み。自動撮影以外の写真では、場所が分からない場合がある。</li><li>構図の配置図と、撮れる絵の予想表示。</li><li>常に手前へ出せるミニウィンドウ。</li><li>画像の種類ごとに縮小、保存、投稿を切り替える設定。現在は一部が全体共通。</li></ul></div>
+</div></section>
+
+<script>{
+const $=(q,e=document)=>[...e.querySelectorAll(q)];
+let uid=0;
+// 人物は同じ形を色と耳で描き分ける。
+const looks=[['#f3d9cb','#e9e4f2','#4453c6'],['#f0cdb9','#3b2f46','#e07a6b'],['#f6ddd0','#d98a5b','#2f7f7a'],['#eec9b4','#7c94c9','#f0eee9']];
+const person=(x,y,s,n,back)=>{const [sk,hair,cl]=looks[n%4],ear=n%2?`<path d="M-15-60q-6-9 0-13q8 2 9 9zM15-60q6-9 0-13q-8 2-9 9z" fill="${hair}"/>`:`<path d="M-17-58L-16-79L-3-67zM17-58L16-79L3-67z" fill="${hair}"/>`;
+return `<g transform="translate(${x} ${y}) scale(${s})"><ellipse cy="2" rx="22" ry="5" fill="#0003"/><path d="M-8-18h6v19h-7zM2-18h6l1 19h-7z" fill="#2b2d3d"/><path d="M-10-38Q0-43 10-38L18-10Q0-4-18-10z" fill="${cl}"/><path d="M4-41Q8-40 10-38L18-10Q12-8 6-7z" fill="#0002"/><path d="M-10-37q-8 8-10 20l5 1q2-9 7-14zM10-37q8 8 10 20l-5 1q-2-9-7-14z" fill="${cl}"/>${ear}<path d="M-19-54Q-21-74 0-75Q21-74 19-54L21-34Q15-31 12-38H-12Q-15-31-21-34z" fill="${hair}"/>${back?`<path d="M-17-54Q-17-73 0-73Q17-73 17-54L16-36Q0-30-16-36z" fill="${hair}"/>`:`<path d="M-14-56Q-14-42 0-40Q14-42 14-56Q8-66-2-65Q-12-65-14-56" fill="${sk}"/><path d="M-15-55Q-12-68 2-67Q14-67 15-54Q8-58 5-63Q-3-55-15-55" fill="${hair}"/><ellipse cx="-6" cy="-51" rx="2" ry="3" fill="#2b2d3d"/><ellipse cx="6" cy="-51" rx="2" ry="3" fill="#2b2d3d"/><path d="M-2-45q2 2 4 0" stroke="#a5574f" fill="none"/>`}</g>`};
+const bg={
+roof:g=>`<defs><linearGradient id="${g}" x2="0" y2="1"><stop stop-color="#2b3170"/><stop offset=".55" stop-color="#8a6aae"/><stop offset="1" stop-color="#f3a58f"/></linearGradient></defs><rect width="320" height="180" fill="url(#${g})"/>${[[30,22],[70,40],[118,16],[160,34],[212,14],[286,44],[250,28],[14,58]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="1" fill="#fff"/>`).join('')}<circle cx="262" cy="34" r="12" fill="#ffeccf"/><path d="M0 128V92h24V76h22v24h18V66h30v36h22V84h26v22h28V70h20v34h26V88h30v18h22V62h26v40h26v26z" fill="#4c4a86"/><path d="M0 132v-20h38V98h24v18h48v-22h22v22h56V100h30v14h44V96h28v36z" fill="#34366a"/>${[[10,118],[44,104],[52,110],[116,100],[122,108],[196,106],[204,112],[270,102],[280,110],[78,122],[160,122],[236,120]].map(([x,y])=>`<rect x="${x}" y="${y}" width="4" height="4" fill="#ffd9a0"/>`).join('')}<path d="M0 132h320v48H0z" fill="#5b4f7d"/><path d="M0 132h320v5H0z" fill="#e8a89f"/><path d="M0 116h320M20 116v18M80 116v18M140 116v18M200 116v18M260 116v18M310 116v18" stroke="#23254b" stroke-width="2"/>`,
+sea:g=>`<defs><linearGradient id="${g}" x2="0" y2="1"><stop stop-color="#5fb4d9"/><stop offset="1" stop-color="#fbe3c0"/></linearGradient></defs><rect width="320" height="180" fill="url(#${g})"/><circle cx="84" cy="74" r="17" fill="#fff6dc"/><path d="M200 48q10-14 26-6q16-12 28 4q20-2 20 10h-88q0-8 14-8" fill="#fff" opacity=".85"/><path d="M0 92h320v44H0z" fill="#2f8fae"/><path d="M0 92h320v8H0z" fill="#7cc5d3"/><path d="M58 100h52l-10 5H68zM66 111h38l-8 4H76z" fill="#fdf0d2"/><path d="M0 126q60-10 130 0t190-4v58H0z" fill="#f1d7a8"/><path d="M0 126q60-10 130 0t190-4v5q-120 14-190 5T0 132z" fill="#fff"/><path d="M294 180q-4-60-20-86l5-2q18 30 26 88z" fill="#7d5a42"/><path d="M276 94q-34-14-46 10q22-8 46-6q-22 10-20 28q12-20 24-26q14 6 22 22q4-20-16-28q20-2 32 8q-8-20-42-8" fill="#2f7d59"/>`,
+wood:g=>`<defs><linearGradient id="${g}" x2="0" y2="1"><stop stop-color="#e6f0c4"/><stop offset="1" stop-color="#9fcf9a"/></linearGradient></defs><rect width="320" height="180" fill="url(#${g})"/><path d="M0 60q40-30 80-6t90-12t150 10v90H0z" fill="#7fb98a"/>${[20,66,118,214,262,304].map((x,i)=>`<path d="M${x-7} 150l3-150h9l4 150z" fill="${i%2?'#5a4a3d':'#6f5c48'}"/>`).join('')}<path d="M0 0h320v26q-30 22-60 6t-70 8t-80-4t-60 8T0 34z" fill="#2f7a56"/><path d="M0 134q90-16 170-4t150-4v54H0z" fill="#4f9a63"/><path d="M130 0L96 150h70L176 0z" fill="#fffbd8" opacity=".28"/>`,
+snow:g=>`<defs><linearGradient id="${g}" x2="0" y2="1"><stop stop-color="#28466e"/><stop offset="1" stop-color="#b9cbe6"/></linearGradient></defs><rect width="320" height="180" fill="url(#${g})"/><path d="M0 120L70 44l44 50l50-64l70 84l32-30l54 42v40H0z" fill="#8ea8cf"/><path d="M70 44l18 21l-14 8l-10-6l-14 0zM164 30l22 27l-16 6l-12-8l-16 6z" fill="#fff"/><path d="M0 130q80-18 160-4t160-6v60H0z" fill="#eef3fb"/><path d="M226 132V96l28-20l28 20v36z" fill="#7a4d3d"/><path d="M218 100l36-28l36 28l-4 6l-32-24l-32 24z" fill="#fff"/><path d="M246 106h16v14h-16z" fill="#ffd27a"/>${[[20,30],[60,20],[120,50],[200,24],[290,40],[36,90],[140,100],[205,80],[300,90]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="1.8" fill="#fff"/>`).join('')}`};
+const crowd={0:[],1:[[160,172,1.45,0]],2:[[122,170,1.2,0],[198,170,1.2,1]],3:[[92,170,1.12,2],[160,173,1.25,0],[228,170,1.12,3]],4:[[62,168,1,3],[126,171,1.08,1],[192,171,1.08,0],[256,168,1,2]],desk:[[52,166,.95,2],[116,170,1.05,0],[182,166,.95,1]],back:[[160,176,1.5,0,1]],side:[[142,178,1.55,0],[250,158,.8,1]],far:[[160,162,.6,0],[186,160,.58,1]]};
+const scene=(k,n)=>`<svg class="scene" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" role="img" aria-label="見本の写真">${bg[k]('g'+uid++)}${crowd[n].map(a=>person(...a)).join('')}</svg>`;
+$('[data-s]').forEach(e=>{e.insertAdjacentHTML('afterbegin',scene(...e.dataset.s.split(',')))});
+$('[data-p]').forEach(e=>{e.innerHTML=e.dataset.p.split('|').map(t=>{const [k,n,r,sel,tag]=t.split(',');return `<div class="ph ${r==='16'?'':r} ${sel||''}">${scene(k,n)}${tag?`<div class="tag"><span>${tag}</span></div>`:''}</div>`}).join('')});
+$('.bar').forEach(e=>{e.innerHTML=`<b>ClipForVRChat</b><div class="modes">${['写真','カメラ','自動化'].map((t,i)=>`<span class="${i==e.dataset.on?'on':''}">${t}</span>`).join('')}</div><span class="grow"></span><span class="state"><i class="dot ${e.dataset.w?'w':''}"></i>${e.dataset.w?'カメラが閉じています':'VRChatと接続中'}</span><span class="btn">クリップボードから追加</span><svg class="i" viewBox="0 0 20 20" aria-label="設定"><path d="M3 6h7M14 6h3M3 14h3M10 14h7M12 4a2 2 0 1 0 0 4a2 2 0 0 0 0-4M8 12a2 2 0 1 0 0 4a2 2 0 0 0 0-4"/></svg>`});
+// 配置図は 1m = 130px。上が正面。
+{const m=130,cx=300,cy=350,cam=(x,z,n,on)=>{const px=cx+x*m,py=cy-z*m,a=Math.atan2(cy-py,cx-px)*180/Math.PI,c=on?'#4453c6':'#7c809a';return `<g transform="translate(${px} ${py})"><g transform="rotate(${a})"><path d="M0 0L${on?230:190} -${on?92:76}V${on?92:76}z" fill="${c}" opacity="${on?.17:.08}"/><rect x="-15" y="-10" width="22" height="20" rx="4" fill="${c}"/><path d="M7-5l8-5v20l-8-5z" fill="${c}"/></g>${on?'<circle r="25" fill="none" stroke="#4453c6" stroke-width="2"/>':''}<text x="${x<0?-24:x>0?34:26}" y="${x>0?-14:5}" font-size="13" font-weight="600" fill="#181a24">${n}</text></g>`};
+const grid=Array.from({length:14},(_,i)=>`<path d="M${cx-m*3+i*m/2} 0V720M0 ${cy-m*3+i*m/2}H900" stroke="#dfe1ef"/>`).join('');
+document.getElementById('stage').insertAdjacentHTML('afterbegin',`<svg viewBox="0 0 760 657" preserveAspectRatio="xMidYMid slice" role="img" aria-label="自分を中心に3台のカメラを置いた配置図">${grid}<g fill="none" stroke="#b9bde0" stroke-dasharray="4 5"><circle cx="${cx}" cy="${cy}" r="${m}"/><circle cx="${cx}" cy="${cy}" r="${m*2}"/></g><g font-size="12" fill="#5c6072"><text x="${cx-m-26}" y="${cy-6}">1m</text><text x="${cx-m*2-26}" y="${cy-6}">2m</text></g>${cam(0,1,'正面')}${cam(0,-1.6,'背後')}${cam(.8,1.1,'斜め',1)}<g transform="translate(${cx} ${cy})"><path d="M-9-34L0-50L9-34z" fill="#181a24"/><ellipse rx="33" ry="17" fill="#4453c6"/><path d="M-20-12L-19-30L-6-20zM20-12L19-30L6-20z" fill="#cfc8e2"/><circle r="22" fill="#e9e4f2"/><path d="M0 22A22 22 0 0 0 22 0Q12 12 0 22" fill="#cfc8e2"/></g></svg>`)}
+document.getElementById('time').innerHTML=Array.from({length:40},(_,i)=>`<i class="${i===10?'now':i>10?'n':''}"></i>`).join('');
+const tick='<svg class="i" viewBox="0 0 20 20"><path d="M5 10.5l3.5 3.5L15 7"/></svg>',mx=[['手で入れた画像','ドロップ、クリップボード',1,[1,1,1,1,1]],['VRChatで撮った写真','Pictures\\VRChat を見張る',1,[1,0,1,1,1]],['スクリーンショット','Win + Shift + S',0,[1,1,0,0,1]],['自動撮影','5分ごと、3構図',1,[0,1,1,0,0]]];
+document.getElementById('mx').innerHTML=['画像の種類','縮小','保存','Discordへ投稿','URLを自動コピー','QRを読む'].map((t,i)=>`<div class="h ${i?'c':''}">${t}</div>`).join('')+mx.map(([a,b,on,c],r)=>`<div class="src ${on?'':'dis'}"><span class="sw ${on?'':'n'}" ${r?'':'style="visibility:hidden"'}></span><span><b>${a}</b><br><span class="sub sm">${b}</span></span></div>`+c.map((v,i)=>`<div class="c ${on?'':'dis'}"><span class="tk ${v?'':'n'}">${v?tick:''}</span>${v&&i===2?`<span class="sub sm">${r===3?'#定点カメラ':'#vrc-写真'}</span>`:''}</div>`).join('')).join('');
+const logs=[['22:41:08.412','受信','/avatar/parameters/avatar_beacon/coord/x','1.000'],['22:41:08.412','受信','/avatar/parameters/avatar_beacon/coord/z','3.000'],['22:41:08.390','送信','/usercamera/Pose','0.80 0.20 1.10'],['22:41:08.388','送信','/usercamera/Zoom','45.0'],['22:41:08.301','受信','/avatar/parameters/VelocityZ','0.12'],['22:41:07.905','受信','/avatar/parameters/avatar_beacon/coord/y','1.200'],['22:41:07.840','受信','/avatar/parameters/Grounded','True'],['22:41:07.402','送信','/usercamera/Exposure','0.0'],['22:41:07.398','送信','/usercamera/Streaming','True'],['22:41:06.977','受信','/avatar/parameters/VelocityX','0.00'],['22:41:06.420','受信','/avatar/parameters/Upright','1.00'],['22:41:05.911','受信','/avatar/parameters/VelocityZ','0.31']];
+document.getElementById('log').innerHTML=logs.map(([t,d,a,v])=>`<p class="${d==='送信'?'out':''}"><span>${t}</span><span>${d}</span><span>${a}</span><span>${v}</span></p>`).join('');
+document.getElementById('desk').insertAdjacentHTML('afterbegin',`<div style="position:absolute;inset:0">${scene('roof','desk')}</div>`);
+const fit=()=>$('.fit').forEach(f=>{const w=f.firstElementChild,k=f.clientWidth/1240;w.style.transform=`scale(${k})`;f.style.height=w.offsetHeight*k+'px'});
+const ro=new ResizeObserver(fit);ro.observe(document.querySelector('main'));fit();
+}</script>
+</body>
+</html>
