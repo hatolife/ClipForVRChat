@@ -169,7 +169,35 @@ func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Confi
 	}
 }
 
+// Capture source, feedback and camera ownership are shared by the timer and a manual run.
+func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCaptureRunner {
+	return appcore.AutoCaptureRunner{
+		Config:                  cfg,
+		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
+		OnCameraReleased:        release,
+		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || a.collageParked.Load(),
+		CollageParkingPose:      a.collageParkingForBatch(cfg),
+		Feedback:                a.link.CameraFeedback(cfg),
+	}
+}
+
 func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
+	kind := cameraScheduled
+	if cfg.AutoCapture.Capture.Mode == "stream" {
+		kind = cameraScheduledStream
+	}
+	release, done, err := a.reserveCameraJob(ctx, kind)
+	if err != nil {
+		if ctx.Err() == nil {
+			a.mu.Lock()
+			a.state.Message = "今回の定期撮影を見送りました: " + err.Error()
+			a.mu.Unlock()
+			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "auto-capture scheduler skipped: camera busy err=%v", err)
+		}
+		return
+	}
+	defer done()
+	defer release()
 	logPath := appcore.DiagnosticLogPath(a.configPath)
 	a.setAutoCaptureProgress(ctx, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
 	a.mu.Lock()
@@ -177,7 +205,7 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 		cfg = *a.autoCaptureLiveConfig
 	}
 	cfg.DiagnosticLogPath = logPath
-	cfg, err := a.link.PrepareCapture(cfg)
+	cfg, err = a.link.PrepareCapture(cfg)
 	if err != nil {
 		a.mu.Unlock()
 		appcore.AppendDiagnosticLog(logPath, "auto-capture batch error: player_local basis resolve failed: %v", err)
@@ -193,17 +221,16 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 		defer a.photoSuppression.End()
 	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
-	runner := appcore.AutoCaptureRunner{
-		Config:                  cfg,
-		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
-		Handler: func(event appcore.AutoCaptureEvent) {
-			a.emit("auto-capture:result", event)
-		},
-	}
+	runner := a.captureRunner(cfg, release)
+	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
 	if suppressAutoPhoto {
 		runner.ReserveSourcePath = a.photoSuppression.Reserve
 	}
-	results, err := runner.RunOnce(ctx)
+	results, err := appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
+	release()
+	if ctx.Err() != nil && err != nil {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err != nil {

@@ -18,6 +18,7 @@ func (d *fakeDesktop) Emit(name string, _ any)                        { d.events
 func (d *fakeDesktop) Activate()                                      { d.activated++ }
 func (d *fakeDesktop) Quit()                                          {}
 func (d *fakeDesktop) OpenURL(string)                                 {}
+func (d *fakeDesktop) ChooseImage() (string, error)                   { return "collage.png", nil }
 func (d *fakeDesktop) ChooseDirectory(string, string) (string, error) { return "", nil }
 func (d *fakeDesktop) FitInitialSize()                                {}
 func (d *fakeDesktop) SetMini(enabled bool)                           { d.mini = enabled }

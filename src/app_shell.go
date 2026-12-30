@@ -20,6 +20,7 @@ type desktop interface {
 	Quit()
 	OpenURL(url string)
 	ChooseDirectory(title string, directory string) (string, error)
+	ChooseImage() (string, error)
 	FitInitialSize()
 	SetMini(enabled bool)
 }

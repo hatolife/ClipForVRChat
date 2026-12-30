@@ -105,6 +105,10 @@ func (d *wailsDesktop) Quit() { runtime.Quit(d.ctx) }
 
 func (d *wailsDesktop) OpenURL(url string) { runtime.BrowserOpenURL(d.ctx, url) }
 
+func (d *wailsDesktop) ChooseImage() (string, error) {
+	return runtime.OpenFileDialog(d.ctx, runtime.OpenDialogOptions{Title: "コラージュに使う画像", Filters: []runtime.FileFilter{{DisplayName: "画像", Pattern: "*.png;*.jpg;*.jpeg;*.webp"}}})
+}
+
 func (d *wailsDesktop) ChooseDirectory(title string, directory string) (string, error) {
 	return runtime.OpenDirectoryDialog(d.ctx, runtime.OpenDialogOptions{Title: title, DefaultDirectory: directory})
 }

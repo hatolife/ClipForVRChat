@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/collage"
+)
+
+// Resolve the camera separately from the local Dolly path. Cleanup must
+// still run when AvatarBeacon samples have expired during a capture.
+func (a *App) collageParkingPose(cfg appcore.Config) *appcore.CameraPoseConfig {
+	view := cfg.AutoCapture.Idle.View
+	if !cfg.AutoCapture.Idle.Enabled {
+		view = appcore.CameraViewConfig{ID: "park", CoordinateSpace: "player_local"}
+		view.Pose.Position.Y = appcore.CollageParkingY
+	}
+	resolved, err := a.resolveCollageViews(cfg, []appcore.CameraViewConfig{view}, []string{view.ID}, &appcore.DollySetup{})
+	if err != nil {
+		return nil
+	}
+	return &resolved[0].Pose
+}
+
+// Called with the camera reserved. Resolve the position at cleanup time so
+// a player-local parking spot follows the player, even on a delayed batch.
+func (a *App) collageParkingForBatch(cfg appcore.Config) func() *appcore.CameraPoseConfig {
+	if cfg.AutoCapture.Capture.Mode != "stream" || (!a.collageParked.Load() && cfg.ScheduledCollage == nil) {
+		return nil
+	}
+	return func() *appcore.CameraPoseConfig { return a.collageParkingPose(cfg) }
+}
+
+func (a *App) ParkCollageDolly(backup bool) (string, error) {
+	release, done, err := a.reserveCollageJob()
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	defer release()
+	cfg, err := a.LoadConfig()
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	setup, err := appcore.WriteParkingDolly(filepath.Join(dir, "ClipForVRChat", "CameraPaths"))
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(setup.Path)
+	a.setCollageParkingTarget(cfg, &setup)
+	err = a.configureDolly(cfg, &setup, !backup, appcore.ParkCollageDolly)
+	if err == nil {
+		a.collageParked.Store(true)
+		a.reportCollageParking(setup)
+	}
+	return setup.Backup, err
+}
+
+func (a *App) CaptureTemporaryDolly(l collage.Layout, views []appcore.CameraViewConfig, nativeLocal, backup, preview, fast bool) (CollageFrame, error) {
+	var frame CollageFrame
+	release, done, err := a.reserveCameraJob(a.captureContext(), cameraTemporaryDolly)
+	if err != nil {
+		return frame, err
+	}
+	defer done()
+	defer release()
+	cfg, err := a.LoadConfig()
+	if err != nil {
+		return frame, err
+	}
+	img, delta, err := a.temporaryDollyImage(cfg, l, views, nativeLocal, !backup, fast, &frame)
+	release() // The Dolly has parked. Saving the image no longer needs the camera.
+	if err != nil {
+		return frame, err
+	}
+	result, err := a.finishDollyImage(cfg, img, delta, preview)
+	result.Backup = frame.Backup
+	result.DollyFeedback = frame.DollyFeedback
+	for _, panel := range l.Panels {
+		result.Senders = append(result.Senders, panel.Sender)
+	}
+	return result, err
+}
+
+// Park before preview encoding, disk IO or Discord delivery. No automatic
+// replay or follow job may start while a temporary capture owns the camera.
+func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []appcore.CameraViewConfig, nativeLocal, skipBackup, fast bool, frame *CollageFrame) (img *image.RGBA, delta int64, err error) {
+	if _, err = l.Compile(); err != nil {
+		return
+	}
+	if _, err = appcore.ResolveSpoutHelperPath(cfg.AutoCapture.Stream.SpoutHelperPath); err != nil {
+		return
+	}
+	ids := make([]string, len(l.Panels))
+	for i, p := range l.Panels {
+		ids[i] = p.View
+	}
+	if !nativeLocal {
+		views, err = a.resolveCollageViews(cfg, views, ids, &appcore.DollySetup{})
+		if err != nil {
+			return
+		}
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return
+	}
+	dir = filepath.Join(dir, "ClipForVRChat", "CameraPaths")
+	plan := appcore.PlanFixedDolly(ids)
+	paired := len(plan.Second) > 0
+	var setup, second appcore.DollySetup
+	if paired {
+		ids = plan.First
+		second, err = appcore.WriteCollageDolly(dir, views, plan.Second)
+		if err != nil {
+			return
+		}
+		defer os.Remove(second.Path)
+	}
+	setup, err = appcore.WriteCollageDolly(dir, views, ids)
+	if err != nil {
+		return
+	}
+	defer os.Remove(setup.Path)
+	park, err := appcore.WriteParkingDolly(dir)
+	if err != nil {
+		return
+	}
+	defer os.Remove(park.Path)
+	err = a.startDolly(cfg, &setup, skipBackup)
+	started := time.Now()
+	firstPlayedAt := started
+	frame.Backup = setup.Backup
+	if err != nil && setup.Backup == "" && !skipBackup {
+		return
+	}
+	defer func() {
+		a.setCollageParkingTarget(cfg, &park)
+		if parkErr := appcore.ParkCollageDolly(context.Background(), cfg.AutoCapture.OSC, &park, nil); parkErr != nil {
+			err = errors.Join(err, fmt.Errorf("Dollyの退避に失敗しました: %w", parkErr))
+		} else {
+			a.collageParked.Store(true)
+			a.reportCollageParking(park)
+		}
+	}()
+	if err != nil {
+		return
+	}
+	// The named receiver checks the connected sender and waits for a fresh
+	// frame. It does not need the global list or metadata of unrelated apps.
+	standard := make([]appcore.SpoutSenderInfo, setup.Count)
+	for i := range standard {
+		standard[i].Name = fmt.Sprintf("VRCSender%d", i+1)
+	}
+	if !appcore.AssignDollyInputs(l, standard) {
+		return nil, 0, fmt.Errorf("構図数とDollyの経路数が一致しません")
+	}
+	var discovery string
+	for attempt := 1; attempt <= 2; attempt++ {
+		// Fast pairs start the receivers while the first route settles.
+		if !paired || !fast {
+			select {
+			case <-a.captureContext().Done():
+				return nil, 0, a.captureContext().Err()
+			case <-time.After(350 * time.Millisecond):
+			}
+		} else if err := a.captureContext().Err(); err != nil {
+			return nil, 0, err
+		}
+		shot := appcore.DollyShot{Plan: plan, Views: views, FirstPath: setup.Path, SecondPath: second.Path, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg), FirstPlayedAt: firstPlayedAt}
+		img, delta, err = shot.Capture(a.captureContext(), cfg, l, fast, a.keepInputs(l))
+		frame.DollyFeedback = shot.Feedback
+		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: attempt=%d cameras=%d elapsed_ms=%d fast=%t span_ms=%d error=%v", attempt, setup.Count, time.Since(started).Milliseconds(), paired && fast, delta, err)
+		if err == nil || a.captureContext().Err() != nil || errors.Is(err, appcore.ErrDollyUnchanged) || errors.Is(err, appcore.ErrDollyBlack) {
+			return
+		}
+		if errors.Is(err, appcore.ErrDollyMoved) && (shot.Switched || attempt == 2) {
+			return nil, 0, err
+		}
+		if attempt == 2 {
+			return nil, 0, fmt.Errorf("再撮影に失敗しました（%d台必要%s）。VRChatでSpoutをオンにし、複数視点ではDollyの配信を「複数」にしてください。詳細: %w", setup.Count, discovery, err)
+		}
+		if !errors.Is(err, appcore.ErrDollyMoved) {
+			discovery = a.rediscoverDollyInputs(cfg, l)
+			if paired && fast && !shot.Switched {
+				plan.SeparateInputs = true
+				appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: retry=separate_inputs")
+			}
+		}
+		// Rewind only our generated file. No extra backup, output or posting.
+		if err = appcore.ReloadCollageDolly(a.captureContext(), cfg.AutoCapture.OSC, setup.Path); err != nil {
+			return
+		}
+		started = time.Now()
+	}
+	return
+}
+
+// Only enumerate after a failed named read, to handle alternate spelling
+// (e.g. VRC Sender 1). Never overwrite a valid mapping with a partial list.
+func (a *App) rediscoverDollyInputs(cfg appcore.Config, l collage.Layout) string {
+	ctx, cancel := context.WithTimeout(a.captureContext(), 2*time.Second)
+	defer cancel()
+	status, err := appcore.ListSpoutSenders(ctx, cfg.AutoCapture.Stream, cfg.DiagnosticLogPath)
+	if err != nil {
+		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage sender discovery failed: %v", err)
+		return "、一覧取得失敗のため番号指定で再試行"
+	}
+	candidate := l
+	candidate.Panels = append([]collage.Panel(nil), l.Panels...)
+	if appcore.AssignDollyInputs(candidate, status.Senders) {
+		copy(l.Panels, candidate.Panels)
+	}
+	var names []string
+	for _, sender := range status.Senders {
+		names = append(names, sender.Name)
+	}
+	return fmt.Sprintf("、検出した送信元: %v", names)
+}

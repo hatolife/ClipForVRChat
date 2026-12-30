@@ -25,6 +25,9 @@ func TestCollageBatch(t *testing.T) {
 	cfg.AutoCapture.Views = []CameraViewConfig{{ID: "b", SortOrder: 2}, {ID: "a", SortOrder: 1}, {ID: "unused", Enabled: true}}
 	cfg.AutoCapture.Output.Directory = t.TempDir()
 	cfg.AutoCapture.Output.ImageFormat = "png"
+	cfg.Image.MaxWidth = 64
+	cfg.Automation.ManualResize = boolConfigPtr(false)
+	cfg.Automation.AutoCapture = &AutoCaptureActionsConfig{Resize: true}
 	cfg.AutoCapture.Discord.Enabled = true
 	cfg.AutoCapture.Discord.IncludeImages = false
 	cfg.Output.UploadDiscord = false
@@ -52,6 +55,9 @@ func TestCollageBatch(t *testing.T) {
 	results, err := RunCollageBatch(context.Background(), AutoCaptureRunner{Config: cfg}, run)
 	if err != nil || len(results) != 3 || results[2].Error != "" {
 		t.Fatalf("%+v %v", results, err)
+	}
+	if got := results[2]; got.Kind != SourceAutoCapture || got.Width != 64 || filepath.Dir(got.OutputPath) != cfg.AutoCapture.Output.Directory {
+		t.Fatalf("unexpected scheduled processing: %s width=%d path=%s", got.Kind, got.Width, got.OutputPath)
 	}
 	img, _, err := DecodeImageFile(results[2].OutputPath)
 	if err != nil {
