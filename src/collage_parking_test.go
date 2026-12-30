@@ -82,7 +82,7 @@ func TestCollageParkingWaitsForLastPoseAfterRelease(t *testing.T) {
 	cfg := appcore.DefaultConfig()
 	cfg.AutoCapture.OSC.Host = "127.0.0.1"
 	cfg.AutoCapture.OSC.ReceivePort = port
-	a := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Config: cfg})
+	a := NewApp(filepath.Join(tempDirForBackgroundTasks(t), "config.json"), UIState{Config: cfg})
 	a.link.Restart(t.Context(), cfg)
 	defer a.link.Stop()
 	now := time.Now()
