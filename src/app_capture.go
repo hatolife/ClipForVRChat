@@ -29,6 +29,7 @@ func autoCaptureScheduleKey(cfg appcore.Config) string {
 
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
 func photoWatcherKey(cfg appcore.Config) string {
+	cfg.ScheduledCollage = nil
 	cfg.AutoCapture = appcore.AutoCaptureConfig{Output: cfg.AutoCapture.Output, Presence: cfg.AutoCapture.Presence}
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -60,12 +61,6 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 		)
 		return
 	}
-	enabledAutoCaptureViews := 0
-	for _, view := range cfg.AutoCapture.Views {
-		if view.Enabled {
-			enabledAutoCaptureViews++
-		}
-	}
 	appcore.AppendDiagnosticLog(
 		logPath,
 		"auto-watchers start: autoPhoto=%t screenshotAutoPost=%t autoCaptureSchedule=%t autoCapture_captureOnStart=%t autoCapture_interval_sec=%d autoCapture_initial_delay_sec=%d autoCapture_max_batches=%d autoCapture_mode=%q osc=%s:%d photo_dir=%q auto_capture_output_dir=%q auto_capture_views=%d/%d",
@@ -81,7 +76,7 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 		cfg.AutoCapture.OSC.SendPort,
 		cfg.AutoPhoto.PhotoDirectory,
 		cfg.AutoCapture.Output.Directory,
-		enabledAutoCaptureViews,
+		captureViewCount(cfg),
 		len(cfg.AutoCapture.Views),
 	)
 	ctx, cancel := context.WithCancel(a.ctx)
@@ -325,6 +320,26 @@ func (a *App) emitAutoCaptureStatusLocked() {
 	a.emit("auto-capture:status", a.autoCaptureStatusLocked())
 }
 
+// 同じ構図を複数の枠で使う場合も撮影は1回。合成中は通常のオン・オフに依存しない。
+func captureViewCount(cfg appcore.Config) int {
+	if layout := cfg.ScheduledCollage; layout != nil {
+		ids := make(map[string]struct{}, len(layout.Panels))
+		for _, panel := range layout.Panels {
+			if panel.View != "" {
+				ids[panel.View] = struct{}{}
+			}
+		}
+		return len(ids)
+	}
+	count := 0
+	for _, view := range cfg.AutoCapture.Views {
+		if view.Enabled {
+			count++
+		}
+	}
+	return count
+}
+
 func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 	schedule := a.state.Config.AutoCapture.Schedule
 	status := AutoCaptureStatus{Enabled: schedule.Enabled, Phase: a.autoCaptureProgress.Phase, IntervalSec: schedule.CaptureIntervalSec}
@@ -334,11 +349,7 @@ func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 	if !a.autoCaptureProgress.NextAt.IsZero() {
 		status.NextAt = a.autoCaptureProgress.NextAt.Format(time.RFC3339Nano)
 	}
-	for _, view := range a.state.Config.AutoCapture.Views {
-		if view.Enabled {
-			status.ViewCount++
-		}
-	}
+	status.ViewCount = captureViewCount(a.state.Config)
 	return status
 }
 

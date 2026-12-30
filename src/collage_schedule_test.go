@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/collage"
 )
 
 func TestCollageWaitsOnlyForScheduledCamera(t *testing.T) {
@@ -190,5 +191,50 @@ func TestCollageScheduleStopDoesNotReportFailedPhoto(t *testing.T) {
 	a.runAutoCaptureBatch(ctx, cfg)
 	if a.state.Message != "停止済み" || len(a.state.Results) != 0 || a.autoCapturePending != 0 {
 		t.Fatal("cancelled timer ran a capture")
+	}
+}
+
+func TestCollageScheduleUsesDistinctViewsWithoutMovingNextCapture(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	cfg := a.currentConfig()
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.AutoCapture.OSC.Host = "127.0.0.1"
+	conn, port := listenAppOSCPackets(t)
+	conn.Close()
+	cfg.AutoCapture.OSC.ReceivePort = port
+	defer a.link.Stop()
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := waitForAutoCapturePhase(t, a, appcore.AutoCapturePhaseWaiting)
+	photoKey := photoWatcherKey(cfg)
+	cfg.ScheduledCollage = &collage.Layout{
+		Width: 128, Height: 64, OnlyComposite: true,
+		Panels: []collage.Panel{{Path: "0", View: "front", Zoom: 1}, {Path: "1", View: "front", Zoom: 1}},
+		Cuts:   []collage.Cut{{Position: 0.5, Color: "#ffffff"}},
+	}
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != 1 || got.Phase != before.Phase {
+		t.Fatalf("status after enabling collage = %+v, before = %+v", got, before)
+	}
+	if photoWatcherKey(cfg) != photoKey {
+		t.Fatal("changing the layout restarted unrelated photo watchers")
+	}
+	stored, err := appcore.LoadConfig(a.configPath)
+	if err != nil || stored.ScheduledCollage == nil || len(stored.ScheduledCollage.Panels) != 2 {
+		t.Fatalf("layout not persisted: %v", err)
+	}
+	cfg.ScheduledCollage = nil
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != before.ViewCount {
+		t.Fatalf("status after restoring regular capture = %+v", got)
+	}
+	cfg.AutoCapture.Schedule.Enabled = false
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
 	}
 }
