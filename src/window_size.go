@@ -1,11 +1,5 @@
 package main
 
-import (
-	"context"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-)
-
 const (
 	defaultWindowWidth   = 1200
 	defaultWindowHeight  = 800
@@ -13,6 +7,10 @@ const (
 	windowMarginHeight   = 100 // タスクバーとタイトルバーに隠れないための余裕。
 	smallestWindowWidth  = 640
 	smallestWindowHeight = 480
+
+	miniWindowWidth  = 344
+	miniWindowHeight = 430
+	miniWindowMargin = 24
 )
 
 // initialWindowSize は論理画面サイズに収まる初期ウィンドウサイズを返す。
@@ -25,24 +23,10 @@ func initialWindowSize(screenWidth, screenHeight int) (int, int) {
 	return width, height
 }
 
-// fitInitialWindowToScreen は既定サイズが現在の画面に収まらない場合だけウィンドウを縮める。
-func fitInitialWindowToScreen(ctx context.Context) {
-	if ctx == nil || runningGoTest {
-		return
+// miniWindowOffset は画面の右下から指定した余白を引いた位置を、画面の拡大率を考慮した物理ピクセルで返す。
+func miniWindowOffset(physical, logical, inset int) int {
+	if physical <= 0 || logical <= 0 {
+		return max(0, logical-inset)
 	}
-	screens, err := runtime.ScreenGetAll(ctx)
-	if err != nil {
-		return
-	}
-	for _, screen := range screens {
-		if !screen.IsCurrent {
-			continue
-		}
-		width, height := initialWindowSize(screen.Size.Width, screen.Size.Height)
-		if width != defaultWindowWidth || height != defaultWindowHeight {
-			runtime.WindowSetSize(ctx, width, height)
-			runtime.WindowCenter(ctx)
-		}
-		return
-	}
+	return max(0, physical-inset*physical/logical)
 }

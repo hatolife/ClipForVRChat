@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -698,6 +699,7 @@ func (c *AutoCaptureConfig) Normalize() {
 	if len(c.Views) == 0 {
 		c.Views = defaultCameraViews()
 	}
+	c.Views = slices.Clone(c.Views) // 値渡しされた設定と配列を共有したまま書き換えない。
 	for i := range c.Views {
 		c.Views[i].Normalize(i)
 		if defaultView, ok := DefaultCameraViewByID(c.Views[i].ID); ok && !c.Views[i].Calibrated {
@@ -738,6 +740,7 @@ func (c *OSCForwardConfig) Normalize() {
 	if c.Targets == nil {
 		c.Targets = []OSCForwardTarget{}
 	}
+	c.Targets = slices.Clone(c.Targets) // 値渡しされた設定と配列を共有したまま書き換えない。
 	for i := range c.Targets {
 		c.Targets[i].Normalize()
 	}
