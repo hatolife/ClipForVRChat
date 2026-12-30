@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
 import path from 'node:path'
+import { frontendSources } from './frontend-sources.mjs'
 
-const root = process.cwd()
-const frontendPath = path.join(root, 'src', 'frontend', 'src', 'main.js')
-const appPath = path.join(root, 'src', 'app.go')
-
-const frontend = fs.readFileSync(frontendPath, 'utf8')
-const app = fs.readFileSync(appPath, 'utf8')
+const appDirectory = path.join(process.cwd(), 'src')
+const app = fs.readdirSync(appDirectory)
+  .filter((name) => name.endsWith('.go') && !name.endsWith('_test.go'))
+  .map((name) => fs.readFileSync(path.join(appDirectory, name), 'utf8'))
+  .join('\n')
 
 const calls = new Set()
-for (const match of frontend.matchAll(/\bapi\??\.([A-Z][A-Za-z0-9_]*)/g)) {
-  calls.add(match[1])
+for (const { source } of frontendSources()) {
+  for (const match of source.matchAll(/\bapi\??\.([A-Z][A-Za-z0-9_]*)/g)) {
+    calls.add(match[1])
+  }
 }
 
 const methods = new Set()
