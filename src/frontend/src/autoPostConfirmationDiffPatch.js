@@ -1,14 +1,9 @@
+import { valueAtPath } from './settingsChanges.js'
+
 const patchedInstances = new WeakSet()
 
 function serializeComparable(value) {
   return JSON.stringify(value || {})
-}
-
-function valueAtPath(source, path) {
-  return String(path || '').split('.').reduce((current, key) => {
-    if (current === undefined || current === null) return undefined
-    return current[key]
-  }, source)
 }
 
 function parseBaseline(vm) {

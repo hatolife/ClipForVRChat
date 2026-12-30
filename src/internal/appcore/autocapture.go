@@ -256,7 +256,7 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 	views := enabledCameraViews(ac.Views)
 	if len(views) == 0 {
 		diagAutoCapture(logPath, "run_once reject: enabled_views=0 total_views=%d", len(ac.Views))
-		return nil, fmt.Errorf("撮影ONの構図がありません。自動撮影タブで撮影する構図を1つ以上ONにしてください。")
+		return nil, fmt.Errorf("撮影ONの構図がありません。撮影する構図を1つ以上ONにしてください。")
 	}
 	batchID := newBatchID(time.Now())
 	users, confidence, presenceLogPath := SnapshotVRChatPresenceWithSource(ac.Presence.OutputLogDirectory)

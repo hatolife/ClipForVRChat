@@ -292,3 +292,4 @@
 | 322 | [Release公開Assetを規約どおり3種類に限定する](v0.1.8-rc5/322-limit-release-assets-to-three-files.md) | 完了 | `v0.1.8-rc5` | AvatarBeacon packageはzip内だけに同梱し、GitHub Releaseの公開Assetを3種類へ限定した。 |
 | 328 | [UIを一から設計した場合のモックHTMLを作成する](unreleased/328-design-ui-mock-from-scratch.md) | 完了 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を静的HTMLのモックとして作成した。 |
 | 330 | [CIの脆弱性監査エラーを解消する](unreleased/330-update-audited-frontend-dependencies.md) | 完了 | 未定 | `npm audit` と `govulncheck` の失敗を、依存とGoのパッチ更新で解消。 |
+| 331 | [GUIの実装とそれ以外の実装を分離する](unreleased/331-separate-gui-from-core-logic.md) | 完了 | 未定 | `App` からOSC処理、自動撮影の時間管理、Wails呼び出しを切り離し、役割別に分割。 |

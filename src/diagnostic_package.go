@@ -15,6 +15,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/vrclink"
 )
 
 const releaseSigningPublicKeyArmored = `-----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -313,7 +314,7 @@ func prepareDiagnosticDataDirectory(configPath string, cfg appcore.Config, dataD
 			return manifest, err
 		}
 	}
-	for _, fileName := range []string{oscSendLogFileName, oscReceiveLogFileName} {
+	for _, fileName := range []string{vrclink.SendLogFileName, vrclink.ReceiveLogFileName} {
 		logPath := filepath.Join(appcore.DiagnosticLogDir(configPath), fileName)
 		name := filepath.Join("logs", fileName)
 		if err := add(name, logPath); err != nil {

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -24,6 +23,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/vrclink"
 )
 
 func TestAppGetInitialStateRefreshesHistory(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAppGetInitialStateRefreshesHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	state := app.GetInitialState()
 	if len(state.History) != 1 || state.History[0].ID != "1" {
 		t.Fatalf("history = %+v", state.History)
@@ -41,10 +41,10 @@ func TestAppGetInitialStateRefreshesHistory(t *testing.T) {
 }
 
 func TestAutoCaptureResultModePreservesSettings(t *testing.T) {
-	if got := autoCaptureResultMode(appcore.ModeSettings); got != appcore.ModeSettings {
+	if got := autoCaptureResultMode(ModeSettings); got != ModeSettings {
 		t.Fatalf("autoCaptureResultMode(settings) = %q, want settings", got)
 	}
-	if got := autoCaptureResultMode(appcore.ModeError); got != appcore.ModeResults {
+	if got := autoCaptureResultMode(ModeError); got != ModeResults {
 		t.Fatalf("autoCaptureResultMode(error) = %q, want results", got)
 	}
 }
@@ -59,8 +59,8 @@ func TestAppClearResultsMarksHistoryCleared(t *testing.T) {
 	if err := appcore.SaveHistory(appcore.HistoryPath(configPath), history); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{
-		Mode:    appcore.ModeResults,
+	app := NewApp(configPath, UIState{
+		Mode:    ModeResults,
 		Results: []appcore.Result{{HistoryID: "h1", URL: history[0].URL}},
 	})
 
@@ -79,7 +79,7 @@ func TestAppClearResultsMarksHistoryCleared(t *testing.T) {
 
 func TestAppSaveConfigAndOpenSettings(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	cfg := appcore.DefaultConfig()
 	cfg.Image.MaxWidth = 777
 
@@ -90,11 +90,11 @@ func TestAppSaveConfigAndOpenSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Mode != appcore.ModeSettings || state.Config.Image.MaxWidth != 777 {
+	if state.Mode != ModeSettings || state.Config.Image.MaxWidth != 777 {
 		t.Fatalf("state = %+v", state)
 	}
 	closed := app.CloseSettings()
-	if closed.Mode != appcore.ModeResults {
+	if closed.Mode != ModeResults {
 		t.Fatalf("closed mode = %s, want results", closed.Mode)
 	}
 }
@@ -115,7 +115,7 @@ func TestAppOpenSettingsImportedConfigIsPreviewUntilSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := NewApp(activeConfigPath, appcore.UIState{Mode: appcore.ModeResults, Config: activeCfg, ConfigPath: activeConfigPath})
+	app := NewApp(activeConfigPath, UIState{Mode: ModeResults, Config: activeCfg, ConfigPath: activeConfigPath})
 	state, err := app.OpenSettings(importedConfigPath)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestAppOpenSettingsImportedConfigIsPreviewUntilSaved(t *testing.T) {
 	}
 
 	discarded := app.CloseSettings()
-	if discarded.Mode != appcore.ModeResults {
+	if discarded.Mode != ModeResults {
 		t.Fatalf("discarded mode = %s, want results", discarded.Mode)
 	}
 	if discarded.Config.Image.Suffix != "_active" {
@@ -160,7 +160,7 @@ func TestAppOpenSettingsImportedConfigIsPreviewUntilSaved(t *testing.T) {
 	}
 
 	closed := app.CloseSettings()
-	if closed.Mode != appcore.ModeResults {
+	if closed.Mode != ModeResults {
 		t.Fatalf("closed mode = %s, want results", closed.Mode)
 	}
 	if closed.Config.Image.Suffix != "_imported" {
@@ -171,7 +171,7 @@ func TestAppOpenSettingsImportedConfigIsPreviewUntilSaved(t *testing.T) {
 func TestAppSaveConfigWritesDiagnosticConfigSummary(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeSettings})
+	app := NewApp(configPath, UIState{Mode: ModeSettings})
 	cfg := appcore.DefaultConfig()
 	cfg.Discord.WebhookURL = "https://discord.com/api/webhooks/primary-secret"
 	cfg.AutoPhoto.WebhookURL = ""
@@ -181,7 +181,7 @@ func TestAppSaveConfigWritesDiagnosticConfigSummary(t *testing.T) {
 	if _, err := app.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if app.state.Mode != appcore.ModeSettings {
+	if app.state.Mode != ModeSettings {
 		t.Fatalf("mode after SaveConfig = %s, want settings", app.state.Mode)
 	}
 
@@ -212,7 +212,7 @@ func TestAppSaveConfigLogsFailure(t *testing.T) {
 	if err := os.Mkdir(configPath, 0700); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeSettings})
+	app := NewApp(configPath, UIState{Mode: ModeSettings})
 
 	if _, err := app.SaveConfig(appcore.DefaultConfig()); err == nil {
 		t.Fatal("expected save error")
@@ -245,7 +245,7 @@ func TestAppOpenSettingsKeepsConfigPathOnLoadError(t *testing.T) {
 	badConfigPath := filepath.Join(dir, "bad.json")
 	writeTextFile(t, badConfigPath, "{")
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults, ConfigPath: configPath})
+	app := NewApp(configPath, UIState{Mode: ModeResults, ConfigPath: configPath})
 	if _, err := app.OpenSettings(badConfigPath); err == nil {
 		t.Fatal("expected invalid config error")
 	}
@@ -260,7 +260,7 @@ func TestAppSaveConfigAndProcessHandlesDecodeError(t *testing.T) {
 	source := filepath.Join(dir, "bad.png")
 	writeTextFile(t, source, "not image")
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeSettings, ProcessOnSave: true})
+	app := NewApp(configPath, UIState{Mode: ModeSettings, ProcessOnSave: true})
 	cfg := appcore.DefaultConfig()
 	cfg.Image.OutputDirectory = filepath.Join(dir, "out")
 	cfg.Output.UploadDiscord = false
@@ -269,7 +269,7 @@ func TestAppSaveConfigAndProcessHandlesDecodeError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Mode != appcore.ModeError || !strings.Contains(state.Message, "処理中にエラー") {
+	if state.Mode != ModeError || !strings.Contains(state.Message, "処理中にエラー") {
 		t.Fatalf("state = %+v", state)
 	}
 }
@@ -287,7 +287,7 @@ func TestAppProcessToStateHidesNoWorkResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	state, err := app.ProcessToState([]string{source})
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +315,7 @@ func TestAppStartupStartsAutoPhotoWatcherWithoutDiscordUpload(t *testing.T) {
 	cfg.AutoPhoto.PhotoDirectory = t.TempDir()
 	cfg.AutoPhoto.ScanIntervalSeconds = 3600
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
+	app := NewApp(configPath, UIState{Mode: ModeResults, Config: cfg})
 	ctx, cancel := context.WithCancel(context.Background())
 	app.startup(ctx)
 	defer func() {
@@ -338,7 +338,7 @@ func TestAppStartupDoesNotStartAutoPhotoWatcherWhileReviewingSettings(t *testing
 	cfg.AutoPhoto.WebhookURL = "https://example.com/api/webhooks/attacker/token"
 	cfg.AutoPhoto.ScanIntervalSeconds = 3600
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeSettings, Config: cfg, ConfigPath: configPath})
+	app := NewApp(configPath, UIState{Mode: ModeSettings, Config: cfg, ConfigPath: configPath})
 	ctx, cancel := context.WithCancel(context.Background())
 	app.startup(ctx)
 	defer func() {
@@ -349,36 +349,6 @@ func TestAppStartupDoesNotStartAutoPhotoWatcherWhileReviewingSettings(t *testing
 
 	if app.autoCancel != nil {
 		t.Fatal("auto photo watcher started while imported settings were only open for review")
-	}
-}
-
-func TestAppAutoCapturePhotoSuppressionSkipsActiveAndReservedPaths(t *testing.T) {
-	dir := t.TempDir()
-	cfg := appcore.DefaultConfig()
-	cfg.AutoPhoto.Enabled = true
-	cfg.AutoPhoto.PhotoDirectory = dir
-	cfg.AutoCapture.Capture.Mode = "photo"
-
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
-	activePath := filepath.Join(dir, "active.png")
-	reservedPath := filepath.Join(dir, "reserved.png")
-
-	app.mu.Lock()
-	if !app.beginAutoCapturePhotoSuppressionLocked(cfg) {
-		t.Fatal("suppression was not started")
-	}
-	app.mu.Unlock()
-	if !app.shouldSkipAutoPhotoPath(activePath) {
-		t.Fatal("active auto capture photo should be skipped")
-	}
-
-	app.reserveAutoCapturePhotoPath(reservedPath)
-	app.endAutoCapturePhotoSuppression()
-	if !app.shouldSkipAutoPhotoPath(reservedPath) {
-		t.Fatal("reserved auto capture photo should be skipped")
-	}
-	if app.shouldSkipAutoPhotoPath(reservedPath) {
-		t.Fatal("reserved path should be consumed after one skip")
 	}
 }
 
@@ -499,7 +469,7 @@ func TestSendSingleInstanceCommandWithPathsRejectsTooManyPaths(t *testing.T) {
 func TestAppLogUserActionWritesDiagnosticLog(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	app.LogUserAction("button_click", "history_delete_entries selected=1")
 
@@ -519,7 +489,7 @@ func TestAppLogUserActionWritesDiagnosticLog(t *testing.T) {
 func TestAppLifecycleLogsCloseAndShutdown(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	app.domReady(context.Background())
 	if prevent := app.beforeClose(context.Background()); prevent {
@@ -541,19 +511,6 @@ func TestAppLifecycleLogsCloseAndShutdown(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("diagnostic log = %q, want %q", text, want)
 		}
-	}
-}
-
-func TestWorldMetadataLogFieldsRedactsInstanceID(t *testing.T) {
-	worldID, instanceID := worldMetadataLogFields(appcore.AutoCaptureVRChatMetadata{
-		WorldID:    "wrld_abc",
-		InstanceID: "12345~private(usr_abc)~nonce(secret)",
-	})
-	if worldID != "wrld_abc" {
-		t.Fatalf("worldID = %q", worldID)
-	}
-	if instanceID != "<redacted-vrchat-instance-id>" {
-		t.Fatalf("instanceID = %q, want redacted", instanceID)
 	}
 }
 
@@ -588,30 +545,13 @@ func TestTrustedExternalURL(t *testing.T) {
 	}
 }
 
-func TestIsGoTestBinary(t *testing.T) {
-	tests := []struct {
-		path string
-		want bool
-	}{
-		{path: "/tmp/app.test", want: true},
-		{path: `C:\Users\runner\AppData\Local\Temp\app.test.exe`, want: true},
-		{path: `C:\app\ClipForVRChat.exe`, want: false},
-		{path: "/tmp/not-test", want: false},
-	}
-	for _, tt := range tests {
-		if got := isGoTestBinary(tt.path); got != tt.want {
-			t.Fatalf("isGoTestBinary(%q) = %v, want %v", tt.path, got, tt.want)
-		}
-	}
-}
-
 func TestAppStartupWritesVersionHashAndRedactedConfig(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
 	cfg := appcore.DefaultConfig()
 	cfg.Discord.WebhookURL = "https://discord.com/api/webhooks/secret"
 	cfg.AutoPhoto.WebhookURL = "https://discord.com/api/webhooks/auto-secret"
-	app := NewApp(configPath, appcore.UIState{Config: cfg})
+	app := NewApp(configPath, UIState{Config: cfg})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	app.startup(ctx)
@@ -639,7 +579,7 @@ func TestAppStartupWritesVersionHashAndRedactedConfig(t *testing.T) {
 
 func TestAppLatestPlayerLocalBasisManual(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceManual
 	app.state.Config.AutoCapture.PlayerLocal.Calibrated = true
 	app.state.Config.AutoCapture.PlayerLocal.BasisPose = appcore.CameraPoseConfig{
@@ -656,50 +596,9 @@ func TestAppLatestPlayerLocalBasisManual(t *testing.T) {
 	}
 }
 
-func TestAppLatestPlayerLocalBasisAvatarOSC(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.PositionScale = 1000
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.InvertMagnitude = true
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.PositiveFlagThreshold = 0
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.MaxAbsPosition = 2000
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.MaxAbsForward = 2000
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":       {Float: 0.877, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/xSign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/y":       {Float: 0.544, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/ySign":   {Float: 0, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/z":       {Float: 0.211, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/zSign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/x":     {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/xSign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/y":     {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/ySign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/z":     {Float: 0, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/zSign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-	}
-
-	got := app.latestPlayerLocalBasisLocked(app.state.Config, now)
-	if got.Source != "avatar_osc" || got.Status != "ready" || !got.Fresh {
-		t.Fatalf("snapshot = %+v", got)
-	}
-	if got.ParameterPrefix != "avatar_beacon" || got.RawSampleCount != 12 || got.LastReceivedAddress == "" {
-		t.Fatalf("unexpected raw OSC status: %+v", got)
-	}
-	if math.Abs(got.Pose.Position.X-123) > 0.000001 || math.Abs(got.Pose.Position.Y+456) > 0.000001 || math.Abs(got.Pose.Position.Z-789) > 0.000001 {
-		t.Fatalf("pose = %+v", got.Pose)
-	}
-	if math.Abs(got.Pose.Rotation.Y) > 0.000001 {
-		t.Fatalf("rotation = %+v", got.Pose.Rotation)
-	}
-}
-
 func TestAppAvatarOSCBasisStatusIgnoresManualBasisMissing(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceManual
 	app.state.Config.AutoCapture.PlayerLocal.Calibrated = false
 
@@ -715,250 +614,6 @@ func TestAppAvatarOSCBasisStatusIgnoresManualBasisMissing(t *testing.T) {
 	}
 }
 
-func TestAppAvatarOSCBasisStatusResolvesEvenWhenManualBasisMissing(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceManual
-	app.state.Config.AutoCapture.PlayerLocal.Calibrated = false
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":       {Float: 0.8, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/xSign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/y":       {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/ySign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/z":       {Float: 0.2, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/zSign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/x":     {Float: 0, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/xSign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/y":     {Float: 0, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/ySign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/z":     {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/zSign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-	}
-
-	got := app.latestAvatarOSCBasisSnapshotLocked(app.state.Config, now)
-	if got.Source != "avatar_osc" || got.Status != "ready" || !got.Fresh {
-		t.Fatalf("snapshot = %+v, want ready avatar_osc", got)
-	}
-	if strings.Contains(got.Error, "プレイヤー基準位置") {
-		t.Fatalf("error = %q, want no manual basis error", got.Error)
-	}
-}
-
-func TestAppAvatarOSCBasisStatusUsesLastReadyBasisWhenNotMoving(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Date(2026, 7, 4, 4, 35, 50, 0, time.UTC)
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	staleAt := now.Add(-31 * time.Second)
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":       {Float: 0.8, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/coord/xSign":   {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/coord/y":       {Float: 0.5, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/coord/ySign":   {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/coord/z":       {Float: 0.2, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/coord/zSign":   {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/forward/x":     {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/forward/xSign": {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/forward/y":     {Float: 0, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/forward/ySign": {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/forward/z":     {Float: 0, HasFloat: true, ReceivedAt: staleAt},
-		"avatar_beacon/forward/zSign": {Float: 1, HasFloat: true, ReceivedAt: staleAt},
-		"Ahoge_Angle":                 {Float: 0.4, HasFloat: true, ReceivedAt: now},
-	}
-
-	got := app.latestAvatarOSCBasisSnapshotLocked(app.state.Config, now)
-	if got.Status != "ready" || !got.Fresh {
-		t.Fatalf("snapshot = %+v, want ready from last basis", got)
-	}
-	if got.AutoFallback {
-		t.Fatalf("autoFallback = true, want false after AvatarBeacon was received")
-	}
-	if got.LastReceivedAddress != "Ahoge_Angle" {
-		t.Fatalf("last address = %q, want Ahoge_Angle", got.LastReceivedAddress)
-	}
-}
-
-func TestAppAvatarOSCBasisUnrelatedParameterDoesNotSuppressAutoFallback(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	cfg := appcore.DefaultConfig()
-	cfg.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	cfg.AutoCapture.Capture.AutoEnablePreplaced = true
-	cfg.AutoCapture.Capture.AutoEnablePreplacedAfterMinutes = 1
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
-	now := time.Date(2026, 7, 4, 4, 35, 50, 0, time.UTC)
-	app.avatarOSCContextAt = now.Add(-2 * time.Minute)
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"GestureLeft": {Float: 1, HasFloat: true, ReceivedAt: now},
-	}
-
-	got := app.latestAvatarOSCBasisSnapshotLocked(cfg, now)
-	if !got.AutoFallback {
-		t.Fatalf("snapshot = %+v, want unrelated parameter not to suppress fallback", got)
-	}
-}
-
-func TestAppStoreAvatarOSCBasisSampleBoundsCache(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults, Config: appcore.DefaultConfig()})
-	now := time.Date(2026, 7, 4, 4, 35, 50, 0, time.UTC)
-	for i := 0; i < maxAvatarOSCSamples+20; i++ {
-		app.storeAvatarOSCBasisSampleLocked(fmt.Sprintf("Junk/%03d", i), avatarOSCBasisSample{Float: float64(i), HasFloat: true, ReceivedAt: now.Add(time.Duration(i) * time.Millisecond)}, false)
-	}
-	if len(app.avatarOSCBasisSamples) != maxAvatarOSCSamples {
-		t.Fatalf("sample count = %d, want %d", len(app.avatarOSCBasisSamples), maxAvatarOSCSamples)
-	}
-}
-
-func TestAppRebuildAvatarOSCBasisDoesNotRepeatPartialLog(t *testing.T) {
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "config.json")
-	logPath := appcore.DiagnosticLogPath(configPath)
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x": {Float: 0.8, HasFloat: true, ReceivedAt: now},
-	}
-
-	app.rebuildAvatarOSCBasisLocked(now, logPath)
-	app.rebuildAvatarOSCBasisLocked(now.Add(10*time.Millisecond), logPath)
-
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Count(string(data), "avatar osc basis resolve status"); got != 1 {
-		t.Fatalf("partial log count = %d, want 1; log=%s", got, string(data))
-	}
-}
-
-func TestOSCForwarderForwardsPacket(t *testing.T) {
-	receiver := listenUDPForTest(t)
-	cfg := appcore.DefaultConfig().AutoCapture.OSC
-	cfg.Forward.Enabled = true
-	cfg.Forward.Mode = appcore.OSCForwardModeAll
-	cfg.Forward.Targets = []appcore.OSCForwardTarget{{Host: "127.0.0.1", Port: receiver.LocalAddr().(*net.UDPAddr).Port}}
-
-	forwarder := newOSCForwarder(cfg, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9001}, appcore.DiagnosticLogPath(filepath.Join(t.TempDir(), "config.json")), nil)
-	defer forwarder.Close()
-
-	packet := []byte("/avatar/parameters/test\x00\x00\x00\x00,T\x00\x00")
-	forwarder.Forward(packet, "/avatar/parameters/test", true)
-
-	got := readUDPForTest(t, receiver)
-	if string(got) != string(packet) {
-		t.Fatalf("forwarded packet = %q, want %q", got, packet)
-	}
-}
-
-func TestOSCForwarderUnhandledOnlySkipsHandledPacket(t *testing.T) {
-	receiver := listenUDPForTest(t)
-	cfg := appcore.DefaultConfig().AutoCapture.OSC
-	cfg.Forward.Enabled = true
-	cfg.Forward.Mode = appcore.OSCForwardModeUnhandledOnly
-	cfg.Forward.Targets = []appcore.OSCForwardTarget{{Host: "127.0.0.1", Port: receiver.LocalAddr().(*net.UDPAddr).Port}}
-
-	forwarder := newOSCForwarder(cfg, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9001}, appcore.DiagnosticLogPath(filepath.Join(t.TempDir(), "config.json")), nil)
-	defer forwarder.Close()
-
-	forwarder.Forward([]byte("/avatar/parameters/test\x00\x00\x00\x00,T\x00\x00"), "/avatar/parameters/test", true)
-	_ = receiver.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-	buf := make([]byte, 256)
-	if n, _, err := receiver.ReadFromUDP(buf); err == nil {
-		t.Fatalf("unexpected forwarded packet bytes=%d", n)
-	}
-}
-
-func TestOSCForwarderSkipsSelfTarget(t *testing.T) {
-	cfg := appcore.DefaultConfig().AutoCapture.OSC
-	cfg.Forward.Enabled = true
-	cfg.Forward.Targets = []appcore.OSCForwardTarget{{Host: "127.0.0.1", Port: 9001}}
-
-	forwarder := newOSCForwarder(cfg, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9001}, appcore.DiagnosticLogPath(filepath.Join(t.TempDir(), "config.json")), nil)
-	defer forwarder.Close()
-
-	if len(forwarder.targets) != 0 {
-		t.Fatalf("targets = %d, want 0", len(forwarder.targets))
-	}
-}
-
-func TestOSCForwarderSkipsWildcardLocalSelfTarget(t *testing.T) {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var localIP net.IP
-	for _, iface := range ifaces {
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			ipNet, ok := addr.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip := ipNet.IP
-			if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
-				continue
-			}
-			if v4 := ip.To4(); v4 != nil {
-				localIP = v4
-				break
-			}
-		}
-		if localIP != nil {
-			break
-		}
-	}
-	if localIP == nil {
-		t.Skip("no non-loopback local IPv4 address")
-	}
-	if !sameOSCForwardEndpoint(&net.UDPAddr{IP: net.IPv4zero, Port: 9001}, &net.UDPAddr{IP: localIP, Port: 9001}) {
-		t.Fatalf("wildcard listener should treat local same-port target %s as self", localIP)
-	}
-}
-
-func TestAppOSCLogEntriesAreBounded(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults})
-	for i := 0; i < maxOSCLogEntries+50; i++ {
-		app.recordOSCLogEvent(OSCLogEntry{Direction: "receive", Address: fmt.Sprintf("/test/%d", i)})
-	}
-	got := app.GetOSCLogEntries()
-	if len(got) != maxOSCLogEntries {
-		t.Fatalf("entries = %d, want %d", len(got), maxOSCLogEntries)
-	}
-	if got[0].Address != "/test/50" || got[len(got)-1].Address != "/test/1049" {
-		t.Fatalf("unexpected ring contents: first=%q last=%q", got[0].Address, got[len(got)-1].Address)
-	}
-}
-
-func TestAppOSCSendLogEntriesAreSeparateFromReceiveLog(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeSettings})
-	app.recordOSCLogEvent(OSCLogEntry{Direction: "send", Address: "/avatar/parameters/debug", Target: "127.0.0.1:9000"})
-	for i := 0; i < maxOSCLogEntries+50; i++ {
-		app.recordOSCLogEvent(OSCLogEntry{Direction: "receive", Address: fmt.Sprintf("/test/%d", i)})
-	}
-
-	receiveLog := app.GetOSCLogEntries()
-	if len(receiveLog) != maxOSCLogEntries {
-		t.Fatalf("receive entries = %d, want %d", len(receiveLog), maxOSCLogEntries)
-	}
-	for _, entry := range receiveLog {
-		if entry.Direction == "send" {
-			t.Fatalf("receive log contains send entry: %+v", entry)
-		}
-	}
-	sendLog := app.GetOSCSendLogEntries()
-	if len(sendLog) != 1 {
-		t.Fatalf("send entries = %d, want 1: %+v", len(sendLog), sendLog)
-	}
-	if sendLog[0].Address != "/avatar/parameters/debug" {
-		t.Fatalf("send address = %q", sendLog[0].Address)
-	}
-}
-
 func TestAppSendDebugOSCRecordsSendLogWithoutTraceSubscription(t *testing.T) {
 	conn := listenUDPForTest(t)
 	defer conn.Close()
@@ -966,7 +621,7 @@ func TestAppSendDebugOSCRecordsSendLogWithoutTraceSubscription(t *testing.T) {
 	cfg := appcore.DefaultConfig()
 	cfg.AutoCapture.OSC.Host = "127.0.0.1"
 	cfg.AutoCapture.OSC.SendPort = port
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeSettings, Config: cfg})
+	app := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Mode: ModeSettings, Config: cfg})
 
 	result, err := app.SendDebugOSC("/avatar/parameters/debug true")
 	if err != nil {
@@ -1021,77 +676,22 @@ func readUDPForTest(t *testing.T, conn *net.UDPConn) []byte {
 	return append([]byte(nil), buf[:n]...)
 }
 
-func TestAppRestartCameraPoseReceiverKeepsSameEndpoint(t *testing.T) {
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "config.json")
-	logPath := appcore.DiagnosticLogPath(configPath)
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.ctx = context.Background()
-	cfg := appcore.DefaultConfig()
-	cfg.AutoCapture.OSC.ReceivePort = freeUDPPortForTest(t)
-	cancelCalled := false
-	app.oscCancel = func() {
-		cancelCalled = true
-	}
-	app.oscReceiverHost = "127.0.0.1"
-	app.oscReceiverPort = cfg.AutoCapture.OSC.ReceivePort
-	app.oscReceiverLogPath = logPath
-	app.oscReceiverForwardKey = oscForwardConfigKey(cfg.AutoCapture.OSC.Forward)
-	app.oscReceiverSeq = 7
-
-	app.restartCameraPoseReceiverLocked(cfg)
-
-	if cancelCalled {
-		t.Fatal("receiver was canceled for the same endpoint")
-	}
-	if app.oscCancel == nil || app.oscReceiverHost != "127.0.0.1" || app.oscReceiverPort != cfg.AutoCapture.OSC.ReceivePort || app.oscReceiverSeq != 7 {
-		t.Fatalf("receiver state changed: cancel=%v host=%q port=%d seq=%d", app.oscCancel != nil, app.oscReceiverHost, app.oscReceiverPort, app.oscReceiverSeq)
-	}
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "auto-capture osc receiver keep") {
-		t.Fatalf("keep log missing: %s", string(data))
-	}
-}
-
 func TestAppSaveCurrentCameraPoseToViewCapturesFreshZoomAndExposure(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	cfg := appcore.DefaultConfig()
 	cfg.Normalize()
 	cfg.AutoCapture.Views[0].CoordinateSpace = "world"
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
+	app := NewApp(configPath, UIState{Mode: ModeResults, Config: cfg})
 	now := time.Now()
-	app.latestPose = appcore.CameraPoseConfig{
-		Position: appcore.CameraVector3Config{X: 1.23449, Y: 2.3455, Z: 3.0004},
-		Rotation: appcore.CameraVector3Config{X: 4.12349, Y: 5.5555, Z: 6.0004},
-	}
-	app.poseAt = now
-	app.userCameraSamples = map[string]userCameraOSCSample{
-		"/usercamera/Zoom": {
-			UserCameraOSCSample: appcore.UserCameraOSCSample{
-				Address:  "/usercamera/Zoom",
-				Float:    72.5,
-				HasFloat: true,
-			},
-			ReceivedAt: now,
-		},
-		"/usercamera/Exposure": {
-			UserCameraOSCSample: appcore.UserCameraOSCSample{
-				Address:  "/usercamera/Exposure",
-				Float:    -1.5,
-				HasFloat: true,
-			},
-			ReceivedAt: now,
-		},
-	}
+	receiveOSCFloats(app, now, "/usercamera/Pose", 1.23449, 2.3457, 3.0004, 4.12349, 5.5555, 6.0004)
+	receiveOSCFloats(app, now, "/usercamera/Zoom", 72.5)
+	receiveOSCFloats(app, now, "/usercamera/Exposure", -1.5)
 
 	got, err := app.SaveCurrentCameraPoseToView("front")
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, ok := findAutoCaptureViewByID(got.AutoCapture.Views, "front")
+	view, ok := appcore.CameraViewByID(got.AutoCapture.Views, "front")
 	if !ok {
 		t.Fatal("front view missing")
 	}
@@ -1112,29 +712,16 @@ func TestAppSaveCurrentCameraPoseToViewKeepsZoomWithoutFreshSample(t *testing.T)
 	cfg := appcore.DefaultConfig()
 	cfg.Normalize()
 	cfg.AutoCapture.Views[0].CoordinateSpace = "world"
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
+	app := NewApp(configPath, UIState{Mode: ModeResults, Config: cfg})
 	now := time.Now()
-	app.latestPose = appcore.CameraPoseConfig{
-		Position: appcore.CameraVector3Config{X: 1},
-		Rotation: appcore.CameraVector3Config{Z: 2},
-	}
-	app.poseAt = now
-	app.userCameraSamples = map[string]userCameraOSCSample{
-		"/usercamera/Zoom": {
-			UserCameraOSCSample: appcore.UserCameraOSCSample{
-				Address:  "/usercamera/Zoom",
-				Float:    72.5,
-				HasFloat: true,
-			},
-			ReceivedAt: now.Add(-10 * time.Minute),
-		},
-	}
+	receiveOSCFloats(app, now, "/usercamera/Pose", 1, 0, 0, 0, 0, 2)
+	receiveOSCFloats(app, now.Add(-10*time.Minute), "/usercamera/Zoom", 72.5)
 
 	got, err := app.SaveCurrentCameraPoseToView("front")
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, ok := findAutoCaptureViewByID(got.AutoCapture.Views, "front")
+	view, ok := appcore.CameraViewByID(got.AutoCapture.Views, "front")
 	if !ok {
 		t.Fatal("front view missing")
 	}
@@ -1147,7 +734,7 @@ func TestAppStoreSettingsDraftUpdatesRuntimeConfigForMoveCamera(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	cfg := appcore.DefaultConfig()
 	cfg.Normalize()
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeSettings, Config: cfg})
+	app := NewApp(configPath, UIState{Mode: ModeSettings, Config: cfg})
 	baseline := appcore.DefaultConfig()
 	baseline.Normalize()
 	app.state.SettingsBaselineConfig = &baseline
@@ -1170,79 +757,8 @@ func TestAppStoreSettingsDraftUpdatesRuntimeConfigForMoveCamera(t *testing.T) {
 	}
 }
 
-func TestAppRestartCameraPoseReceiverRestartsWhenForwardConfigChanges(t *testing.T) {
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "config.json")
-	logPath := appcore.DiagnosticLogPath(configPath)
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.ctx = context.Background()
-	cfg := appcore.DefaultConfig()
-	cfg.AutoCapture.OSC.ReceivePort = freeUDPPortForTest(t)
-	cancelCalled := false
-	app.oscCancel = func() {
-		cancelCalled = true
-	}
-	app.oscReceiverHost = "127.0.0.1"
-	app.oscReceiverPort = cfg.AutoCapture.OSC.ReceivePort
-	app.oscReceiverLogPath = logPath
-	app.oscReceiverForwardKey = oscForwardConfigKey(appcore.OSCForwardConfig{Enabled: false, Mode: appcore.OSCForwardModeAll})
-	app.oscReceiverSeq = 7
-
-	cfg.AutoCapture.OSC.Forward.Enabled = true
-	cfg.AutoCapture.OSC.Forward.Targets = []appcore.OSCForwardTarget{{Host: "127.0.0.1", Port: 9101}}
-	app.restartCameraPoseReceiverLocked(cfg)
-	defer stopCameraPoseReceiverForTest(app)
-
-	if !cancelCalled {
-		t.Fatal("receiver was not canceled after forward config changed")
-	}
-	if app.oscReceiverForwardKey != oscForwardConfigKey(cfg.AutoCapture.OSC.Forward) {
-		t.Fatal("forward config key was not updated")
-	}
-}
-
-func stopCameraPoseReceiverForTest(app *App) {
-	app.mu.Lock()
-	done := app.oscReceiverDone
-	app.stopCameraPoseReceiverLocked()
-	app.mu.Unlock()
-	if done == nil {
-		return
-	}
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		panic("camera pose receiver did not stop")
-	}
-}
-
-func TestAppAvatarOSCBasisAddressAffectsBasisOnlyForConfiguredAxes(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults})
-	cfg := appcore.DefaultConfig()
-
-	for _, address := range []string{
-		"/avatar/parameters/avatar_beacon/coord/x",
-		"/avatar/parameters/avatar_beacon/coord/xSign",
-		"/avatar/parameters/avatar_beacon/forward/z",
-		"/avatar/parameters/avatar_beacon/forward/zSign",
-	} {
-		if !app.avatarOSCBasisAddressAffectsBasisLocked(address, cfg) {
-			t.Fatalf("%s should affect AvatarBeacon basis", address)
-		}
-	}
-	for _, address := range []string{
-		"/avatar/parameters/GestureLeft",
-		"/avatar/parameters/Viseme",
-		"/avatar/parameters/avatar_beacon/coord/debug",
-	} {
-		if app.avatarOSCBasisAddressAffectsBasisLocked(address, cfg) {
-			t.Fatalf("%s should not affect AvatarBeacon basis", address)
-		}
-	}
-}
-
 func TestAppAvatarBeaconOSCExcludeRegexTracksBasisAddresses(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults, Config: appcore.DefaultConfig()})
+	app := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Mode: ModeResults, Config: appcore.DefaultConfig()})
 	pattern := app.GetAvatarBeaconOSCExcludeRegex()
 
 	for _, want := range []string{
@@ -1267,7 +783,7 @@ func TestAppAvatarBeaconOSCExcludeRegexTracksBasisAddresses(t *testing.T) {
 }
 
 func TestAppAvatarBeaconOSCIncludeRegexTracksBasisAndVersionAddresses(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults, Config: appcore.DefaultConfig()})
+	app := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Mode: ModeResults, Config: appcore.DefaultConfig()})
 	pattern := app.GetAvatarBeaconOSCIncludeRegex()
 
 	for _, want := range []string{
@@ -1290,293 +806,12 @@ func TestAppAvatarBeaconOSCIncludeRegexTracksBasisAndVersionAddresses(t *testing
 	}
 }
 
-func TestAppAvatarOSCSessionResetsWhenWorldAvatarContextChanges(t *testing.T) {
-	logDir := t.TempDir()
-	logPath := filepath.Join(logDir, "output_log_2026-07-07.txt")
-	if err := os.WriteFile(logPath, []byte("Joining wrld_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1\nLoading avatar avtr_11111111-2222-3333-4444-555555555555\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := appcore.DefaultConfig()
-	cfg.AutoCapture.Presence.WatchOutputLog = true
-	cfg.AutoCapture.Presence.OutputLogDirectory = logDir
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
-	now := time.Now()
-	app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(now)
-	_ = app.latestAvatarOSCBasisSnapshotLocked(cfg, now)
-	if len(app.avatarOSCBasisSamples) == 0 {
-		t.Fatal("basis samples were reset before context changed")
-	}
-
-	if err := os.WriteFile(logPath, []byte("Joining wrld_ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee:2\nLoading avatar avtr_99999999-2222-3333-4444-555555555555\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	_ = app.latestAvatarOSCBasisSnapshotLocked(cfg, now.Add(time.Second))
-	if len(app.avatarOSCBasisSamples) != 0 {
-		t.Fatalf("basis samples were not reset after context change: %d", len(app.avatarOSCBasisSamples))
-	}
-}
-
-func TestAppFormatAvatarOSCBasisValuesOmitsDebugPing(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Mode: appcore.ModeResults})
-	cfg := appcore.DefaultConfig()
-	got := app.formatAvatarOSCBasisValuesLocked(cfg)
-
-	if strings.Contains(got, "avatar_beacon/debug/ping") {
-		t.Fatalf("summary values include removed debug ping: %q", got)
-	}
-	for _, want := range []string{"avatar_beacon/coord/x=<missing>", "avatar_beacon/forward/z=<missing>"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("summary values = %q, want %q", got, want)
-		}
-	}
-}
-
-func TestAppAvatarOSCBasisStatusSupportsMainWithoutSignParameters(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.PositionScale = 1000
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.InvertMagnitude = true
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.PositiveFlagThreshold = 0
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.MaxAbsPosition = 2000
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.MaxAbsForward = 2000
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":   {Float: 0.75, HasFloat: true, ReceivedAt: now.Add(-time.Second)}, // +0.5
-		"avatar_beacon/coord/y":   {Float: 0.25, HasFloat: true, ReceivedAt: now.Add(-time.Second)}, // -0.5
-		"avatar_beacon/coord/z":   {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},  // 0
-		"avatar_beacon/forward/x": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},    // +1
-		"avatar_beacon/forward/y": {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},  // 0
-		"avatar_beacon/forward/z": {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},  // 0
-	}
-
-	got := app.latestAvatarOSCBasisSnapshotLocked(app.state.Config, now)
-	if got.Source != "avatar_osc" || got.Status != "ready" || !got.Fresh {
-		t.Fatalf("snapshot = %+v, want ready avatar_osc", got)
-	}
-	if got.RawSampleCount != 6 {
-		t.Fatalf("RawSampleCount = %d, want 6", got.RawSampleCount)
-	}
-	if math.Abs(got.Pose.Position.X-500) > 0.000001 || math.Abs(got.Pose.Position.Y+500) > 0.000001 || math.Abs(got.Pose.Position.Z) > 0.000001 {
-		t.Fatalf("pose = %+v", got.Pose)
-	}
-	if math.Abs(got.Pose.Rotation.Y-90) > 0.000001 {
-		t.Fatalf("rotation = %+v", got.Pose.Rotation)
-	}
-}
-
-func TestAppAvatarOSCBasisStatusMigratesLegacyCoordPrefixToAvatarBeacon(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC = appcore.DefaultConfig().AutoCapture.PlayerLocal.AvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.ParameterPrefix = "coord"
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":   {Float: 0.75, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/y":   {Float: 0.25, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/coord/z":   {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/x": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/y": {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"avatar_beacon/forward/z": {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-	}
-
-	got := app.latestAvatarOSCBasisSnapshotLocked(app.state.Config, now)
-	if got.Status != "ready" || got.ParameterPrefix != "avatar_beacon" {
-		t.Fatalf("snapshot = %+v, want ready with migrated avatar_beacon prefix", got)
-	}
-}
-
-func TestLatestAvatarOSCSampleTimeUsesLatestBasisParameter(t *testing.T) {
-	now := time.Date(2026, 7, 4, 6, 0, 0, 0, time.UTC)
-	got := latestAvatarOSCSampleTime(map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-30 * time.Second)},
-		"avatar_beacon/coord/y":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-20 * time.Second)},
-		"avatar_beacon/coord/z":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-10 * time.Second)},
-		"avatar_beacon/forward/y": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
-		"Ahoge_Angle":             {Float: 1, HasFloat: true, ReceivedAt: now},
-	}, "avatar_beacon/coord", "avatar_beacon/forward", "Sign")
-	if !got.Equal(now.Add(-time.Second)) {
-		t.Fatalf("latestAvatarOSCSampleTime = %s, want %s", got, now.Add(-time.Second))
-	}
-}
-
-func TestFormatOSCLogValuesIncludesUnsupportedAndRemainingPayload(t *testing.T) {
-	payload := make([]byte, 0, 24)
-	payload = binary.BigEndian.AppendUint32(payload, math.Float32bits(0.4))
-	negativeTwo := int32(-2)
-	payload = binary.BigEndian.AppendUint32(payload, uint32(negativeTwo))
-	payload = append(payload, []byte("hello\x00\x00\x00")...)
-	payload = append(payload, 0xaa, 0xbb)
-
-	got := formatOSCLogValues(",fisTz", payload)
-	for _, want := range []string{"0.4", "-2", `"hello"`, "true", "<unsupported:z>", "remaining_hex=aabb"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("formatOSCLogValues = %q, want %q", got, want)
-		}
-	}
-}
-
-func TestAppLogsAvatarBeaconVersionOSCOncePerVersion(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	logPath := appcore.DiagnosticLogPath(configPath)
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	payload := oscStringPayloadForTest("v0.1.8-b8")
-
-	app.logAvatarBeaconVersionOSC(logPath, "/avatar/parameters/AvatarBeacon/version", ",s", payload)
-	app.logAvatarBeaconVersionOSC(logPath, "/avatar/parameters/AvatarBeacon/version", ",s", payload)
-
-	text, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(text)
-	if strings.Count(got, "avatarbeacon version osc received") != 1 || !strings.Contains(got, `version="v0.1.8-b8"`) {
-		t.Fatalf("log = %q, want one AvatarBeacon version entry", got)
-	}
-}
-
-func oscStringPayloadForTest(value string) []byte {
-	payload := append([]byte(value), 0)
-	for len(payload)%4 != 0 {
-		payload = append(payload, 0)
-	}
-	return payload
-}
-
-func TestHexPreviewTruncatesLongPayload(t *testing.T) {
-	got := hexPreview([]byte{0x00, 0x11, 0x22, 0x33}, 2)
-	if got != "0011..." {
-		t.Fatalf("hexPreview = %q", got)
-	}
-}
-
-func TestAppPrepareAutoCaptureConfigKeepsFallbackOffAfterAvatarBeaconTimeout(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Now()
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Capture.PreplacedLocalAnchor = appBoolPtr(false)
-	app.state.Config.AutoCapture.Capture.AutoEnablePreplaced = false
-	app.state.Config.AutoCapture.Capture.AutoDisablePreplaced = false
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":       {Float: 0.8, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/coord/xSign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/coord/y":       {Float: 0.5, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/coord/ySign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/coord/z":       {Float: 0.2, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/coord/zSign":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/forward/x":     {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/forward/xSign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/forward/y":     {Float: 0, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/forward/ySign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/forward/z":     {Float: 0, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-		"avatar_beacon/forward/zSign": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-31 * time.Second)},
-	}
-
-	app.mu.Lock()
-	cfg, err := app.prepareAutoCaptureConfigForRunLocked(app.state.Config)
-	app.mu.Unlock()
-	if err != nil {
-		t.Fatalf("prepareAutoCaptureConfigForRunLocked error = %v", err)
-	}
-	if cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		t.Fatal("fallback mode should remain off after AvatarBeacon was received")
-	}
-}
-
-func TestAppPrepareAutoCaptureConfigKeepsFallbackOnWhenAutoFallbackDisabled(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Capture.PreplacedLocalAnchor = appBoolPtr(true)
-	app.state.Config.AutoCapture.Capture.AutoEnablePreplaced = false
-	app.state.Config.AutoCapture.Capture.AutoDisablePreplaced = false
-	app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(time.Now().Add(-5 * time.Second))
-
-	app.mu.Lock()
-	cfg, err := app.prepareAutoCaptureConfigForRunLocked(app.state.Config)
-	app.mu.Unlock()
-	if err != nil {
-		t.Fatalf("prepareAutoCaptureConfigForRunLocked error = %v", err)
-	}
-	if !cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		t.Fatal("fallback mode should remain on when AvatarBeacon basis was received")
-	}
-}
-
-func TestAppPrepareAutoCaptureConfigDoesNotAutoFallbackAfterAvatarBeaconWasReceived(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Now()
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Capture.PreplacedLocalAnchor = appBoolPtr(false)
-	app.state.Config.AutoCapture.Capture.AutoEnablePreplaced = true
-	app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(now.Add(-31 * time.Second))
-
-	app.mu.Lock()
-	cfg, err := app.prepareAutoCaptureConfigForRunLocked(app.state.Config)
-	app.mu.Unlock()
-	if err != nil {
-		t.Fatalf("prepareAutoCaptureConfigForRunLocked error = %v", err)
-	}
-	if cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		t.Fatal("fallback mode should stay off when AvatarBeacon basis was received once")
-	}
-}
-
-func TestAppPrepareAutoCaptureConfigAutoFallbackEnablesFallbackAfterNoAvatarBeaconTimeout(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	now := time.Now()
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.Capture.PreplacedLocalAnchor = appBoolPtr(false)
-	app.state.Config.AutoCapture.Capture.AutoEnablePreplaced = true
-	app.state.Config.AutoCapture.Capture.AutoEnablePreplacedAfterMinutes = 5
-	app.state.Config.AutoCapture.Presence.WatchOutputLog = false
-	app.avatarOSCContextAt = now.Add(-6 * time.Minute)
-
-	app.mu.Lock()
-	cfg, err := app.prepareAutoCaptureConfigForRunLocked(app.state.Config)
-	app.mu.Unlock()
-	if err != nil {
-		t.Fatalf("prepareAutoCaptureConfigForRunLocked error = %v", err)
-	}
-	if !cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		t.Fatal("fallback mode should turn on after configured no-AvatarBeacon timeout")
-	}
-}
-
-func TestAppPrepareAutoCaptureConfigAutoFallbackDisablesFallbackWhenAvatarBeaconReady(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Capture.PreplacedLocalAnchor = appBoolPtr(true)
-	app.state.Config.AutoCapture.Capture.AutoDisablePreplaced = true
-	app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(time.Now().Add(-5 * time.Second))
-
-	app.mu.Lock()
-	cfg, err := app.prepareAutoCaptureConfigForRunLocked(app.state.Config)
-	app.mu.Unlock()
-	if err != nil {
-		t.Fatalf("prepareAutoCaptureConfigForRunLocked error = %v", err)
-	}
-	if cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		t.Fatal("fallback mode should turn off when auto fallback is enabled and AvatarBeacon basis is ready")
-	}
-}
-
 func TestAppMoveCameraToViewUsesAvatarOSCBasis(t *testing.T) {
 	conn, port := listenAppOSCPackets(t)
 	defer conn.Close()
 
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	cfg := app.state.Config
 	cfg.AutoCapture.OSC.Host = "127.0.0.1"
 	cfg.AutoCapture.OSC.SendPort = port
@@ -1596,9 +831,9 @@ func TestAppMoveCameraToViewUsesAvatarOSCBasis(t *testing.T) {
 	}
 	cfg.AutoCapture.Views = []appcore.CameraViewConfig{view}
 	app.state.Config = cfg
-	app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(time.Now())
+	receiveAvatarBeacon(app, time.Now())
 
-	snapshot := app.latestPlayerLocalBasisLocked(app.state.Config, time.Now())
+	snapshot := app.link.PlayerBasis(app.state.Config, time.Now())
 	if snapshot.Status != "ready" || !snapshot.Fresh {
 		t.Fatalf("snapshot = %+v, want ready", snapshot)
 	}
@@ -1627,23 +862,6 @@ func TestAppMoveCameraToViewUsesAvatarOSCBasis(t *testing.T) {
 		Rotation: appcore.CameraVector3Config{X: float64(posePacket.Floats[3]), Y: float64(posePacket.Floats[4]), Z: float64(posePacket.Floats[5])},
 	}
 	assertAppPoseClose(t, gotPose, wantPose)
-}
-
-func readyAvatarOSCBasisSamples(now time.Time) map[string]avatarOSCBasisSample {
-	return map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x":       {Float: 0.8, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/coord/xSign":   {Float: 1, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/coord/y":       {Float: 0.5, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/coord/ySign":   {Float: 1, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/coord/z":       {Float: 0.2, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/coord/zSign":   {Float: 1, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/forward/x":     {Float: 1, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/forward/xSign": {Float: 1, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/forward/y":     {Float: 0, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/forward/ySign": {Float: 1, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/forward/z":     {Float: 0, HasFloat: true, ReceivedAt: now},
-		"avatar_beacon/forward/zSign": {Float: 1, HasFloat: true, ReceivedAt: now},
-	}
 }
 
 func listenAppOSCPackets(t *testing.T) (net.PacketConn, int) {
@@ -1730,70 +948,6 @@ func assertAppPoseClose(t *testing.T, got appcore.CameraPoseConfig, want appcore
 	}
 }
 
-func TestAppWaitForAutoCaptureStartReadinessWaitsForAvatarOSCBasis(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Capture.PreplacedLocalAnchor = appBoolPtr(false)
-	app.state.Config.AutoCapture.Presence.WatchOutputLog = false
-	app.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
-		"avatar_beacon/coord/x": {Float: 0.8, HasFloat: true, ReceivedAt: time.Now()},
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		app.mu.Lock()
-		app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(time.Now())
-		app.mu.Unlock()
-	}()
-	start := time.Now()
-	if err := app.waitForAutoCaptureStartReadiness(ctx, app.state.Config, 500*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed < 30*time.Millisecond {
-		t.Fatalf("wait returned too early: %s", elapsed)
-	}
-}
-
-func TestAppWaitForAutoCaptureStartReadinessAutoFallbacksWithoutAvatarOSCBasis(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Capture.AutoEnablePreplaced = true
-	app.state.Config.AutoCapture.Presence.WatchOutputLog = false
-	app.avatarOSCContextAt = time.Now().Add(-6 * time.Minute)
-	ctx := context.Background()
-	start := time.Now()
-	err := app.waitForAutoCaptureStartReadiness(ctx, app.state.Config, 50*time.Millisecond)
-	if err != nil {
-		t.Fatalf("readiness wait error = %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
-		t.Fatalf("fallback readiness took too long: %s", elapsed)
-	}
-}
-
-func TestAppWaitForAutoCaptureStartReadinessTimesOutWithoutWorldMetadata(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-	app.state.Config.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	app.state.Config.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = 3
-	app.state.Config.AutoCapture.Presence.WatchOutputLog = true
-	app.state.Config.AutoCapture.Presence.OutputLogDirectory = t.TempDir()
-	app.avatarOSCBasisSamples = readyAvatarOSCBasisSamples(time.Now())
-
-	err := app.waitForAutoCaptureStartReadiness(context.Background(), app.state.Config, 50*time.Millisecond)
-	if err == nil {
-		t.Fatal("expected readiness wait to time out without world metadata")
-	}
-	if !strings.Contains(err.Error(), "world情報") {
-		t.Fatalf("err = %v, want world metadata timeout", err)
-	}
-}
-
 func TestCreateEncryptedDiagnosticPackageEncryptsZip(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
@@ -1817,7 +971,7 @@ func TestCreateEncryptedDiagnosticPackageEncryptsZip(t *testing.T) {
 	}
 	appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(configPath), "test log path=%q", filepath.Join(userProfile, "Pictures", "VRChat", "photo.png"))
 
-	app := NewApp(configPath, appcore.UIState{Config: cfg})
+	app := NewApp(configPath, UIState{Config: cfg})
 	path, err := app.CreateEncryptedDiagnosticPackage()
 	if err != nil {
 		t.Fatal(err)
@@ -1879,77 +1033,6 @@ func TestCreateEncryptedDiagnosticPackageEncryptsZip(t *testing.T) {
 			t.Fatalf("encrypted package leaked %q", leaked)
 		}
 	}
-}
-
-func TestAppPersistsOSCLogsAsSeparateLatestThousandJSON(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
-
-	for i := 0; i < maxOSCLogEntries+5; i++ {
-		app.recordOSCLogEvent(OSCLogEntry{
-			Direction: "receive",
-			Address:   fmt.Sprintf("/receive/%d", i),
-			TypeTags:  ",i",
-			Values:    fmt.Sprintf("%d", i),
-			Remote:    "127.0.0.1:9001",
-			Status:    "ok",
-		})
-		app.recordOSCLogEvent(OSCLogEntry{
-			Direction: "send",
-			Address:   fmt.Sprintf("/send/%d", i),
-			TypeTags:  ",i",
-			Values:    fmt.Sprintf("%d", i),
-			Target:    "127.0.0.1:9000",
-			Status:    "ok",
-		})
-	}
-
-	app.mu.Lock()
-	app.flushOSCLogFilesLocked()
-	app.mu.Unlock()
-
-	receiveEntries := readOSCLogEntriesFile(t, filepath.Join(appcore.DiagnosticLogDir(configPath), oscReceiveLogFileName))
-	if len(receiveEntries) != maxOSCLogEntries {
-		t.Fatalf("receive entries = %d, want %d", len(receiveEntries), maxOSCLogEntries)
-	}
-	if receiveEntries[0].Address != "/receive/5" || receiveEntries[len(receiveEntries)-1].Address != "/receive/1004" {
-		t.Fatalf("receive addresses = first %q last %q, want latest 1000", receiveEntries[0].Address, receiveEntries[len(receiveEntries)-1].Address)
-	}
-	if receiveEntries[0].Direction != "receive" || receiveEntries[0].Remote == "" {
-		t.Fatalf("receive entry = %+v, want receive direction and remote", receiveEntries[0])
-	}
-
-	sendEntries := readOSCLogEntriesFile(t, filepath.Join(appcore.DiagnosticLogDir(configPath), oscSendLogFileName))
-	if len(sendEntries) != maxOSCLogEntries {
-		t.Fatalf("send entries = %d, want %d", len(sendEntries), maxOSCLogEntries)
-	}
-	if sendEntries[0].Address != "/send/5" || sendEntries[len(sendEntries)-1].Address != "/send/1004" {
-		t.Fatalf("send addresses = first %q last %q, want latest 1000", sendEntries[0].Address, sendEntries[len(sendEntries)-1].Address)
-	}
-	if sendEntries[0].Direction != "send" || sendEntries[0].Target == "" {
-		t.Fatalf("send entry = %+v, want send direction and target", sendEntries[0])
-	}
-}
-
-func readOSCLogEntriesFile(t *testing.T, path string) []OSCLogEntry {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	entries := make([]OSCLogEntry, 0, len(lines))
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		var entry OSCLogEntry
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatal(err)
-		}
-		entries = append(entries, entry)
-	}
-	return entries
 }
 
 func TestEncryptFileWithPublicKey(t *testing.T) {
@@ -2031,10 +1114,10 @@ func TestDiagnosticZipDoesNotIncludeOutputImages(t *testing.T) {
 	if err := os.MkdirAll(logDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := appcore.WritePrivateFile(filepath.Join(logDir, oscSendLogFileName), []byte(`{"direction":"send","address":"/send"}`+"\n")); err != nil {
+	if err := appcore.WritePrivateFile(filepath.Join(logDir, vrclink.SendLogFileName), []byte(`{"direction":"send","address":"/send"}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := appcore.WritePrivateFile(filepath.Join(logDir, oscReceiveLogFileName), []byte(`{"direction":"receive","address":"/receive"}`+"\n")); err != nil {
+	if err := appcore.WritePrivateFile(filepath.Join(logDir, vrclink.ReceiveLogFileName), []byte(`{"direction":"receive","address":"/receive"}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
 	zipData, _, err := buildDiagnosticZip(configPath, cfg)
@@ -2048,8 +1131,8 @@ func TestDiagnosticZipDoesNotIncludeOutputImages(t *testing.T) {
 	entries := zipEntryNames(plainZip.File)
 	for _, want := range []string{
 		"logs/" + filepath.Base(appcore.DiagnosticLogPath(configPath)),
-		"logs/" + oscSendLogFileName,
-		"logs/" + oscReceiveLogFileName,
+		"logs/" + vrclink.SendLogFileName,
+		"logs/" + vrclink.ReceiveLogFileName,
 	} {
 		if !entries[want] {
 			t.Fatalf("zip entries = %+v, missing %s", entries, want)
@@ -2120,12 +1203,12 @@ func readZipFile(t *testing.T, files []*zip.File, name string) ([]byte, error) {
 
 func TestAppProcessToStateRejectsMixedJSON(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 	state, err := app.ProcessToState([]string{"config.json", "image.png"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Mode != appcore.ModeError || !strings.Contains(state.Message, "混在") {
+	if state.Mode != ModeError || !strings.Contains(state.Message, "混在") {
 		t.Fatalf("state = %+v", state)
 	}
 }
@@ -2139,7 +1222,7 @@ func TestAppHistoryOperations(t *testing.T) {
 	if err := appcore.SaveHistory(appcore.HistoryPath(configPath), history); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	got, err := app.GetHistory()
 	if err != nil {
@@ -2172,7 +1255,7 @@ func TestAppDeleteDiscordHistoryEntriesSkipsEntriesWithoutStoredWebhookData(t *t
 	if err := appcore.SaveHistory(appcore.HistoryPath(configPath), history); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	got, err := app.DeleteDiscordHistoryEntries([]string{"1"})
 	if err != nil {
@@ -2213,7 +1296,7 @@ func TestAppDeleteDiscordHistoryEntriesResolvesTokenFromConfig(t *testing.T) {
 	if err := appcore.SaveHistory(appcore.HistoryPath(configPath), history); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	got, err := app.DeleteDiscordHistoryEntries([]string{"1"})
 	if err != nil {
@@ -2253,7 +1336,7 @@ func TestAppDeleteDiscordHistoryEntriesFailsWhenTokenCannotBeResolved(t *testing
 	if err := appcore.SaveHistory(appcore.HistoryPath(configPath), history); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	got, err := app.DeleteDiscordHistoryEntries([]string{"1"})
 	if err == nil {
@@ -2305,7 +1388,7 @@ func TestAppDeleteDiscordHistoryEntriesPersistsPartialSuccess(t *testing.T) {
 	if err := appcore.SaveHistory(appcore.HistoryPath(configPath), history); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults})
+	app := NewApp(configPath, UIState{Mode: ModeResults})
 
 	if _, err := app.DeleteDiscordHistoryEntries([]string{"1", "2"}); err == nil {
 		t.Fatal("expected partial delete error")
@@ -2369,7 +1452,7 @@ func TestResultMessage(t *testing.T) {
 }
 
 func TestCheckFFmpegReportsMissingPath(t *testing.T) {
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{})
+	app := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{})
 	status := app.CheckFFmpeg(filepath.Join(t.TempDir(), "missing-ffmpeg.exe"))
 	if status.Available {
 		t.Fatalf("status = %+v, want unavailable", status)
@@ -2402,4 +1485,31 @@ func writeTestPNG(t *testing.T, path string, width int, height int) {
 	if err := png.Encode(file, img); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// receiveOSCFloats は指定した時刻にOSCを受信した状態を作る。
+func receiveOSCFloats(app *App, at time.Time, address string, values ...float32) {
+	packet := appendOSCStringForIntegration(nil, address)
+	packet = appendOSCStringForIntegration(packet, ","+strings.Repeat("f", len(values)))
+	for _, value := range values {
+		packet = binary.BigEndian.AppendUint32(packet, math.Float32bits(value))
+	}
+	app.link.HandlePacket(packet, at)
+}
+
+func receiveAvatarBeacon(app *App, at time.Time) {
+	const prefix = "/avatar/parameters/avatar_beacon/"
+	for name, value := range map[string]float32{"coord/x": 0.8, "coord/y": 0.5, "coord/z": 0.2, "forward/x": 1, "forward/y": 0, "forward/z": 0} {
+		receiveOSCFloats(app, at, prefix+name, value)
+		receiveOSCFloats(app, at, prefix+name+"Sign", 1)
+	}
+}
+
+func appendOSCStringForIntegration(packet []byte, value string) []byte {
+	packet = append(packet, value...)
+	packet = append(packet, 0)
+	for len(packet)%4 != 0 {
+		packet = append(packet, 0)
+	}
+	return packet
 }

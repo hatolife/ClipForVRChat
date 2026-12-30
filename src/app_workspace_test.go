@@ -23,11 +23,35 @@ func newWorkspaceTestApp(t *testing.T) *App {
 	cfg.AutoCapture.Output.Directory = t.TempDir()
 	cfg.AutoCapture.Schedule.CaptureOnStart = false
 	cfg.Normalize()
-	app := NewApp(filepath.Join(t.TempDir(), "config.json"), appcore.UIState{Config: cfg})
+	app := NewApp(filepath.Join(tempDirForBackgroundTasks(t), "config.json"), UIState{Config: cfg})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	app.ctx = ctx
 	return app
+}
+
+// tempDirForBackgroundTasks は監視などが停止時の記録を書き終えるまで、削除をやり直す一時フォルダーを返す。
+func tempDirForBackgroundTasks(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "clipforvrchat-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			time.Sleep(20 * time.Millisecond)
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("一時フォルダーを削除できません: %v", err)
+				return
+			}
+		}
+	})
+	return dir
 }
 
 func waitForAutoCapturePhase(t *testing.T, app *App, phase string) AutoCaptureStatus {
@@ -50,7 +74,7 @@ func TestApplyConfigKeepsNextCaptureTimeWhenOnlyViewsChange(t *testing.T) {
 	if _, err := app.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	before := waitForAutoCapturePhase(t, app, autoCapturePhaseWaiting)
+	before := waitForAutoCapturePhase(t, app, appcore.AutoCapturePhaseWaiting)
 	if before.NextAt == "" || before.ViewCount != 3 {
 		t.Fatalf("status = %+v", before)
 	}
@@ -74,14 +98,14 @@ func TestApplyConfigKeepsNextCaptureTimeWhenOnlyViewsChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
-	if changed := waitForAutoCapturePhase(t, app, autoCapturePhaseWaiting); changed.NextAt == before.NextAt {
+	if changed := waitForAutoCapturePhase(t, app, appcore.AutoCapturePhaseWaiting); changed.NextAt == before.NextAt {
 		t.Fatal("changing the interval must reschedule")
 	}
 	cfg.AutoCapture.Schedule.Enabled = false
 	if _, err := app.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if status := app.GetAutoCaptureStatus(); status.Phase != autoCapturePhaseStopped || status.NextAt != "" {
+	if status := app.GetAutoCaptureStatus(); status.Phase != appcore.AutoCapturePhaseStopped || status.NextAt != "" {
 		t.Fatalf("stopped status = %+v", status)
 	}
 }

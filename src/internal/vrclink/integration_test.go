@@ -1,4 +1,4 @@
-package main
+package vrclink
 
 import (
 	"context"
@@ -30,12 +30,9 @@ func TestOSCIntegrationReceivesAvatarBeaconBuildsBasisAndForwards(t *testing.T) 
 	}}
 	cfg.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
 
-	app := NewApp(configPath, appcore.UIState{Mode: appcore.ModeResults, Config: cfg})
-	app.ctx = context.Background()
-	app.mu.Lock()
-	app.restartCameraPoseReceiverLocked(cfg)
-	app.mu.Unlock()
-	defer stopCameraPoseReceiverForTest(app)
+	link := newTestLink(configPath, cfg)
+	link.Restart(context.Background(), cfg)
+	defer stopReceiverForTest(link)
 	waitForOSCReceiverStart(t, appcore.DiagnosticLogPath(configPath))
 
 	target := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: receivePort}
@@ -78,7 +75,7 @@ func TestOSCIntegrationReceivesAvatarBeaconBuildsBasisAndForwards(t *testing.T) 
 		}
 	}
 
-	snapshot := waitForAvatarOSCBasisReady(t, app)
+	snapshot := waitForAvatarOSCBasisReady(t, link)
 	if snapshot.RawSampleCount != len(samples) {
 		t.Fatalf("RawSampleCount = %d, want %d", snapshot.RawSampleCount, len(samples))
 	}
@@ -91,7 +88,7 @@ func TestOSCIntegrationReceivesAvatarBeaconBuildsBasisAndForwards(t *testing.T) 
 		t.Fatalf("yaw = %v, want 90", snapshot.Pose.Rotation.Y)
 	}
 
-	entries := app.GetOSCLogEntries()
+	entries := link.ReceiveLog()
 	var received int
 	var forwarded int
 	for _, entry := range entries {
@@ -122,19 +119,19 @@ func waitForOSCReceiverStart(t *testing.T, logPath string) {
 	t.Fatalf("OSC receiverの起動を確認できません: %s", logPath)
 }
 
-func waitForAvatarOSCBasisReady(t *testing.T, app *App) PlayerLocalBasisSnapshot {
+func waitForAvatarOSCBasisReady(t *testing.T, link *testLink) PlayerBasisSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
-	var snapshot PlayerLocalBasisSnapshot
+	var snapshot PlayerBasisSnapshot
 	for time.Now().Before(deadline) {
-		snapshot = app.GetAvatarOSCBasisStatus()
+		snapshot = link.AvatarBasis(link.cfg, time.Now())
 		if snapshot.Status == "ready" && snapshot.Fresh {
 			return snapshot
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("AvatarBeacon basisがreadyになりません: %+v", snapshot)
-	return PlayerLocalBasisSnapshot{}
+	return PlayerBasisSnapshot{}
 }
 
 func buildOSCFloatPacketForIntegration(address string, value float32) []byte {

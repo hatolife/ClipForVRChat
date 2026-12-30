@@ -375,3 +375,17 @@ func TestWritePrivateFileCreatesReadableFile(t *testing.T) {
 		t.Fatalf("data = %q, want secret", string(data))
 	}
 }
+
+func TestConfigNormalizeDoesNotWriteToCopiedConfig(t *testing.T) {
+	original := DefaultConfig()
+	original.AutoCapture.OSC.Forward.Targets = []OSCForwardTarget{{Host: " 127.0.0.1 ", Port: 9101}}
+	original.AutoCapture.Views[0].Pose.Position.X = 1.23456
+	copied := original
+	copied.Normalize()
+	if got := original.AutoCapture.OSC.Forward.Targets[0].Host; got != " 127.0.0.1 " {
+		t.Fatalf("original target host was changed: %q", got)
+	}
+	if got := original.AutoCapture.Views[0].Pose.Position.X; got != 1.23456 {
+		t.Fatalf("original view was changed: %v", got)
+	}
+}
