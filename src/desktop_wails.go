@@ -160,7 +160,14 @@ func (d *wailsDesktop) SetMini(enabled bool) {
 	runtime.WindowSetSize(d.ctx, miniWindowWidth, miniWindowHeight)
 	runtime.WindowSetAlwaysOnTop(d.ctx, true)
 	if screen, ok := d.currentScreen(); ok {
-		runtime.WindowSetPosition(d.ctx, miniWindowOffset(screen.PhysicalSize.Width, screen.Size.Width, miniWindowWidth+miniWindowMargin), miniWindowOffset(screen.PhysicalSize.Height, screen.Size.Height, miniWindowHeight+windowMarginHeight))
+		x, y := runtime.WindowGetPosition(d.ctx)
+		physical, logical := screen.PhysicalSize, screen.Size
+		workW, workH := miniWorkArea(x, y,
+			scaledWindowPixels(physical.Width, logical.Width, miniWindowWidth),
+			scaledWindowPixels(physical.Height, logical.Height, miniWindowHeight))
+		runtime.WindowSetPosition(d.ctx,
+			miniWindowOffset(physical.Width, logical.Width, workW, miniWindowWidth+miniWindowMargin),
+			miniWindowOffset(physical.Height, logical.Height, workH, miniWindowHeight+windowMarginHeight))
 	}
 }
 

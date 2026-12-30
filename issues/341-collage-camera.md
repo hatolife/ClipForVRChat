@@ -6,6 +6,8 @@
 
 > https://github.com/hatolife/ClipForVRChat/tree/develop
 
+> 5の新しいバージョンをウィンゲットで入れておいた。常に新しいのを使用してよい。
+
 ## 文脈
 
 Windowsで検証してきた #341 には2〜7枠のコラージュ、固定Dolly撮影、暗転補正、Spoutと定期撮影の併用、退避状態の表示がある。一方、指定の `develop`（`f4d3ce5`）には[新しい画面](329-implement-adopted-ui-redesign.md)と[GUI分離](closed/unreleased/331-separate-gui-from-core-logic.md)がある。[当初の設計案 #326](https://github.com/hatolife/ClipForVRChat/blob/docs/326-collage-camera/issues/326-collage-camera.md)の実装と検証をこのチケットにまとめる。
@@ -29,3 +31,7 @@ Windows検証版には旧画面を前提とした呼び出しがある。旧画�
 - [ ] 固定Dollyの高速撮影、暗転補正、定期撮影との併用、Spout維持と飛行解除を確認する。追尾オフのStream順次撮影は指定位置を維持する。
 - [ ] 検証後に指定リポジトリの `develop` へ統合する。
 - [ ] VRChatのプレイヤー視点で、撮影停止後の本体・操作パネル・マーカー・経路の線を確認する。位置応答だけでは完了にしない。
+
+## 統合時に見つかったミニウィンドウの表示ずれ
+
+手元のWindows環境では画面幅が3840px、作業領域の幅が3778pxだった。Wailsは作業領域の左上を起点に移動するため、画面全体の幅を使うと右端が画面外に出て復帰ボタンが隠れた。現在のモニターの作業領域を基準とし、ウィンドウと余白だけを表示倍率に合わせる。取得できない場合は従来の位置計算を使う。
