@@ -175,7 +175,7 @@ const vueApp = createApp({
       return withCameraViewDefaults(this.autoCaptureSettings.views || [])
     },
     enabledAutoCaptureViewCount() {
-      return this.autoCaptureViews.filter((view) => view.enabled).length
+      return this.scheduledViews.length || this.autoCaptureViews.filter((view) => view.enabled).length
     },
     settingsTabLabel() {
       return this.settingsTabs.find((tab) => tab.id === this.settingsTab)?.label || '設定'
@@ -191,7 +191,7 @@ const vueApp = createApp({
       ]
     },
     dialogOpen() {
-      return Boolean(this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
+      return Boolean(this.collageOpen || this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
     },
     shouldShowUpdateBanner() {
       return Boolean(
@@ -328,7 +328,7 @@ const vueApp = createApp({
     },
     showDropOverlay(event) {
       event.preventDefault()
-      this.dragging = true
+      this.dragging = !this.collageOpen
     },
     handleWindowDrop(event) {
       event.preventDefault()
@@ -728,6 +728,10 @@ const vueApp = createApp({
       return `${actions.join('、')}を行いました。`
     },
     async handleDrop(paths, skipSettingsGuard = false) {
+      if (this.collageOpen) {
+        document.querySelector('dialog.collage[open]')?.dispatchEvent(new CustomEvent('collage-drop', { detail: paths || [] }))
+        return
+      }
       this.error = ''
       this.saved = false
       this.logUserAction('input', `drop count=${(paths || []).length}`)
@@ -2263,7 +2267,7 @@ const vueApp = createApp({
           <ul class="confirmation-list">
             <li v-for="item in postingConfirmation.items" :key="item.id">
               <strong>{{ item.label }}</strong>
-              <span>{{ item.started ? 'これから届く画像を投稿します。' : '投稿先または見張るフォルダが変わります。' }}</span>
+              <span>{{ item.detail || (item.started ? 'これから届く画像を投稿します。' : '投稿先または見張るフォルダが変わります。') }}</span>
               <span :class="{ warning: !item.target }">投稿先: {{ item.targetLabel }}</span>
               <span v-if="item.directory">見張るフォルダ: {{ item.directory }}</span>
               <span v-if="item.warning" class="warning">{{ item.warning }}</span>

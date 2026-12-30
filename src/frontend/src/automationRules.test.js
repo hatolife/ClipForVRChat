@@ -51,3 +51,16 @@ test('投稿先がない種類を見つける', () => {
   config.autoPhoto.enabled = true
   assert.deepEqual(missingWebhookSources(config).map(({ id }) => id), ['photo'])
 })
+
+test('定期撮影の投稿対象が切り替わるときは投稿先が同じでも確認する', () => {
+  const config = makeConfig()
+  config.autoCapture.schedule.enabled = true
+  const apply = c => { c.scheduledCollage = { onlyComposite: true } }
+  assert.deepEqual(changed(apply, config), ['autoCapture'])
+  apply(config)
+  assert.deepEqual(changed(c => { c.scheduledCollage.onlyComposite = false }, config), ['autoCapture'])
+  assert.deepEqual(changed(c => { c.scheduledCollage = null }, config), ['autoCapture'])
+  assert.deepEqual(changed(c => { c.scheduledCollage.width = 1920 }, config), [])
+  config.autoCapture.schedule.enabled = false
+  assert.deepEqual(changed(c => { c.scheduledCollage = null }, config), [])
+})

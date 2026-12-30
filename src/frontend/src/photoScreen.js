@@ -137,6 +137,7 @@ export const PhotoScreen = {
         <p>縮小、保存、Discordへの投稿をまとめて行い、結果をここに並べます。</p>
         <div class="button-row">
           <button type="button" @click="app.processClipboard" :disabled="app.processing">クリップボードから追加</button>
+          <button type="button" class="secondary" @click="app.showCollage('画像')">コラージュを作る</button>
           <button type="button" class="secondary" @click="app.navigateTo('automation')">VRChatの写真を自動で取り込む</button>
         </div>
       </div>
@@ -220,6 +221,9 @@ export const PhotoScreen = {
               <button type="button" class="secondary danger-button" @click="app.requestDelete(active)">削除</button>
             </div>
           </template>
+          <button type="button" class="secondary" @click="app.showCollage('画像', active)" :disabled="app.processing || active.length > 7">
+            {{ active.length > 7 ? 'コラージュは7枚まで' : active.length + '枚でコラージュを作る' }}
+          </button>
         </aside>
       </template>
     </section>

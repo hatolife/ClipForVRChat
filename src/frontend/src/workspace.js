@@ -1,4 +1,6 @@
 import { api } from './appApi.js'
+import { openCollage } from './collageEditor.js'
+import { collagePhotoPaths, scheduleViews } from './collageModel.js'
 import { missingWebhookSources, postingChanges } from './automationRules.js'
 import { connectionAdvice } from './connectionAdvice.js'
 
@@ -8,6 +10,7 @@ const connectionPollMs = 3000
 export const workspace = {
   data() {
     return {
+      collageOpen: false,
       savedConfigJSON: '',
       configDirty: false,
       configTimer: null,
@@ -23,6 +26,9 @@ export const workspace = {
     }
   },
   computed: {
+    scheduledViews() {
+      return scheduleViews(this.state.config?.scheduledCollage)
+    },
     screen() {
       return this.isSettings ? 'settings' : this.view
     },
@@ -143,6 +149,39 @@ export const workspace = {
       this.postingConfirmation = null
       this.logUserAction('button_click', `posting_confirmation accepted=${accepted}`)
       confirmation?.resolve(accepted)
+    },
+    async showCollage(mode, items = []) {
+      if (this.collageOpen || this.processing || !this.state.config) return
+      const paths = collagePhotoPaths(items)
+      if (paths.length !== items.length || paths.length > 7) {
+        this.showToast('端末にある写真を7枚まで選んでください。')
+        return
+      }
+      this.collageOpen = true
+      try {
+        if (!(await this.flushConfig())) return
+        const next = await openCollage(api, this, mode, paths)
+        // 投稿確認はネイティブのダイアログが閉じてから表示する。
+        if (next !== undefined) {
+          this.state.config.scheduledCollage = next
+          this.commitConfig()
+          if (await this.flushConfig()) {
+            await this.refreshCaptureStatus()
+            this.showToast(next ? '定期撮影にコラージュを適用しました。' : '定期撮影のコラージュを解除しました。')
+          }
+        }
+      } catch (err) {
+        this.error = String(err)
+      } finally {
+        this.collageOpen = false
+      }
+    },
+    async saveCollageView(view) {
+      const target = this.autoCaptureViews.find(v => v.id === view.id)
+      if (!target) throw new Error('構図が見つかりません。')
+      Object.assign(target, view)
+      this.commitConfig()
+      if (!(await this.flushConfig())) throw new Error(this.error || '構図を保存できませんでした。')
     },
     async toggleAutoCapture() {
       const enabled = !this.autoCaptureSettings.schedule.enabled
