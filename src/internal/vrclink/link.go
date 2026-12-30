@@ -27,7 +27,9 @@ type Link struct {
 	receiverDone          chan struct{}
 	latestPose            appcore.CameraPoseConfig
 	poseAt                time.Time
-	userCameraSamples     map[string]userCameraOSCSample
+	userCameraSamples     map[string]CameraSample
+	cameraSequence        uint64
+	dollyHandler          func(DollyEvent) bool
 	latestAvatarOSCBasis  avatarOSCBasisState
 	avatarBeaconVersion   string
 	avatarOSCContextKey   string

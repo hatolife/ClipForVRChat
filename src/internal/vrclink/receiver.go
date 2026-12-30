@@ -128,7 +128,7 @@ func (l *Link) runReceiver(ctx context.Context, seq uint64, host string, port in
 			continue
 		}
 		packet := append([]byte(nil), buf[:n]...)
-		address, handled := l.handlePacket(packet, oscRemoteAddrString(remoteAddr), time.Now(), logPath, &summary)
+		address, handled := l.handlePacket(packet, oscRemoteAddrString(remoteAddr), remoteAddr.IP.IsLoopback(), time.Now(), logPath, &summary)
 		forwarder.Forward(packet, address, handled)
 	}
 }
@@ -141,11 +141,11 @@ type summaryLogTimes struct {
 
 // HandlePacket は1件のOSCを受信したものとして扱う。
 func (l *Link) HandlePacket(packet []byte, receivedAt time.Time) {
-	l.handlePacket(packet, "", receivedAt, appcore.DiagnosticLogPath(l.configPath), &summaryLogTimes{})
+	l.handlePacket(packet, "", false, receivedAt, appcore.DiagnosticLogPath(l.configPath), &summaryLogTimes{})
 }
 
 // handlePacket は受信したOSCを記録して値を取り込み、アドレスと、このアプリが使う値だったかを返す。
-func (l *Link) handlePacket(packet []byte, remote string, now time.Time, logPath string, summary *summaryLogTimes) (string, bool) {
+func (l *Link) handlePacket(packet []byte, remote string, loopback bool, now time.Time, logPath string, summary *summaryLogTimes) (string, bool) {
 	address, typeTags, payload, ok := appcore.ParseOSCPacket(packet)
 	if !ok {
 		preview := hexPreview(packet, 96)
@@ -154,7 +154,7 @@ func (l *Link) handlePacket(packet []byte, remote string, now time.Time, logPath
 		return "", false
 	}
 	l.log.record(LogEntry{Direction: "receive", Address: address, TypeTags: typeTags, Values: formatOSCLogValues(typeTags, payload), Remote: remote, Status: "ok"})
-	handled := false
+	handled := loopback && l.handleDolly(address, typeTags, payload, now)
 	if sample, ok := appcore.DecodeOSCUserCameraSample(address, typeTags, payload); ok {
 		handled = true
 		l.storeUserCameraSample(sample, now, logPath, summary)
@@ -170,9 +170,10 @@ func (l *Link) handlePacket(packet []byte, remote string, now time.Time, logPath
 func (l *Link) storeUserCameraSample(sample appcore.UserCameraOSCSample, now time.Time, logPath string, summary *summaryLogTimes) {
 	l.mu.Lock()
 	if l.userCameraSamples == nil {
-		l.userCameraSamples = make(map[string]userCameraOSCSample)
+		l.userCameraSamples = make(map[string]CameraSample)
 	}
-	l.userCameraSamples[sample.Address] = userCameraOSCSample{UserCameraOSCSample: sample, ReceivedAt: now}
+	l.cameraSequence++
+	l.userCameraSamples[sample.Address] = CameraSample{UserCameraOSCSample: sample, ReceivedAt: now, Sequence: l.cameraSequence}
 	if sample.HasPose {
 		l.latestPose = sample.Pose
 		l.poseAt = now

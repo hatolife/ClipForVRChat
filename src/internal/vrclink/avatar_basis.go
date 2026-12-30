@@ -157,6 +157,10 @@ func (l *Link) latestAvatarOSCBasisSnapshotLocked(cfg appcore.Config, now time.T
 	avatarOSCCfg := cfg.AutoCapture
 	avatarOSCCfg.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
 	pose, err := appcore.ResolvePlayerLocalBasisPose(avatarOSCCfg, sample, now)
+	// World transitions can reset all six main parameters to zero.
+	if err == nil && strings.HasSuffix(scheme, "_main") && !avatarPositionWithinRange(pose.Position, avatarOSCCfg.PlayerLocal.AvatarOSC.PositionScale) {
+		err = fmt.Errorf("AvatarBeaconの座標が送信範囲の端にあります。ワールドの読み込み後にもう一度お試しください")
+	}
 	snapshot.Pose = pose
 	snapshot.UpdatedAt = sample.ReceivedAt.Format(time.RFC3339Nano)
 	snapshot.AgeMS = now.Sub(sample.ReceivedAt).Milliseconds()
