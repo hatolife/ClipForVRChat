@@ -306,21 +306,30 @@ button.photo-tile:hover img { filter: brightness(1.06); }
 }
 
 /* カメラ */
-.camera { display: grid; grid-template-columns: 200px minmax(0, 1fr) 276px; grid-template-rows: minmax(0, 1fr) auto; }
-.shots { min-height: 0; display: grid; align-content: start; gap: 10px; padding: 12px; border-right: 1px solid var(--line); overflow: auto; }
-.shots > button { width: 100%; }
-.shot { display: grid; gap: 4px; }
-button.shot-image { position: relative; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 5px; background: var(--press); overflow: hidden; aspect-ratio: 16 / 9; }
+.camera {
+  display: grid;
+  grid-template-columns: clamp(156px, 19cqw, 224px) minmax(0, 1fr) clamp(248px, 29cqw, 324px);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.shots { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: var(--gutter) 16px; overflow: auto; scrollbar-width: thin; }
+.shots > button { width: 100%; padding-inline: 4px; white-space: normal; }
+.shot { display: grid; min-width: 0; gap: 8px; }
+button.shot-image { position: relative; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: var(--press); overflow: hidden; aspect-ratio: 16 / 9; }
 button.shot-image:hover:not(:disabled) { background: var(--press); }
 .shot-image > img, .shot-image > svg { display: block; width: 100%; height: 100%; object-fit: cover; }
-.shot.on .shot-image { outline: 3px solid var(--accent); outline-offset: 1px; }
+.shot.on .shot-image { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shot-image:focus-visible { box-shadow: inset 0 0 0 2px var(--raised); }
+.shot-image:focus-visible::after { content: ""; position: absolute; inset: 2px; border: 2px solid var(--text); border-radius: 6px; }
 .shot.off .shot-image > img, .shot.off .shot-image > svg { opacity: 0.4; }
 .shot-tag { position: absolute; left: 6px; bottom: 6px; }
 .shot-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .shot-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.stage { position: relative; min-width: 0; min-height: 0; background: var(--stage); overflow: hidden; }
-.stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; stroke-width: initial; touch-action: none; user-select: none; }
+.shot-name .subtle { flex: none; font-size: 12px; }
+.stage { display: grid; grid-template-rows: auto minmax(0, 1fr); margin-block: var(--gutter); border: 1px solid var(--line); border-radius: 12px; background: var(--stage); overflow: hidden; }
+.stage header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.stage-hint { flex: 1 1 194px; font-size: 12px; color: var(--text-2); }
+.stage > svg { width: 100%; height: 100%; stroke-width: initial; touch-action: none; user-select: none; }
 .stage svg text { fill: var(--text); stroke: none; font-weight: 600; }
 .stage svg .stage-text { fill: var(--text-2); font-weight: 400; }
 .stage-grid { stroke: var(--stage-line); }
@@ -343,11 +352,9 @@ button.shot-image:hover:not(:disabled) { background: var(--press); }
 .stage-camera .turn { cursor: ew-resize; }
 .stage-camera .turn line { stroke: var(--accent); }
 .stage-camera .turn circle { fill: var(--raised); stroke: var(--accent); stroke-width: 0.02; }
-.stage-hint { position: absolute; left: 14px; top: 12px; max-width: calc(100% - 270px); color: var(--text-2); pointer-events: none; }
-.stage-fallback { position: absolute; left: 14px; bottom: 14px; }
-.stage-view { position: absolute; right: 12px; top: 12px; width: 224px; padding: 5px; border-radius: 7px; background: var(--raised); box-shadow: 0 3px 14px rgba(42, 47, 106, 0.18); }
-.stage-view svg { display: block; width: 100%; height: auto; border-radius: 4px; }
-.stage-view small { display: block; padding: 4px 4px 0; }
+.stage-view { position: relative; }
+.stage-view svg { display: block; width: 100%; height: auto; border-radius: 8px; }
+.stage-view .shot-tag { left: 4px; bottom: 4px; }
 
 .camera-preview { stroke: none; }
 .camera-preview .sky { fill: color-mix(in srgb, var(--accent) 13%, var(--stage)); }
@@ -363,8 +370,8 @@ button.shot-image:hover:not(:disabled) { background: var(--press); }
 .camera-preview .face path { fill: none; stroke: #a5574f; }
 .camera-preview text { fill: var(--text-2); font-size: 14px; }
 
-.camera-props { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; padding: 14px; border-left: 1px solid var(--line); overflow: auto; }
-.camera-head { display: grid; gap: 3px; }
+.camera-props { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; padding: var(--gutter) 16px; overflow: auto; scrollbar-width: thin; font-size: 13px; }
+.camera-head { display: grid; align-items: center; grid-template-columns: 44% minmax(0, 1fr); gap: 12px; }
 .camera-head input { font-size: 14px; font-weight: 600; }
 .camera-props fieldset { min-width: 0; display: grid; gap: 12px; margin: 0; padding: 0; border: 0; }
 .camera-props fieldset:disabled { opacity: 0.55; }
@@ -391,22 +398,50 @@ button.chip.on, button.chip.on:hover:not(:disabled) { border-color: transparent;
 .test-note img { width: 100%; border-radius: 4px; }
 .camera-props details { display: grid; }
 .camera-props details[open] > * + * { margin-top: 10px; }
-.camera-props summary { cursor: pointer; color: var(--accent-text); }
+.camera-props summary { cursor: pointer; color: var(--text-2); }
 .camera-props details .button-row button.secondary { min-height: 28px; padding: 2px 9px; font-size: 12px; }
 
-.camera-run { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; min-height: 66px; padding: 8px 14px; border-top: 1px solid var(--line); }
+.camera-run { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 8px var(--gutter); border-top: 1px solid var(--line); }
 .capture-progress { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; }
 .capture-time { flex: none; display: grid; }
-.capture-time strong { font-size: 24px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.capture-time strong { font-size: 28px; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .capture-time span { font-size: 12px; }
 .capture-progress:not(.running) .capture-time strong { color: var(--text-2); font-size: 18px; }
 .capture-cells { flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px; height: 26px; }
 .capture-cells i { flex: 1; min-width: 1px; height: 8px; border-radius: 2px; background: var(--line); }
 .capture-cells i.done { background: var(--accent); }
 .capture-cells i.now { height: 22px; background: var(--accent); }
-.run-interval { white-space: nowrap; }
+.run-interval { font-size: 13px; }
 .popover-anchor { position: relative; }
-.popover { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; width: 300px; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); box-shadow: var(--shadow); }
+.popover { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 10; width: 304px; max-height: calc(100vh - 120px); display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow); overflow: auto; }
+@container workspace (max-width: 900px) {
+  .camera-props, .shots { padding: 12px; }
+  .camera-head { gap: 8px; }
+  .stage header { padding: 8px 12px; }
+  .camera-run { gap: 8px; }
+  .camera-run .capture-cells { gap: 2px; }
+}
+@container workspace (max-width: 760px) {
+  .camera { grid-template-columns: minmax(0, 1fr) 242px; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .shots { grid-column: 1 / -1; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 112px; align-items: start; gap: 12px; }
+  .shots .page-heading { display: none; }
+  .shots > button { height: 63px; }
+  .shot { gap: 6px; }
+  .shot-name { font-size: 13px; gap: 4px; }
+  .stage { margin: 0 0 12px 12px; }
+  .camera-props { padding-top: 0; }
+  .camera-run { min-height: 62px; }
+  .camera-run .capture-cells { display: none; }
+}
+@container workspace (max-width: 570px) {
+  .camera { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .stage { margin-right: 12px; }
+  .stage header { max-height: 60px; overflow: auto; }
+  .shots { grid-auto-columns: 96px; }
+  .camera-run { display: grid; grid-template-columns: 1fr auto; }
+  .camera-run > button, .popover-anchor > button { width: 100%; }
+  .popover { right: auto; left: 0; width: min(304px, 92cqw); }
+}
 
 /* 自動化 */
 .automation-screen { overflow: auto; padding: 16px 20px 24px; }
@@ -601,20 +636,10 @@ button.tick.on:hover:not(:disabled) { background: var(--accent-hover); color: va
 }
 @container workspace (max-width: 1040px) {
   .pose-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .camera { grid-template-columns: 150px minmax(0, 1fr) 252px; }
-  .stage-view { width: 168px; }
-  .stage-hint { max-width: calc(100% - 206px); }
-  .run-interval { display: none; }
   .connection-body { grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; }
   .connection-log header { flex-wrap: wrap; }
 }
 @container workspace (max-width: 760px) {
-  .camera { grid-template-columns: minmax(0, 1fr) 236px; grid-template-rows: auto minmax(0, 1fr) auto; }
-  .shots { grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: 112px; align-items: end; border-right: 0; border-bottom: 1px solid var(--line); }
-  .shots > button { height: 63px; align-self: start; padding: 2px; white-space: normal; }
-  .stage-view { width: 136px; }
-  .stage-hint { max-width: calc(100% - 170px); }
-  .capture-cells { display: none; }
   .chain { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .wire { grid-auto-flow: column; justify-content: center; align-items: center; }
   .wire i { width: 40px; }

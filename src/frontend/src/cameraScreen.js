@@ -9,7 +9,7 @@ export const CameraScreen = {
   name: 'CameraScreen',
   components: { CameraFields },
   inject: ['app'],
-  data() { return { selectedId: '', drag: null, intervalOpen: false, testing: false } },
+  data() { return { selectedId: '', drag: null, stageSize: 0, intervalOpen: false, testing: false } },
   computed: {
     views() { return this.app.autoCaptureViews },
     view() { return this.views.find(({ id }) => id === this.selectedId) || this.views[0] || null },
@@ -40,6 +40,8 @@ export const CameraScreen = {
       return Math.min(60, Math.max(2.4, Math.ceil(farthest * 1.35 * 2) / 2))
     },
     unit() { return this.range / 2.4 },
+    // 配置図の縮尺を保ち、つまむ部分と名前だけに表示上の下限を設ける。
+    markerUnit() { return this.stageSize ? Math.max(this.unit, this.range * 2 * 80 / this.stageSize) : this.unit },
     rings() {
       const step = [1, 2, 5, 10, 20].find((value) => this.range / value <= 4) || 20
       return [step, step * 2, step * 3]
@@ -48,7 +50,16 @@ export const CameraScreen = {
     testResult() { return this.view ? this.app.autoCaptureTestResults[this.view.id] : null }
   },
   watch: { 'view.id': { immediate: true, handler(id) { if (id) this.selectedId = id } } },
-  unmounted() { this.endDrag() },
+  mounted() {
+    this.stageObserver = new ResizeObserver(([{ contentRect }]) => {
+      this.stageSize = Math.min(contentRect.width, contentRect.height)
+    })
+    this.stageObserver.observe(this.$refs.stage)
+  },
+  unmounted() {
+    this.stageObserver.disconnect()
+    this.endDrag()
+  },
   methods: {
     round,
     ...cameraPose,
@@ -196,6 +207,7 @@ export const CameraScreen = {
   template: `
     <section class="camera">
       <aside class="shots" aria-label="構図の一覧">
+        <div class="page-heading"><h2>構図</h2><span class="count-label">{{ views.length }}</span></div>
         <button v-if="app.state.config.scheduledCollage" type="button" class="secondary" @click="app.showMultiCamera('定期撮影')" :disabled="testing">定期撮影の合成を編集</button>
         <article v-for="item in views" :key="item.id" class="shot" :class="{ on: view && item.id === view.id, off: !included(item) }">
           <button type="button" class="shot-image" :aria-label="item.name + 'を編集'" :aria-pressed="Boolean(view && item.id === view.id)" @click="selectedId = item.id">
@@ -209,17 +221,22 @@ export const CameraScreen = {
             <label v-else class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
           </div>
         </article>
-        <button type="button" class="secondary" @click="addView">構図を追加</button>
+        <button type="button" class="secondary with-icon" @click="addView"><app-icon name="plus" />構図を追加</button>
       </aside>
 
       <div class="stage">
+        <header>
+          <h3>配置図</h3>
+          <p class="stage-hint">{{ fallback ? 'フォールバックモード中は、VRChat側で固定したカメラをそのまま使います。' : '上が自分の正面。カメラをつまんで動かす' }}</p>
+          <button v-if="fallback" type="button" class="secondary" @click="app.openSettingsTab('autoCapture')">モードを変える</button>
+        </header>
         <svg ref="stage" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" aria-label="自分を真上から見た、カメラの配置図">
           <defs><pattern id="stage-grid" :width="rings[0] / 2" :height="rings[0] / 2" patternUnits="userSpaceOnUse"><path :d="'M' + rings[0] / 2 + ' 0H0V' + rings[0] / 2" fill="none" class="stage-grid" :stroke-width="unit * 0.007" /></pattern></defs>
           <rect :x="-range * 5" :y="-range * 5" :width="range * 10" :height="range * 10" fill="url(#stage-grid)" />
           <g class="stage-ring" :stroke-width="unit * 0.008" :stroke-dasharray="unit * 0.03 + ' ' + unit * 0.04">
             <circle v-for="ring in rings" :key="ring" :r="ring" />
           </g>
-          <text v-for="ring in rings" :key="'t' + ring" class="stage-text" :x="-ring - unit * 0.04" :y="-unit * 0.04" text-anchor="end" :font-size="unit * 0.095">{{ ring }}m</text>
+          <text v-for="ring in rings" :key="'t' + ring" class="stage-text" :x="-ring - unit * 0.04" :y="-unit * 0.04" text-anchor="end" :font-size="markerUnit * 0.11">{{ ring }}m</text>
           <g class="stage-self" :transform="'scale(' + unit + ')'">
             <path d="M-.07 -.24L0 -.37L.07 -.24z" class="nose" />
             <ellipse rx=".25" ry=".13" class="shoulder" />
@@ -229,34 +246,34 @@ export const CameraScreen = {
             <g :transform="'rotate(' + entry.yaw + ')'">
               <path class="cone" :d="cone(entry.view)" />
               <g v-if="view && entry.view.id === view.id && !fallback && !entry.view.lookAtMe" class="turn" @pointerdown.stop="startDrag($event, entry.view, true)">
-                <line :y2="-unit * 0.42" :stroke-width="unit * 0.01" /><circle :cy="-unit * 0.42" :r="unit * 0.05" />
+                <line :y2="-markerUnit * 0.42" :stroke-width="unit * 0.01" /><circle :cy="-markerUnit * 0.42" :r="markerUnit * 0.06" />
               </g>
-              <g :transform="'scale(' + unit + ')'" class="body" tabindex="0" role="button" :aria-label="entry.view.name + 'のカメラ。矢印キーで動かせます'" @pointerdown="startDrag($event, entry.view)" @focus="selectedId = entry.view.id" @keydown="nudge($event, entry.view)">
+              <g :transform="'scale(' + markerUnit + ')'" class="body" tabindex="0" role="button" :aria-label="entry.view.name + 'のカメラ。矢印キーで動かせます'" @pointerdown="startDrag($event, entry.view)" @focus="selectedId = entry.view.id" @keydown="nudge($event, entry.view)">
                 <circle r=".19" class="halo" />
                 <rect x="-.08" y="-.06" width=".16" height=".17" rx=".03" /><path d="M-.04 -.06L-.08 -.13H.08L.04 -.06z" />
               </g>
             </g>
-            <text :x="unit * 0.22" :y="unit * 0.04" :font-size="unit * 0.105">{{ entry.view.name }}</text>
+            <text :text-anchor="entry.pose.position.x > 0 ? 'start' : 'end'" :x="markerUnit * (entry.pose.position.x > 0 ? 0.24 : -0.24)" :y="markerUnit * 0.04" :font-size="markerUnit * 0.13">{{ entry.view.name }}</text>
           </g>
         </svg>
-        <p class="stage-hint">{{ fallback ? 'フォールバックモード中は、VRChat側で固定したカメラをそのまま使います。' : '上が自分の正面。カメラをつまんで動かす' }}</p>
-        <button v-if="fallback" type="button" class="secondary stage-fallback" @click="app.openSettingsTab('autoCapture')">モードを変える</button>
-        <div v-if="view" class="stage-view">
-          <camera-preview :view="view" :pose="localPose(view)" />
-          <small>{{ view.name }}から撮れる絵（予想）</small>
-        </div>
       </div>
 
       <aside v-if="view" class="camera-props" :aria-label="view.name + 'の設定'">
         <div class="camera-head">
-          <input v-model.lazy.trim="view.name" aria-label="構図の名前" placeholder="構図の名前" @change="commit" />
-          <span class="subtle">{{ view.coordinateSpace === 'world' ? 'ワールドに固定' : '自分についてくる' }}</span>
+          <div class="stage-view" :title="view.name + 'から撮れる絵（予想）'">
+            <camera-preview :view="view" :pose="localPose(view)" />
+            <span class="shot-tag">予想</span>
+          </div>
+          <label>
+            <input v-model.lazy.trim="view.name" aria-label="構図の名前" placeholder="構図の名前" @change="commit" />
+            <small>{{ view.coordinateSpace === 'world' ? 'ワールドに固定' : '自分についてくる' }}</small>
+          </label>
         </div>
         <camera-fields :view="view" :basis="basis" :disabled="fallback" @change="commit" />
         <div class="camera-actions">
           <button type="button" class="secondary" @click="run(app.saveCurrentCameraPoseToView)" :disabled="fallback">いまのカメラ位置を使う</button>
           <button type="button" class="secondary" @click="run(app.moveCameraToView)" :disabled="fallback">VRChatのカメラをここへ動かす</button>
-          <button type="button" @click="test" :disabled="testing">{{ testing ? '撮影しています' : '1枚ためし撮り' }}</button>
+          <button type="button" class="secondary with-icon" @click="test" :disabled="testing"><app-icon name="camera" />{{ testing ? '撮影しています' : '1枚ためし撮り' }}</button>
         </div>
         <div v-if="testResult" class="test-note" :class="{ warning: !testResult.ok }" role="status">
           <p>{{ testResult.message }}</p>
@@ -285,7 +302,7 @@ export const CameraScreen = {
           </div>
         </details>
       </aside>
-      <aside v-else class="camera-props"><p class="subtle">構図がありません。左の「構図を追加」から作れます。</p><button type="button" class="secondary" @click="resetAll">最初の3構図に戻す</button></aside>
+      <aside v-else class="camera-props"><p class="subtle">構図がありません。「構図を追加」から作れます。</p><button type="button" class="secondary" @click="resetAll">最初の3構図に戻す</button></aside>
 
       <footer class="camera-run">
         <capture-progress bar />
@@ -302,7 +319,7 @@ export const CameraScreen = {
             <button type="button" class="secondary" @click="intervalOpen = false">閉じる</button>
           </div>
         </div>
-        <button type="button" :class="{ secondary: schedule.enabled }" @click="app.toggleAutoCapture">{{ schedule.enabled ? '自動撮影を止める' : '自動撮影を始める' }}</button>
+        <button type="button" class="with-icon" :class="{ 'secondary danger-button': schedule.enabled }" @click="app.toggleAutoCapture"><app-icon :name="schedule.enabled ? 'stop' : 'timer'" />{{ schedule.enabled ? '自動撮影を止める' : '自動撮影を始める' }}</button>
       </footer>
     </section>
   `
