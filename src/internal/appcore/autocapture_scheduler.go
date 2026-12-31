@@ -23,7 +23,9 @@ type AutoCaptureProgress struct {
 // AutoCaptureScheduler は設定された間隔で撮影を呼び出す。撮影そのものと結果の扱いは呼び出し元が決める。
 type AutoCaptureScheduler struct {
 	Schedule AutoCaptureScheduleConfig
-	LogPath  string
+	// Updates は実行中の間隔変更。初回待機と開始時撮影は起動時だけに適用する。
+	Updates <-chan AutoCaptureScheduleConfig
+	LogPath string
 	// Ready は開始時撮影の準備が整うまで待つ。整わなければエラーを返す。
 	Ready func(ctx context.Context) error
 	// StartSkipped は開始時撮影を見送ったときに理由と一緒に呼ばれる。
@@ -71,16 +73,16 @@ func (s AutoCaptureScheduler) Run(ctx context.Context) {
 			batches++
 		}
 	}
-	interval := time.Duration(s.Schedule.CaptureIntervalSec) * time.Second
-	if interval <= 0 {
-		interval = 5 * time.Minute
-	}
 	AppendDiagnosticLog(s.LogPath, "auto-capture scheduler overlap_policy: synchronous=true skip_if_previous_batch_running=%t", s.Schedule.SkipIfPreviousBatchRunning)
 	// 初回の撮影・退避・保存の時間も、次の撮影までの間隔に含める。
 	if previous.IsZero() {
 		previous = time.Now()
 	}
 	for {
+		interval := time.Duration(s.Schedule.CaptureIntervalSec) * time.Second
+		if interval <= 0 {
+			interval = 5 * time.Minute
+		}
 		nextAt := previous.Add(interval)
 		if late := time.Since(nextAt); late > 0 {
 			if s.Schedule.SkipIfPreviousBatchRunning {
@@ -91,7 +93,21 @@ func (s AutoCaptureScheduler) Run(ctx context.Context) {
 			}
 		}
 		s.Progress(AutoCaptureProgress{Phase: AutoCapturePhaseWaiting, NextAt: nextAt})
-		if !sleepContext(ctx, time.Until(nextAt)) || ctx.Err() != nil {
+		timer := time.NewTimer(time.Until(nextAt))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case schedule, ok := <-s.Updates:
+			timer.Stop()
+			if ok {
+				s.Schedule = schedule
+			} else {
+				s.Updates = nil
+			}
+			continue
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
 			AppendDiagnosticLog(s.LogPath, "auto-capture scheduler stop: reason=%q err=%v", "context_done", ctx.Err())
 			return
 		}

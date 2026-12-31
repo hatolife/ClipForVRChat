@@ -20,35 +20,36 @@ var (
 // App は画面から呼ばれる操作を受け、処理の呼び出しと画面の状態の更新を行う。
 type App struct {
 	// Dolly callbacks run on the OSC receive thread, independently of the GUI.
-	dollyMu                sync.Mutex
-	dollyExports           chan string
-	dollyLoop              collageLoop
-	dollyPath              string
-	dollyPair              preparedPair
-	collageParked          atomic.Bool
-	collageInputs          collageInputCache
-	stream                 streamState
-	autoCaptureRunMu       sync.Mutex
-	autoCapturePending     int
-	cameraOwner            cameraJobKind
-	cameraReleased         chan struct{}
-	ctx                    context.Context
-	desktop                desktop
-	configPath             string
-	link                   *vrclink.Link
-	photoSuppression       *appcore.PhotoSuppression
-	state                  UIState
-	autoCancel             context.CancelFunc
-	photoWatcherCancel     context.CancelFunc
-	photoWatcherKey        string
-	watcherCtx             context.Context
-	autoCaptureScheduleKey string
-	autoCaptureLiveConfig  *appcore.Config
-	autoCaptureProgress    appcore.AutoCaptureProgress
-	autoCaptureLastError   string
-	settingsDraftDirty     bool
-	allowClose             bool
-	mu                     sync.Mutex
+	dollyMu               sync.Mutex
+	dollyExports          chan string
+	dollyLoop             collageLoop
+	dollyPath             string
+	dollyPair             preparedPair
+	collageParked         atomic.Bool
+	collageInputs         collageInputCache
+	stream                streamState
+	autoCaptureRunMu      sync.Mutex
+	autoCapturePending    int
+	cameraOwner           cameraJobKind
+	cameraReleased        chan struct{}
+	ctx                   context.Context
+	desktop               desktop
+	configPath            string
+	link                  *vrclink.Link
+	photoSuppression      *appcore.PhotoSuppression
+	state                 UIState
+	autoCancel            context.CancelFunc
+	photoWatcherCancel    context.CancelFunc
+	photoWatcherKey       string
+	watcherCtx            context.Context
+	autoCaptureSchedule   appcore.AutoCaptureScheduleConfig
+	autoCaptureUpdates    chan appcore.AutoCaptureScheduleConfig
+	autoCaptureLiveConfig *appcore.Config
+	autoCaptureProgress   appcore.AutoCaptureProgress
+	autoCaptureLastError  string
+	settingsDraftDirty    bool
+	allowClose            bool
+	mu                    sync.Mutex
 }
 
 func NewApp(configPath string, initial UIState) *App {

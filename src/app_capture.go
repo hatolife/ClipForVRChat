@@ -20,14 +20,6 @@ type AutoCaptureStatus struct {
 	LastError   string `json:"lastError,omitempty"`
 }
 
-func autoCaptureScheduleKey(cfg appcore.Config) string {
-	data, err := json.Marshal(cfg.AutoCapture.Schedule)
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
 func photoWatcherKey(cfg appcore.Config) string {
 	cfg.ScheduledCollage = nil
@@ -51,7 +43,8 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	a.photoWatcherCancel = nil
 	a.autoCaptureLiveConfig = nil
 	a.autoCaptureLastError = ""
-	a.autoCaptureScheduleKey = autoCaptureScheduleKey(cfg)
+	a.autoCaptureSchedule = cfg.AutoCapture.Schedule
+	a.autoCaptureUpdates = nil
 	a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
 	if a.ctx == nil || (!cfg.AutoPhoto.Enabled && !cfg.ScreenshotAutoPost.Enabled && !cfg.AutoCapture.Schedule.Enabled) {
 		appcore.AppendDiagnosticLog(
@@ -89,19 +82,29 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	if cfg.AutoCapture.Schedule.Enabled {
 		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler launch")
 		a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing})
+		a.autoCaptureUpdates = make(chan appcore.AutoCaptureScheduleConfig, 1)
 		go a.autoCaptureScheduler(ctx, cfg).Run(ctx)
 	}
 }
 
-// applyWatcherConfigLocked は撮影の予定が同じなら監視だけを新しい設定へ切り替える。
+// タイマーの有効・無効が変わらない限り、開始時撮影を繰り返さずに設定を更新する。
 func (a *App) applyWatcherConfigLocked(cfg appcore.Config) {
 	cfg.Normalize()
-	if a.autoCancel == nil || a.ctx == nil || !cfg.AutoCapture.Schedule.Enabled || a.autoCaptureScheduleKey != autoCaptureScheduleKey(cfg) {
+	if a.autoCaptureUpdates == nil || a.ctx == nil || !cfg.AutoCapture.Schedule.Enabled {
 		a.restartAutoPhotoWatcher(cfg)
 		return
 	}
 	live := cfg
 	a.autoCaptureLiveConfig = &live
+	if a.autoCaptureSchedule != cfg.AutoCapture.Schedule {
+		// 撮影中の連続編集では最新の設定だけを渡す。書き込み側は mu で直列化済み。
+		a.autoCaptureSchedule = cfg.AutoCapture.Schedule
+		select {
+		case <-a.autoCaptureUpdates:
+		default:
+		}
+		a.autoCaptureUpdates <- a.autoCaptureSchedule
+	}
 	if key := photoWatcherKey(cfg); key != a.photoWatcherKey {
 		if a.photoWatcherCancel != nil {
 			a.photoWatcherCancel()
@@ -386,6 +389,7 @@ func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appc
 	cfg.Normalize()
 	return appcore.AutoCaptureScheduler{
 		Schedule: cfg.AutoCapture.Schedule,
+		Updates:  a.autoCaptureUpdates,
 		LogPath:  appcore.DiagnosticLogPath(a.configPath),
 		Ready: func(ctx context.Context) error {
 			return a.link.WaitForCaptureReady(ctx, a.scheduledConfig(cfg), 30*time.Second)

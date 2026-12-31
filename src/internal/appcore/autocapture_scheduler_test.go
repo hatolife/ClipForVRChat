@@ -99,3 +99,43 @@ func TestScheduledCaptureCadence(t *testing.T) {
 		})
 	}
 }
+
+// 初回撮影中と待機中の両方で間隔を変更する。開始処理は一度だけ。
+func TestScheduledCaptureAcceptsLiveIntervals(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		updates := make(chan AutoCaptureScheduleConfig, 1)
+		schedule := AutoCaptureScheduleConfig{CaptureOnStart: true, CaptureIntervalSec: 10, SkipIfPreviousBatchRunning: true}
+		var starts []int
+		var ready int
+		started := time.Now()
+		s := AutoCaptureScheduler{
+			Schedule: schedule, Updates: updates, LogPath: filepath.Join(t.TempDir(), "app.log"),
+			Ready: func(context.Context) error { ready++; return nil },
+			Capture: func(context.Context) {
+				starts = append(starts, int(time.Since(started)/time.Second))
+				switch len(starts) {
+				case 1:
+					time.Sleep(2 * time.Second)
+					schedule.CaptureIntervalSec = 20
+					schedule.InitialDelaySec = 5
+					updates <- schedule
+					time.Sleep(2 * time.Second)
+				case 3:
+					cancel()
+				}
+			},
+			Progress: func(p AutoCaptureProgress) {
+				if len(starts) == 2 && p.Phase == AutoCapturePhaseWaiting && schedule.CaptureIntervalSec == 20 {
+					schedule.CaptureIntervalSec = 30
+					updates <- schedule
+				}
+			},
+		}
+		s.Run(ctx)
+		if ready != 1 || !slices.Equal(starts, []int{0, 20, 50}) {
+			t.Fatalf("ready=%d, shots=%v", ready, starts)
+		}
+	})
+}
