@@ -1,4 +1,4 @@
-import appMark from '../../build/icons/appicon-64.png'
+const appMark = new URL('../../build/icons/appicon-64.png', import.meta.url).href
 
 const modes = [
   { id: 'main', icon: 'photos', label: '写真', title: '処理した画像と撮った写真を見る' },
