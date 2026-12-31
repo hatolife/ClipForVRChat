@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -234,10 +236,30 @@ func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, sto
 	return c.sendBool("/dolly/Play", true)
 }
 
+// VRChat may return file:///C:/... rather than an OS path. Decode once,
+// then apply the same local directory and filename checks as for plain paths.
+func localDollyExportPath(raw string) string {
+	if !strings.HasPrefix(raw, "file:") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.HasPrefix(raw, "file:///") || u.Host != "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") ||
+		strings.ContainsAny(u.Path, "\\\x00") || path.Clean(u.Path) != u.Path {
+		return ""
+	}
+	p := u.Path
+	if len(p) >= 4 && p[0] == '/' && p[2:4] == ":/" {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
+}
+
 func backupDolly(path string, setup *DollySetup) error {
+	path = localDollyExportPath(path)
 	// Only accept an export from the local VRChat CameraPaths directory.
 	dir := filepath.Dir(path)
-	if !filepath.IsAbs(path) || strings.HasPrefix(path, `\\`) ||
+	if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") ||
 		!strings.EqualFold(filepath.Base(dir), "CameraPaths") ||
 		!strings.EqualFold(filepath.Base(filepath.Dir(dir)), "VRChat") ||
 		!strings.HasPrefix(filepath.Base(path), "VRChat_CameraPath_") ||

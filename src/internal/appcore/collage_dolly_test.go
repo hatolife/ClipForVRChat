@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,6 +110,43 @@ func TestCollageDollyOSC(t *testing.T) {
 	}
 	if err = backupDolly(filepath.Join(dir, "other.json"), &setup); err == nil {
 		t.Fatal("unexpected export accepted")
+	}
+}
+
+func TestDollyBackupLocalURL(t *testing.T) {
+	dir := t.TempDir()
+	paths := filepath.Join(dir, "撮影 データ #1", "VRChat", "CameraPaths")
+	if err := os.MkdirAll(paths, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(paths, "VRChat_CameraPath_test.json")
+	content := []byte(`[{"PathIndex":0},{"PathIndex":0}]`)
+	if err := os.WriteFile(name, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	slash := "/" + strings.TrimLeft(filepath.ToSlash(name), "/")
+	u := (&url.URL{Scheme: "file", Path: slash}).String()
+	for _, src := range []string{name, u} {
+		setup := DollySetup{Path: filepath.Join(t.TempDir(), "test.json")}
+		if err := backupDolly(src, &setup); err != nil {
+			t.Fatalf("could not back up local export: %v", err)
+		}
+		got, err := os.ReadFile(setup.Backup)
+		if err != nil || !bytes.Equal(content, got) {
+			t.Fatal("the original route must be preserved exactly")
+		}
+	}
+	for _, bad := range []string{
+		"file://server" + slash, "file:////server/share" + slash,
+		"https://example.invalid" + slash, "file:relative", u + "?a=1", u + "#p",
+		strings.Replace(u, "/VRChat/", "/%2e%2e/VRChat/", 1),
+		strings.Replace(u, "/VRChat/", "/%5C/VRChat/", 1),
+		strings.Replace(u, "/VRChat/", "/AnotherApp/", 1),
+	} {
+		setup := DollySetup{Path: filepath.Join(t.TempDir(), "out.json")}
+		if err := backupDolly(bad, &setup); err == nil || setup.Backup != "" {
+			t.Fatal("accepted invalid export")
+		}
 	}
 }
 
