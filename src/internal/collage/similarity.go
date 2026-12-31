@@ -23,21 +23,7 @@ func Sample(img image.Image, plan *Plan, exact bool) ImageSample {
 	b := img.Bounds()
 	sample := ImageSample{size: b.Size()}
 	if exact {
-		// Compare decoded pixels, not file names, timestamps or embedded metadata.
-		sum := sha256.New()
-		row := make([]byte, b.Dx()*8)
-		for y := b.Min.Y; y < b.Max.Y; y++ {
-			for x := b.Min.X; x < b.Max.X; x++ {
-				c := pixelAt(img, x, y)
-				i := (x - b.Min.X) * 8
-				for _, v := range [...]uint16{c.R, c.G, c.B, c.A} {
-					row[i], row[i+1] = byte(v), byte(v>>8)
-					i += 2
-				}
-			}
-			sum.Write(row)
-		}
-		sum.Sum(sample.digest[:0])
+		sample.digest = exactPixelDigest(img)
 		return sample
 	}
 	if plan == nil {
@@ -48,6 +34,50 @@ func Sample(img image.Image, plan *Plan, exact bool) ImageSample {
 		}
 	}
 	return sample
+}
+
+// Hash just the visible rows, without any stride padding or file metadata.
+// Preserve even the RGB values behind transparent pixels in straight-alpha PNGs.
+func exactPixelDigest(img image.Image) (digest [32]byte) {
+	sum := sha256.New()
+	b := img.Bounds()
+	var pix []byte
+	var stride int
+	width := b.Dx() * 4
+	switch src := img.(type) {
+	case *image.RGBA:
+		pix, stride = src.Pix, src.Stride
+	case *image.NRGBA:
+		pix, stride = src.Pix, src.Stride
+		if !src.Opaque() {
+			sum.Write([]byte{1}) // straight and premultiplied colors differ at partial alpha
+		}
+	case *image.NRGBA64:
+		pix, stride, width = src.Pix, src.Stride, b.Dx()*8
+		if !src.Opaque() {
+			sum.Write([]byte{1})
+		}
+	}
+	if pix != nil {
+		for y := range b.Dy() {
+			sum.Write(pix[y*stride : y*stride+width])
+		}
+	} else {
+		row := make([]byte, b.Dx()*8)
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				c := pixelAt(img, x, y)
+				i := (x - b.Min.X) * 8
+				for _, v := range [...]uint16{c.R, c.G, c.B, c.A} {
+					row[i], row[i+1] = byte(v>>8), byte(v)
+					i += 2
+				}
+			}
+			sum.Write(row)
+		}
+	}
+	sum.Sum(digest[:0])
+	return digest
 }
 
 func pixelAt(img image.Image, x, y int) color.RGBA64 {

@@ -54,3 +54,32 @@ func TestSampleVisiblePanels(t *testing.T) {
 		t.Fatal("divider entered a visible panel")
 	}
 }
+
+func TestSampleExactIncludesTransparentPixelsAndIgnoresPadding(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(1, 1, 12, 12))
+	sub := img.SubImage(image.Rect(3, 3, 8, 8))
+	base := Sample(sub, nil, true)
+	img.SetNRGBA(9, 4, color.NRGBA{R: 42})
+	if !base.Similar(Sample(image.NewNRGBA(image.Rect(0, 0, 5, 5)), nil, true), 0) ||
+		!base.Similar(Sample(sub, nil, true), 0) {
+		t.Fatal("padding or offset changed the exact signature")
+	}
+	img.SetNRGBA(4, 4, color.NRGBA{R: 42})
+	if base.Similar(Sample(sub, nil, true), 0) {
+		t.Fatal("hidden RGB was ignored")
+	}
+}
+
+func BenchmarkSample4K(b *testing.B) {
+	img := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	for _, mode := range []string{"grid", "exact"} {
+		b.Run(mode, func(b *testing.B) {
+			exact := mode == "exact"
+			b.ReportAllocs()
+			for b.Loop() {
+				Sample(img, nil, exact)
+			}
+		})
+	}
+}
