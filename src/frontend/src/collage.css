@@ -188,3 +188,10 @@
   .collage .cl-stage { max-height: 32vh; }
   .collage .cl-actions { margin-block: 8px; }
 }
+@media (max-height: 540px) {
+  .collage .cl-timer { gap: 4px; padding-block: 6px; }
+  .collage .cl-timer-main { row-gap: 4px; }
+  .collage .cl-timer-error { max-height: 1.55em; }
+  .collage .cl-toolbar { padding-block: 6px; }
+  .workspace:has(.banner-stack) .cl-stage { max-height: 24vh; }
+}

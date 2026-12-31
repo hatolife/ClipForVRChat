@@ -1425,13 +1425,13 @@ const vueApp = createApp({
         <div v-if="shouldShowDiscordWebhookWarning" class="update-banner warning-banner">
           <span>{{ webhookMissingSources.map((source) => source.label).join('、') }}をDiscordへ投稿する設定ですが、投稿先がありません。</span>
           <div class="update-actions">
-            <button @click="openDiscordWebhookSettings" :disabled="multiCameraBusy" title="Discord投稿設定を開く">設定する</button>
+            <button class="secondary" @click="openDiscordWebhookSettings" :disabled="multiCameraBusy" title="Discord投稿設定を開く">設定する</button>
           </div>
         </div>
         <div v-if="shouldShowUpdateBanner" class="update-banner">
           <span>新しいバージョン {{ updateInfo.latestVersion }} があります。</span>
           <div class="update-actions">
-            <button @click="openURL(updateInfo.url || latestReleaseUrl)" title="最新Releaseを開く">GitHub Releases</button>
+            <button class="secondary" @click="openURL(updateInfo.url || latestReleaseUrl)" title="最新Releaseを開く">GitHub Releases</button>
             <button class="secondary" @click="openURL(boothUrl)" title="BOOTHを開く">BOOTH</button>
             <button class="icon-button" @click="dismissUpdateBanner" aria-label="更新通知を閉じる" title="更新通知を閉じる">×</button>
           </div>
@@ -2326,7 +2326,7 @@ const vueApp = createApp({
           <div class="indeterminate-progress"><span></span></div>
         </div>
       </div>
-      <div v-if="toast && (mini || screen !== 'multiCamera')" class="toast">{{ toast }}</div>
+      <div v-if="toast && (mini || screen !== 'multiCamera')" class="toast" role="status">{{ toast }}</div>
     </main>
   `
 })

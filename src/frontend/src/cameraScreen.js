@@ -76,6 +76,11 @@ export const CameraScreen = {
       view[key] = Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min
       this.commit()
     },
+    markerName(name) {
+      const chars = Array.from(name || '名前なし')
+      const limit = this.stageSize < 300 ? 4 : 10
+      return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : chars.join('')
+    },
     cone(view) {
       const half = horizontalFov(view.zoom) / 2 * Math.PI / 180
       const length = this.range * 0.75
@@ -216,7 +221,7 @@ export const CameraScreen = {
             <span v-if="!latestPhotos[item.id]" class="shot-tag">予想</span>
           </button>
           <div class="shot-name">
-            <strong>{{ item.name || '名前なし' }}</strong>
+            <strong :title="item.name">{{ item.name || '名前なし' }}</strong>
             <span v-if="app.state.config.scheduledCollage" class="subtle">{{ included(item) ? '合成に使用' : '対象外' }}</span>
             <label v-else class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
           </div>
@@ -249,11 +254,12 @@ export const CameraScreen = {
                 <line :y2="-markerUnit * 0.42" :stroke-width="unit * 0.01" /><circle :cy="-markerUnit * 0.42" :r="markerUnit * 0.06" />
               </g>
               <g :transform="'scale(' + markerUnit + ')'" class="body" tabindex="0" role="button" :aria-label="entry.view.name + 'のカメラ。矢印キーで動かせます'" @pointerdown="startDrag($event, entry.view)" @focus="selectedId = entry.view.id" @keydown="nudge($event, entry.view)">
+                <title>{{ entry.view.name }}</title>
                 <circle r=".19" class="halo" />
                 <rect x="-.08" y="-.06" width=".16" height=".17" rx=".03" /><path d="M-.04 -.06L-.08 -.13H.08L.04 -.06z" />
               </g>
             </g>
-            <text :text-anchor="entry.pose.position.x > 0 ? 'start' : 'end'" :x="markerUnit * (entry.pose.position.x > 0 ? 0.24 : -0.24)" :y="markerUnit * 0.04" :font-size="markerUnit * 0.13">{{ entry.view.name }}</text>
+            <text :text-anchor="entry.pose.position.x > 0 ? 'start' : 'end'" :x="markerUnit * (entry.pose.position.x > 0 ? 0.24 : -0.24)" :y="markerUnit * 0.04" :font-size="markerUnit * 0.13">{{ markerName(entry.view.name) }}</text>
           </g>
         </svg>
       </div>
