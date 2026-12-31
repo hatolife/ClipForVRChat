@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -59,5 +61,41 @@ func TestAutoCaptureSchedulerCancelsDuringInitialDelay(t *testing.T) {
 	record := runSchedulerForTest(t, ctx, AutoCaptureScheduleConfig{CaptureOnStart: true, InitialDelaySec: 60}, nil, nil)
 	if record.captures != 0 || len(record.phases) != 2 || record.phases[0] != AutoCapturePhasePreparing {
 		t.Fatalf("record = %+v", record)
+	}
+}
+
+// 最初の処理時間も撮影間隔に含める。長い撮影で逃した時刻はまとめて連写しない。
+func TestScheduledCaptureCadence(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		skip     bool
+		expected []int
+	}{
+		{"skip busy ticks", true, []int{0, 10, 40, 50}},
+		{"one pending capture", false, []int{0, 10, 35, 45}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Now()
+				var shots []int
+				schedule := AutoCaptureScheduleConfig{CaptureOnStart: true, CaptureIntervalSec: 10, SkipIfPreviousBatchRunning: tt.skip}
+				runSchedulerForTest(t, ctx, schedule, nil, func(count int) {
+					shots = append(shots, int(time.Since(start)/time.Second))
+					switch count {
+					case 1:
+						time.Sleep(4 * time.Second)
+					case 2:
+						time.Sleep(25 * time.Second)
+					case 4:
+						cancel()
+					}
+				})
+				if !slices.Equal(shots, tt.expected) {
+					t.Fatalf("shot times=%v, want %v", shots, tt.expected)
+				}
+			})
+		})
 	}
 }

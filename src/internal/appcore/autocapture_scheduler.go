@@ -54,6 +54,7 @@ func (s AutoCaptureScheduler) Run(ctx context.Context) {
 		AppendDiagnosticLog(s.LogPath, "auto-capture scheduler initial_delay complete")
 	}
 	batches := 0
+	var previous time.Time
 	if s.Schedule.CaptureOnStart {
 		AppendDiagnosticLog(s.LogPath, "auto-capture scheduler wait begin: reason=%q", "capture_on_start")
 		if err := s.Ready(ctx); err != nil {
@@ -65,6 +66,7 @@ func (s AutoCaptureScheduler) Run(ctx context.Context) {
 			s.StartSkipped(err)
 		} else {
 			AppendDiagnosticLog(s.LogPath, "auto-capture scheduler trigger: reason=%q", "capture_on_start")
+			previous = time.Now()
 			s.Capture(ctx)
 			batches++
 		}
@@ -74,24 +76,32 @@ func (s AutoCaptureScheduler) Run(ctx context.Context) {
 		interval = 5 * time.Minute
 	}
 	AppendDiagnosticLog(s.LogPath, "auto-capture scheduler overlap_policy: synchronous=true skip_if_previous_batch_running=%t", s.Schedule.SkipIfPreviousBatchRunning)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	nextAt := time.Now().Add(interval)
+	// 初回の撮影・退避・保存の時間も、次の撮影までの間隔に含める。
+	if previous.IsZero() {
+		previous = time.Now()
+	}
 	for {
+		nextAt := previous.Add(interval)
+		if late := time.Since(nextAt); late > 0 {
+			if s.Schedule.SkipIfPreviousBatchRunning {
+				nextAt = nextAt.Add((late/interval + 1) * interval)
+			} else {
+				// 待たせるのは1回まで。過ぎた回数分をまとめて撮影しない。
+				nextAt = time.Now()
+			}
+		}
 		s.Progress(AutoCaptureProgress{Phase: AutoCapturePhaseWaiting, NextAt: nextAt})
-		select {
-		case <-ctx.Done():
+		if !sleepContext(ctx, time.Until(nextAt)) || ctx.Err() != nil {
 			AppendDiagnosticLog(s.LogPath, "auto-capture scheduler stop: reason=%q err=%v", "context_done", ctx.Err())
 			return
-		case tickedAt := <-ticker.C:
-			nextAt = tickedAt.Add(interval)
-			if s.Schedule.MaxBatches > 0 && batches >= s.Schedule.MaxBatches {
-				AppendDiagnosticLog(s.LogPath, "auto-capture scheduler stop: reason=%q batches=%d max_batches=%d", "max_batches", batches, s.Schedule.MaxBatches)
-				return
-			}
-			AppendDiagnosticLog(s.LogPath, "auto-capture scheduler trigger: reason=%q batch_index=%d", "interval", batches+1)
-			s.Capture(ctx)
-			batches++
 		}
+		if s.Schedule.MaxBatches > 0 && batches >= s.Schedule.MaxBatches {
+			AppendDiagnosticLog(s.LogPath, "auto-capture scheduler stop: reason=%q batches=%d max_batches=%d", "max_batches", batches, s.Schedule.MaxBatches)
+			return
+		}
+		AppendDiagnosticLog(s.LogPath, "auto-capture scheduler trigger: reason=%q batch_index=%d", "interval", batches+1)
+		previous = nextAt
+		s.Capture(ctx)
+		batches++
 	}
 }
