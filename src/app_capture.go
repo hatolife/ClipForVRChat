@@ -17,19 +17,13 @@ type AutoCaptureStatus struct {
 	NextAt      string `json:"nextAt,omitempty"`
 	IntervalSec int    `json:"intervalSec"`
 	ViewCount   int    `json:"viewCount"`
-}
-
-func autoCaptureScheduleKey(cfg appcore.Config) string {
-	data, err := json.Marshal(cfg.AutoCapture.Schedule)
-	if err != nil {
-		return ""
-	}
-	return string(data)
+	LastError   string `json:"lastError,omitempty"`
 }
 
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
 func photoWatcherKey(cfg appcore.Config) string {
 	cfg.ScheduledCollage = nil
+	cfg.ScheduledSpout = nil
 	cfg.AutoCapture = appcore.AutoCaptureConfig{Output: cfg.AutoCapture.Output, Presence: cfg.AutoCapture.Presence}
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -48,7 +42,9 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	}
 	a.photoWatcherCancel = nil
 	a.autoCaptureLiveConfig = nil
-	a.autoCaptureScheduleKey = autoCaptureScheduleKey(cfg)
+	a.autoCaptureLastError = ""
+	a.autoCaptureSchedule = cfg.AutoCapture.Schedule
+	a.autoCaptureUpdates = nil
 	a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
 	if a.ctx == nil || (!cfg.AutoPhoto.Enabled && !cfg.ScreenshotAutoPost.Enabled && !cfg.AutoCapture.Schedule.Enabled) {
 		appcore.AppendDiagnosticLog(
@@ -86,19 +82,29 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	if cfg.AutoCapture.Schedule.Enabled {
 		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler launch")
 		a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing})
+		a.autoCaptureUpdates = make(chan appcore.AutoCaptureScheduleConfig, 1)
 		go a.autoCaptureScheduler(ctx, cfg).Run(ctx)
 	}
 }
 
-// applyWatcherConfigLocked は撮影の予定が同じなら監視だけを新しい設定へ切り替える。
+// タイマーの有効・無効が変わらない限り、開始時撮影を繰り返さずに設定を更新する。
 func (a *App) applyWatcherConfigLocked(cfg appcore.Config) {
 	cfg.Normalize()
-	if a.autoCancel == nil || a.ctx == nil || !cfg.AutoCapture.Schedule.Enabled || a.autoCaptureScheduleKey != autoCaptureScheduleKey(cfg) {
+	if a.autoCaptureUpdates == nil || a.ctx == nil || !cfg.AutoCapture.Schedule.Enabled {
 		a.restartAutoPhotoWatcher(cfg)
 		return
 	}
 	live := cfg
 	a.autoCaptureLiveConfig = &live
+	if a.autoCaptureSchedule != cfg.AutoCapture.Schedule {
+		// 撮影中の連続編集では最新の設定だけを渡す。書き込み側は mu で直列化済み。
+		a.autoCaptureSchedule = cfg.AutoCapture.Schedule
+		select {
+		case <-a.autoCaptureUpdates:
+		default:
+		}
+		a.autoCaptureUpdates <- a.autoCaptureSchedule
+	}
 	if key := photoWatcherKey(cfg); key != a.photoWatcherKey {
 		if a.photoWatcherCancel != nil {
 			a.photoWatcherCancel()
@@ -176,17 +182,28 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 	}
 }
 
+func (a *App) scheduledConfig(cfg appcore.Config) appcore.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.autoCaptureLiveConfig != nil {
+		return *a.autoCaptureLiveConfig
+	}
+	return cfg
+}
+
 func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
+	cfg = a.scheduledConfig(cfg)
 	kind := cameraScheduled
-	if cfg.AutoCapture.Capture.Mode == "stream" {
+	if cfg.ScheduledSpout != nil || cfg.AutoCapture.Capture.Mode == "stream" {
 		kind = cameraScheduledStream
 	}
 	release, done, err := a.reserveCameraJob(ctx, kind)
 	if err != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
 		if ctx.Err() == nil {
-			a.mu.Lock()
 			a.state.Message = "今回の定期撮影を見送りました: " + err.Error()
-			a.mu.Unlock()
+			a.autoCaptureLastError = a.state.Message
 			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "auto-capture scheduler skipped: camera busy err=%v", err)
 		}
 		return
@@ -195,40 +212,23 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	defer release()
 	logPath := appcore.DiagnosticLogPath(a.configPath)
 	a.setAutoCaptureProgress(ctx, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
-	a.mu.Lock()
-	if a.autoCaptureLiveConfig != nil {
-		cfg = *a.autoCaptureLiveConfig
-	}
+	cfg = a.scheduledConfig(cfg)
 	cfg.DiagnosticLogPath = logPath
-	cfg, err = a.link.PrepareCapture(cfg)
-	if err != nil {
-		a.mu.Unlock()
-		appcore.AppendDiagnosticLog(logPath, "auto-capture batch error: player_local basis resolve failed: %v", err)
-		a.mu.Lock()
-		a.state.Message = "自動撮影でエラーが発生しました: " + err.Error()
-		a.state.Mode = autoCaptureResultMode(a.state.Mode)
-		a.mu.Unlock()
-		return
-	}
-	suppressAutoPhoto := a.photoSuppression.Begin(cfg)
-	a.mu.Unlock()
-	if suppressAutoPhoto {
-		defer a.photoSuppression.End()
-	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
-	runner := a.captureRunner(cfg, release)
-	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
-	if suppressAutoPhoto {
-		runner.ReserveSourcePath = a.photoSuppression.Reserve
+	var results []appcore.Result
+	if cfg.ScheduledSpout != nil {
+		results, err = a.runScheduledSpout(ctx, cfg, release)
+	} else {
+		results, err = a.runScheduledViews(ctx, cfg, release)
 	}
-	results, err := appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
 	release()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if ctx.Err() != nil && err != nil {
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if err != nil {
+		a.autoCaptureLastError = err.Error()
 		appcore.AppendDiagnosticLog(logPath, "auto-capture batch error: %v", err)
 		a.state.Message = "自動処理でエラーが発生しました: " + err.Error()
 		a.state.Mode = autoCaptureResultMode(a.state.Mode)
@@ -238,6 +238,9 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	errorCount := 0
 	for _, result := range results {
 		if result.Error != "" {
+			if errorCount == 0 && ctx.Err() == nil {
+				a.autoCaptureLastError = result.Error
+			}
 			errorCount++
 		}
 	}
@@ -257,6 +260,20 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 		a.state.Message = summarizeAutoCaptureErrors(results)
 	}
 	a.state.Mode = autoCaptureResultMode(a.state.Mode)
+}
+
+func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func()) ([]appcore.Result, error) {
+	cfg, err := a.link.PrepareCapture(cfg)
+	if err != nil {
+		return nil, err
+	}
+	runner := a.captureRunner(cfg, release)
+	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
+	if a.photoSuppression.Begin(cfg) {
+		defer a.photoSuppression.End()
+		runner.ReserveSourcePath = a.photoSuppression.Reserve
+	}
+	return appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
 }
 
 // finishAutoCaptureResultsLocked は自動撮影の結果へ場所と同席者を補い、必要なら最後のURLをコピーする。
@@ -312,6 +329,9 @@ func (a *App) setAutoCaptureProgress(ctx context.Context, progress appcore.AutoC
 }
 
 func (a *App) setAutoCaptureProgressLocked(progress appcore.AutoCaptureProgress) {
+	if progress.Phase == appcore.AutoCapturePhaseCapturing {
+		a.autoCaptureLastError = ""
+	}
 	a.autoCaptureProgress = progress
 	a.emitAutoCaptureStatusLocked()
 }
@@ -325,8 +345,12 @@ func captureViewCount(cfg appcore.Config) int {
 	if layout := cfg.ScheduledCollage; layout != nil {
 		ids := make(map[string]struct{}, len(layout.Panels))
 		for _, panel := range layout.Panels {
-			if panel.View != "" {
-				ids[panel.View] = struct{}{}
+			id := panel.View
+			if opts := cfg.ScheduledSpout; opts != nil && opts.Mode == appcore.ScheduledSpoutSenders {
+				id = panel.Sender
+			}
+			if id != "" {
+				ids[id] = struct{}{}
 			}
 		}
 		return len(ids)
@@ -350,6 +374,7 @@ func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 		status.NextAt = a.autoCaptureProgress.NextAt.Format(time.RFC3339Nano)
 	}
 	status.ViewCount = captureViewCount(a.state.Config)
+	status.LastError = a.autoCaptureLastError
 	return status
 }
 
@@ -364,14 +389,19 @@ func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appc
 	cfg.Normalize()
 	return appcore.AutoCaptureScheduler{
 		Schedule: cfg.AutoCapture.Schedule,
+		Updates:  a.autoCaptureUpdates,
 		LogPath:  appcore.DiagnosticLogPath(a.configPath),
 		Ready: func(ctx context.Context) error {
-			return a.link.WaitForCaptureReady(ctx, cfg, 30*time.Second)
+			return a.link.WaitForCaptureReady(ctx, a.scheduledConfig(cfg), 30*time.Second)
 		},
 		StartSkipped: func(err error) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
 			a.state.Message = "開始時撮影を見送りました: " + err.Error()
+			a.autoCaptureLastError = a.state.Message
 			a.state.Mode = ModeResults
 		},
 		Capture:  func(ctx context.Context) { a.runAutoCaptureBatch(ctx, cfg) },

@@ -1,5 +1,6 @@
 import { api } from './appApi.js'
 import { collagePhotoPaths, scheduleViews } from './collageModel.js'
+import { scheduleTarget } from './collageSchedule.js'
 import { missingWebhookSources, postingChanges } from './automationRules.js'
 import { connectionAdvice } from './connectionAdvice.js'
 
@@ -31,6 +32,9 @@ export const workspace = {
     scheduledViews() {
       return scheduleViews(this.state.config?.scheduledCollage)
     },
+    captureTarget() {
+      return scheduleTarget(this.state.config, this.enabledAutoCaptureViewCount)
+    },
     screen() {
       return this.isSettings ? 'settings' : this.view
     },
@@ -59,8 +63,9 @@ export const workspace = {
     }
   },
   watch: {
-    state(next) {
-      if (!this.configDirty) this.rememberAppliedConfig(next?.config)
+    state(next, previous) {
+      // 撮影結果だけの更新では、投稿の確認中にある設定を保存済みとして扱わない。
+      if (!this.configDirty && next?.config !== previous?.config) this.rememberAppliedConfig(next?.config)
     }
   },
   unmounted() {
@@ -161,12 +166,16 @@ export const workspace = {
       }
       await this.navigateTo('multiCamera', { mode, files })
     },
-    async applyScheduledCollage(layout) {
-      this.state.config.scheduledCollage = layout
+    async applyScheduledCollage(layout, spout, timing) {
+      const cfg = this.state.config
+      // 方式・配置・開始を1回で保存し、投稿確認を取り消したときもまとめて元に戻す。
+      cfg.scheduledCollage = layout
+      cfg.scheduledSpout = spout
+      if (timing) Object.assign(cfg.autoCapture.schedule, timing)
       this.commitConfig()
       if (!(await this.flushConfig())) return false
       await this.refreshCaptureStatus()
-      this.showToast(layout ? '定期撮影にこの配置を適用しました。' : '定期撮影の合成を解除しました。')
+      this.showToast(timing?.enabled ? 'この配置で定期撮影を開始しました。' : layout ? '定期撮影にこの配置を適用しました。' : '定期撮影の合成を解除しました。')
       return true
     },
     async saveCollageView(view, editBase) {

@@ -20,34 +20,36 @@ var (
 // App は画面から呼ばれる操作を受け、処理の呼び出しと画面の状態の更新を行う。
 type App struct {
 	// Dolly callbacks run on the OSC receive thread, independently of the GUI.
-	dollyMu                sync.Mutex
-	dollyExports           chan string
-	dollyLoop              collageLoop
-	dollyPath              string
-	dollyPair              preparedPair
-	collageParked          atomic.Bool
-	collageInputs          collageInputCache
-	stream                 streamState
-	autoCaptureRunMu       sync.Mutex
-	autoCapturePending     int
-	cameraOwner            cameraJobKind
-	cameraReleased         chan struct{}
-	ctx                    context.Context
-	desktop                desktop
-	configPath             string
-	link                   *vrclink.Link
-	photoSuppression       *appcore.PhotoSuppression
-	state                  UIState
-	autoCancel             context.CancelFunc
-	photoWatcherCancel     context.CancelFunc
-	photoWatcherKey        string
-	watcherCtx             context.Context
-	autoCaptureScheduleKey string
-	autoCaptureLiveConfig  *appcore.Config
-	autoCaptureProgress    appcore.AutoCaptureProgress
-	settingsDraftDirty     bool
-	allowClose             bool
-	mu                     sync.Mutex
+	dollyMu               sync.Mutex
+	dollyExports          chan string
+	dollyLoop             collageLoop
+	dollyPath             string
+	dollyPair             preparedPair
+	collageParked         atomic.Bool
+	collageInputs         collageInputCache
+	stream                streamState
+	autoCaptureRunMu      sync.Mutex
+	autoCapturePending    int
+	cameraOwner           cameraJobKind
+	cameraReleased        chan struct{}
+	ctx                   context.Context
+	desktop               desktop
+	configPath            string
+	link                  *vrclink.Link
+	photoSuppression      *appcore.PhotoSuppression
+	state                 UIState
+	autoCancel            context.CancelFunc
+	photoWatcherCancel    context.CancelFunc
+	photoWatcherKey       string
+	watcherCtx            context.Context
+	autoCaptureSchedule   appcore.AutoCaptureScheduleConfig
+	autoCaptureUpdates    chan appcore.AutoCaptureScheduleConfig
+	autoCaptureLiveConfig *appcore.Config
+	autoCaptureProgress   appcore.AutoCaptureProgress
+	autoCaptureLastError  string
+	settingsDraftDirty    bool
+	allowClose            bool
+	mu                    sync.Mutex
 }
 
 func NewApp(configPath string, initial UIState) *App {
@@ -120,13 +122,13 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.stopScheduledCamera()
 	a.EndCollageLoop()
 	a.StopCollageStream()
 	a.ClearCollagePreview()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.logLifecycleLocked("shutdown begin: auto_capture_osc=%t auto_photo=%t", a.link.Listening(), a.autoCancel != nil)
-	a.stopBackgroundTasksLocked()
+	a.link.Stop()
 	a.link.StopTrace()
 	a.link.FlushLogs()
 	if err := appcore.CleanupEmbeddedSpoutHelperCache(); err != nil {
@@ -137,12 +139,27 @@ func (a *App) shutdown(ctx context.Context) {
 	a.logLifecycleLocked("shutdown complete")
 }
 
-func (a *App) stopBackgroundTasksLocked() {
+// 定期撮影を止めてから、退避と飛行解除のためにOSC受信とアプリを残す。
+// 解放側も mu を取得するため、ロックを外してから待つ。画像の保存や投稿は待たない。
+func (a *App) stopScheduledCamera() {
+	a.mu.Lock()
+	a.logLifecycleLocked("shutdown begin: auto_capture_osc=%t auto_photo=%t", a.link.Listening(), a.autoCancel != nil)
 	if a.autoCancel != nil {
 		a.autoCancel()
 		a.autoCancel = nil
 	}
-	a.link.Stop()
+	var released <-chan struct{}
+	if a.cameraOwner == cameraScheduledStream || a.cameraOwner == cameraScheduled {
+		released = a.cameraReleased
+	}
+	a.mu.Unlock()
+	if released != nil {
+		select {
+		case <-released:
+		case <-time.After(5 * time.Second):
+			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "shutdown: timed out waiting for scheduled camera release")
+		}
+	}
 }
 
 func (a *App) GetInitialState() UIState {

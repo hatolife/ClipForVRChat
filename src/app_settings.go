@@ -38,7 +38,7 @@ func (a *App) saveConfigLocked(cfg appcore.Config) error {
 	a.state.UnsavedSettingsDraft = false
 	a.state.Results = nil
 	a.link.Restart(a.ctx, cfg)
-	a.restartAutoPhotoWatcher(cfg)
+	a.applyWatcherConfigLocked(cfg)
 	a.logSettingsSavedConfigLocked(cfg)
 	return nil
 }

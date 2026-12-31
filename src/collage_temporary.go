@@ -58,7 +58,7 @@ func (a *App) ParkCollageDolly(backup bool) (string, error) {
 	}
 	defer os.Remove(setup.Path)
 	a.setCollageParkingTarget(cfg, &setup)
-	err = a.configureDolly(cfg, &setup, !backup, appcore.ParkCollageDolly)
+	err = a.configureDolly(a.captureContext(), cfg, &setup, !backup, appcore.ParkCollageDolly)
 	if err == nil {
 		a.collageParked.Store(true)
 		a.reportCollageParking(setup)
@@ -95,6 +95,11 @@ func (a *App) CaptureTemporaryDolly(l collage.Layout, views []appcore.CameraView
 // Park before preview encoding, disk IO or Discord delivery. No automatic
 // replay or follow job may start while a temporary capture owns the camera.
 func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []appcore.CameraViewConfig, nativeLocal, skipBackup, fast bool, frame *CollageFrame) (img *image.RGBA, delta int64, err error) {
+	return a.fixedDollyImage(a.captureContext(), cfg, l, views, nativeLocal, skipBackup, fast, frame, a.keepInputs(l))
+}
+
+// 定期撮影にはタイマーの停止を伝え、手動プレビューの入力は更新しない。
+func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage.Layout, views []appcore.CameraViewConfig, nativeLocal, skipBackup, fast bool, frame *CollageFrame, keep func([]image.Image)) (img *image.RGBA, delta int64, err error) {
 	if _, err = l.Compile(); err != nil {
 		return
 	}
@@ -137,7 +142,10 @@ func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []
 		return
 	}
 	defer os.Remove(park.Path)
-	err = a.startDolly(cfg, &setup, skipBackup)
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	err = a.configureDolly(ctx, cfg, &setup, skipBackup, appcore.StartCollageDolly)
 	started := time.Now()
 	firstPlayedAt := started
 	frame.Backup = setup.Backup
@@ -170,18 +178,18 @@ func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []
 		// Fast pairs start the receivers while the first route settles.
 		if !paired || !fast {
 			select {
-			case <-a.captureContext().Done():
-				return nil, 0, a.captureContext().Err()
+			case <-ctx.Done():
+				return nil, 0, ctx.Err()
 			case <-time.After(350 * time.Millisecond):
 			}
-		} else if err := a.captureContext().Err(); err != nil {
+		} else if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
 		shot := appcore.DollyShot{Plan: plan, Views: views, FirstPath: setup.Path, SecondPath: second.Path, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg), FirstPlayedAt: firstPlayedAt}
-		img, delta, err = shot.Capture(a.captureContext(), cfg, l, fast, a.keepInputs(l))
+		img, delta, err = shot.Capture(ctx, cfg, l, fast, keep)
 		frame.DollyFeedback = shot.Feedback
 		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: attempt=%d cameras=%d elapsed_ms=%d fast=%t span_ms=%d error=%v", attempt, setup.Count, time.Since(started).Milliseconds(), paired && fast, delta, err)
-		if err == nil || a.captureContext().Err() != nil || errors.Is(err, appcore.ErrDollyUnchanged) || errors.Is(err, appcore.ErrDollyBlack) {
+		if err == nil || ctx.Err() != nil || errors.Is(err, appcore.ErrDollyUnchanged) || errors.Is(err, appcore.ErrDollyBlack) {
 			return
 		}
 		if errors.Is(err, appcore.ErrDollyMoved) && (shot.Switched || attempt == 2) {
@@ -191,14 +199,14 @@ func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []
 			return nil, 0, fmt.Errorf("再撮影に失敗しました（%d台必要%s）。VRChatでSpoutをオンにし、複数視点ではDollyの配信を「複数」にしてください。詳細: %w", setup.Count, discovery, err)
 		}
 		if !errors.Is(err, appcore.ErrDollyMoved) {
-			discovery = a.rediscoverDollyInputs(cfg, l)
+			discovery = a.rediscoverDollyInputs(ctx, cfg, l)
 			if paired && fast && !shot.Switched {
 				plan.SeparateInputs = true
 				appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: retry=separate_inputs")
 			}
 		}
 		// Rewind only our generated file. No extra backup, output or posting.
-		if err = appcore.ReloadCollageDolly(a.captureContext(), cfg.AutoCapture.OSC, setup.Path); err != nil {
+		if err = appcore.ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, setup.Path); err != nil {
 			return
 		}
 		started = time.Now()
@@ -208,8 +216,8 @@ func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []
 
 // Only enumerate after a failed named read, to handle alternate spelling
 // (e.g. VRC Sender 1). Never overwrite a valid mapping with a partial list.
-func (a *App) rediscoverDollyInputs(cfg appcore.Config, l collage.Layout) string {
-	ctx, cancel := context.WithTimeout(a.captureContext(), 2*time.Second)
+func (a *App) rediscoverDollyInputs(parent context.Context, cfg appcore.Config, l collage.Layout) string {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	status, err := appcore.ListSpoutSenders(ctx, cfg.AutoCapture.Stream, cfg.DiagnosticLogPath)
 	if err != nil {
