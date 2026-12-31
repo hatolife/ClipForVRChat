@@ -61,6 +61,12 @@
   - 種別: 詳細設定
   - 項目: 撮影方式、Spout helper、Spout sender、自動選択、Stream取得timeout、構図反映・ボタン解放・Stream復旧・Camera Mode復元の各待機時間、録画デバッグ、録画フレーム数、保存先、保存形式、ファイル名テンプレート、sidecar JSON、画像埋め込みメタデータ、Discord本文/メタデータへ含めるユーザー情報。
   - 既定: Stream方式、Spout sender自動選択、sidecar JSON ON、画像埋め込みメタデータ ON。
+- 似た写真の扱い（カメラとマルチカメラの定期撮影で共通）
+  - `autoCapture.similarity.mode` は `off`（既定）、`discord`（Discord投稿だけ省く）、`all`（保存とDiscord投稿を省く）から選ぶ。撮影方式の下に表示する。
+  - `thresholdPercent` は既定2%。0〜10%の範囲で0.1%ずつ調整する。0は画素の完全一致、正の値は変化した領域の割合が指定値未満のときに省く。
+  - `recyclePhotoOriginals` は既定OFF。Photo方式かつ `all` のときだけ許可する。対象外の方式に変えたらOFFに戻す。古い設定を開くときも判定と原本移動はともにOFF。
+  - 原本移動を有効にする場合と、移動対象の範囲を広げる場合は保存前に条件を表示して確認する。定期撮影のDiscord画像投稿が増え得る変更も確認する。
+  - 直近の見送り件数と原本を移動・保持した枚数を `AutoCaptureStatus.lastNotice` で両画面に表示する。
 - Camera状態復元
   - 種別: 詳細設定
   - 説明: 撮影前に受信したUser Camera OSC値を優先し、不足分は設定した戻し先で復元する。
