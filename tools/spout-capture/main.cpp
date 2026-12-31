@@ -3,6 +3,9 @@
 #endif
 
 #include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#include <cstdio>
 #include <wincodec.h>
 
 #include <chrono>
@@ -43,6 +46,7 @@ constexpr unsigned int kMaxSpoutSenderDimension = 16384;
 constexpr size_t kMaxSpoutSenderPixels = 16u * 1024u * 1024u;
 constexpr size_t kMaxSpoutSenderRgbaBytes = 64u * 1024u * 1024u;
 constexpr size_t kBytesPerRgbaPixel = 4;
+constexpr size_t kMaxCaptureSessionRgbaBytes = 512u * 1024u * 1024u;
 
 struct SenderInfo {
   std::string name;
@@ -54,10 +58,12 @@ struct SenderInfo {
 struct Options {
   bool list_senders = false;
   bool capture = false;
+  bool capture_session = false;
   bool diagnose = false;
   bool show_version = false;
   std::string sender;
   std::filesystem::path output;
+  std::filesystem::path output_dir;
   std::filesystem::path debug_dir;
   int timeout_ms = 10000;
   int duration_ms = 10000;
@@ -118,6 +124,8 @@ void print_help() {
             << "spout-capture --list-senders\n"
             << "spout-capture --capture [--sender name] --output file.png --timeout-ms 10000\n"
             << "              [--debug-dir directory] [--debug-frames 8]\n"
+            << "spout-capture --capture-session [--sender name] --output-dir directory --timeout-ms 10000\n"
+            << "              stdin commands: warmup, capture, finish\n"
             << "spout-capture --diagnose --debug-dir directory [--sender name] [--output file.png]\n"
             << "              [--duration-ms 10000] [--interval-ms 250] [--debug-frames 8]\n";
 }
@@ -267,6 +275,8 @@ bool parse_args(int argc, char **argv, Options *options, std::string *error) {
       options->list_senders = true;
     } else if (arg == "--capture") {
       options->capture = true;
+    } else if (arg == "--capture-session") {
+      options->capture_session = true;
     } else if (arg == "--diagnose") {
       options->diagnose = true;
     } else if (arg == "--version") {
@@ -283,6 +293,12 @@ bool parse_args(int argc, char **argv, Options *options, std::string *error) {
         return false;
       }
       options->output = std::filesystem::path(argv[i]);
+    } else if (arg == "--output-dir") {
+      if (++i >= argc) {
+        *error = "--output-dir requires a value";
+        return false;
+      }
+      options->output_dir = std::filesystem::path(argv[i]);
     } else if (arg == "--debug-dir") {
       if (++i >= argc) {
         *error = "--debug-dir requires a value";
@@ -329,15 +345,22 @@ bool parse_args(int argc, char **argv, Options *options, std::string *error) {
   if (options->capture) {
     modes++;
   }
+  if (options->capture_session) {
+    modes++;
+  }
   if (options->diagnose) {
     modes++;
   }
   if (modes != 1) {
-    *error = "specify exactly one of --list-senders, --capture, or --diagnose";
+    *error = "specify exactly one of --list-senders, --capture, --capture-session, or --diagnose";
     return false;
   }
   if (options->capture && options->output.empty()) {
     *error = "--capture requires --output";
+    return false;
+  }
+  if (options->capture_session && options->output_dir.empty()) {
+    *error = "--capture-session requires --output-dir";
     return false;
   }
   if (options->diagnose && options->debug_dir.empty()) {
@@ -645,12 +668,35 @@ bool write_png_wic(const std::filesystem::path &path, unsigned int width, unsign
   return true;
 }
 
+constexpr char kCollageOutput[] = "ClipForVRChat Collage";
+
+using spout_capture::sender_matches_requested;
+
+bool receiver_matches(SPOUTHANDLE spout, const std::string &requested) {
+  const char *connected = spout->GetSenderName();
+  return connected && sender_matches_requested(connected, requested);
+}
+
+bool usable_sender(SPOUTHANDLE spout, const std::string &name) {
+  unsigned int width = 0, height = 0;
+  HANDLE handle = nullptr;
+  DWORD format = 0;
+  size_t pixels = 0, bytes = 0;
+  std::string error;
+  return spout->GetSenderInfo(name.c_str(), width, height, handle, format) &&
+         handle && validate_sender_dimensions(width, height, &pixels, &bytes, &error);
+}
+
 std::vector<SenderInfo> sorted_senders(SPOUTHANDLE spout) {
   auto sender_names = spout->GetSenderList();
+  spout_capture::include_vrchat_senders(sender_names, [spout](const std::string &name) {
+    return usable_sender(spout, name);
+  });
   std::sort(sender_names.begin(), sender_names.end());
   std::vector<SenderInfo> senders;
   senders.reserve(sender_names.size());
   for (const auto &name : sender_names) {
+    if (lower_copy(name).find(lower_copy(kCollageOutput)) == 0) continue;
     SenderInfo info;
     info.name = name;
     unsigned int width = 0;
@@ -675,10 +721,6 @@ struct SenderSelection {
   std::vector<SenderInfo> senders;
 };
 
-bool sender_matches_requested(const std::string &candidate, const std::string &requested) {
-  return candidate == requested || lower_copy(candidate) == lower_copy(requested);
-}
-
 SenderSelection choose_sender(SPOUTHANDLE spout, const std::string &requested) {
   SenderSelection selection;
   selection.senders = sorted_senders(spout);
@@ -688,6 +730,13 @@ SenderSelection choose_sender(SPOUTHANDLE spout, const std::string &requested) {
         selection.name = sender.name;
         return selection;
       }
+    }
+    // The shared texture may still be live while the global list is
+    // incomplete. The receiver also verifies the connected name per frame.
+    if (spout_capture::direct_sender_candidate(requested, kCollageOutput) &&
+        usable_sender(spout, requested)) {
+      selection.name = requested;
+      return selection;
     }
     selection.code = "sender_not_found";
     selection.message = "指定されたSpout senderが見つかりません。候補一覧を確認してください。";
@@ -705,7 +754,8 @@ SenderSelection choose_sender(SPOUTHANDLE spout, const std::string &requested) {
   std::vector<SenderInfo> auto_candidates;
   for (const auto &sender : selection.senders) {
     std::string lower = lower_copy(sender.name);
-    if (lower.find("vrchat") != std::string::npos || lower.find("stream") != std::string::npos) {
+    if (lower.find("vrchat") != std::string::npos || lower.find("stream") != std::string::npos ||
+        spout_capture::is_vrchat_sender(sender.name)) {
       auto_candidates.push_back(sender);
     }
   }
@@ -921,7 +971,9 @@ int diagnose(SPOUTHANDLE spout, const Options &options) {
       }
       summary.last_frame = sender_frame;
 
-      spout->GetSenderInfo(selection.name.c_str(), width, height, handle, format);
+      if (!spout->GetSenderInfo(selection.name.c_str(), width, height, handle, format)) {
+        width = height = 0;
+      }
       summary.width = width;
       summary.height = height;
       if (width > 0 && height > 0) {
@@ -942,6 +994,8 @@ int diagnose(SPOUTHANDLE spout, const Options &options) {
             summary.receiver_updates++;
             frame_state = "receiver_updated";
             debug.log_event("diagnose receiver updated sender_frame=" + std::to_string(sender_frame));
+          } else if (!receiver_matches(spout, selection.name)) {
+            frame_state = "sender_mismatch";
           } else {
             receive_ok = true;
             summary.receive_successes++;
@@ -1068,9 +1122,9 @@ int capture(SPOUTHANDLE spout, const Options &options) {
     }
     observation.last_sender_frame = current_frame;
 
-    spout->GetSenderInfo(selection.name.c_str(), width, height, handle, format);
-    if (width == 0 || height == 0) {
-      debug.log_event("sender info has zero size sender_frame=" + std::to_string(current_frame));
+    if (!spout->GetSenderInfo(selection.name.c_str(), width, height, handle, format) ||
+        width == 0 || height == 0) {
+      debug.log_event("sender info unavailable or zero size sender_frame=" + std::to_string(current_frame));
       std::this_thread::sleep_for(std::chrono::milliseconds(30));
       continue;
     }
@@ -1090,6 +1144,10 @@ int capture(SPOUTHANDLE spout, const Options &options) {
     if (spout->ReceiveImage(pixels.data(), GL_RGBA, false, 0)) {
       if (spout->IsUpdated()) {
         debug.log_event("receiver updated sender_frame=" + std::to_string(current_frame));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        continue;
+      }
+      if (!receiver_matches(spout, selection.name)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         continue;
       }
@@ -1154,9 +1212,349 @@ int capture(SPOUTHANDLE spout, const Options &options) {
   return 0;
 }
 
+struct CaptureSessionFrame {
+  int index = 0;
+  std::vector<unsigned char> pixels;
+  unsigned int width = 0;
+  unsigned int height = 0;
+  CaptureObservation observation;
+  FrameStats stats;
+  std::string captured_at;
+};
+
+void write_capture_session_response(bool ok, const std::string &event, int index,
+                                    const std::string &code, const std::string &message,
+                                    const std::string &sender_name, unsigned int width,
+                                    unsigned int height, const CaptureObservation &observation,
+                                    const FrameStats &stats, const std::string &captured_at,
+                                    const std::string &output_path) {
+  std::cout << "{\"ok\":" << (ok ? "true" : "false")
+            << ",\"event\":\"" << json_escape(event) << "\""
+            << ",\"index\":" << index;
+  if (!code.empty()) {
+    std::cout << ",\"code\":\"" << json_escape(code) << "\"";
+  }
+  if (!message.empty()) {
+    std::cout << ",\"message\":\"" << json_escape(message) << "\"";
+  }
+  if (!sender_name.empty()) {
+    std::cout << ",\"senderName\":\"" << json_escape(sender_name) << "\"";
+  }
+  if (width > 0 && height > 0) {
+    std::cout << ",\"width\":" << width << ",\"height\":" << height;
+  }
+  if (observation.last_sender_frame >= 0) {
+    std::cout << ",\"frame\":" << observation.last_sender_frame
+              << ",\"frameState\":\"" << capture_frame_state_code(classify_capture_frame_state(observation)) << "\""
+              << ",\"receiveAttempts\":" << observation.receive_attempts
+              << ",\"receiveSuccesses\":" << observation.receive_successes
+              << ",\"firstFrame\":" << observation.first_sender_frame
+              << ",\"lastReceivedFrame\":" << observation.last_received_frame
+              << ",\"frameStats\":{\"samples\":" << stats.samples
+              << ",\"mean\":" << stats.mean
+              << ",\"stddev\":" << stats.stddev
+              << ",\"nearWhiteRatio\":" << stats.near_white_ratio
+              << ",\"nearBlackRatio\":" << stats.near_black_ratio
+              << ",\"transparentRatio\":" << stats.transparent_ratio << "}"
+              << ",\"frameStatsText\":\"" << json_escape(format_frame_stats(stats)) << "\"";
+  }
+  if (!captured_at.empty()) {
+    std::cout << ",\"capturedAt\":\"" << json_escape(captured_at) << "\"";
+  }
+  if (!output_path.empty()) {
+    std::cout << ",\"outputPath\":\"" << json_escape(output_path) << "\"";
+  }
+  std::cout << "}\n" << std::flush;
+}
+
+int capture_session(SPOUTHANDLE spout, const Options &options) {
+  DebugRecorder debug;
+  std::string debug_error;
+  debug.start(options, &debug_error);
+  if (!debug_error.empty()) {
+    print_error("debug_record_error", "Spout debug録画の準備に失敗しました: " + debug_error);
+    std::cout << std::flush;
+    return 6;
+  }
+
+  const auto sender_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(options.timeout_ms);
+  SenderSelection selection = wait_for_sender(spout, options.sender, sender_deadline);
+  if (selection.name.empty()) {
+    print_error(selection.code.empty() ? "sender_not_selected" : selection.code,
+                selection.message, selection.senders);
+    std::cout << std::flush;
+    return 2;
+  }
+
+  std::error_code create_error;
+  std::filesystem::create_directories(options.output_dir, create_error);
+  if (create_error) {
+    print_error("output_directory_error", "出力フォルダを作成できません: " + create_error.message());
+    std::cout << std::flush;
+    return 4;
+  }
+
+  spout->SetReceiverName(selection.name.c_str());
+  std::cout << "{\"ok\":true,\"event\":\"ready\",\"senderName\":\""
+            << json_escape(selection.name) << "\"}\n" << std::flush;
+
+  std::vector<CaptureSessionFrame> frames;
+  size_t session_rgba_bytes = 0;
+  int request_index = 0;
+  // Both OpenGL PBO and DirectX CPU staging now have one frame of latency.
+  spout->SetBuffers(2);
+  std::string command;
+  while (std::getline(std::cin, command)) {
+    if (!command.empty() && command.back() == '\r') {
+      command.pop_back();
+    }
+    const bool warmup = command == "warmup";
+    if (warmup || command == "capture") {
+      if (!warmup) {
+        request_index++;
+      }
+      const std::string response_event = warmup ? "warmed" : "captured";
+      spout_capture::CaptureFreshnessGate freshness;
+      CaptureSessionFrame frame;
+      frame.index = warmup ? 0 : request_index;
+      bool warmed_dark = false;
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(options.timeout_ms);
+      HANDLE handle = nullptr;
+      DWORD format = 0;
+      std::string capture_error_code;
+      std::string capture_error_message;
+      while (std::chrono::steady_clock::now() < deadline) {
+        if (!spout->GetSenderInfo(selection.name.c_str(), frame.width, frame.height, handle, format) ||
+            frame.width == 0 || frame.height == 0) {
+          freshness = {};
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          continue;
+        }
+
+        [[maybe_unused]] size_t pixel_count = 0;
+        size_t rgba_bytes = 0;
+        std::string dimension_error;
+        if (!validate_sender_dimensions(frame.width, frame.height, &pixel_count, &rgba_bytes, &dimension_error)) {
+          capture_error_code = "sender_dimension_error";
+          capture_error_message = dimension_error;
+          frame.pixels.clear();
+          break;
+        }
+
+        if (frame.pixels.size() != rgba_bytes) {
+          frame.pixels.assign(rgba_bytes, 0);
+        }
+        // ReceiveImage can return connected=true without copying pixels.
+        std::fill(frame.pixels.begin(), frame.pixels.end(), 0);
+        frame.observation.receive_attempts++;
+        if (spout->ReceiveImage(frame.pixels.data(), GL_RGBA, false, 0)) {
+          if (spout->IsUpdated() || !receiver_matches(spout, selection.name)) {
+            freshness = {};
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+          }
+          const int64_t current_frame = spout->GetSenderFrame();
+          if (frame.observation.first_sender_frame < 0) {
+            frame.observation.first_sender_frame = current_frame;
+          } else if (current_frame != frame.observation.last_sender_frame) {
+            frame.observation.saw_frame_advance = true;
+          }
+          frame.observation.last_sender_frame = current_frame;
+
+          frame.observation.saw_receive_success = true;
+          frame.observation.receive_successes++;
+          frame.observation.last_received_frame = current_frame;
+          frame.stats = analyze_rgba_frame(frame.pixels, frame.width, frame.height);
+          frame.observation.last_stats = frame.stats;
+          debug.dump_frame(frame.pixels, frame.width, frame.height, current_frame, frame.stats);
+          const bool blank = is_blank_frame(frame.stats);
+          const bool dark_preview = warmup && blank && spout_capture::is_dark_warmup(frame.stats);
+          if ((!blank || dark_preview) && freshness.accept(current_frame, spout->IsFrameNew())) {
+            warmed_dark = dark_preview;
+            frame.observation.saw_non_blank_frame = !blank;
+            if (!warmup) {
+              force_opaque_alpha(frame.pixels);
+            }
+            frame.captured_at = timestamp_utc();
+            break;
+          }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+
+      if (!frame.observation.saw_non_blank_frame && !warmed_dark) {
+        if (capture_error_code.empty()) {
+          const CaptureFrameState state = classify_capture_frame_state(frame.observation);
+          capture_error_code = capture_frame_state_code(state);
+          capture_error_message = capture_frame_state_message(state);
+        }
+        write_capture_session_response(false, response_event, frame.index,
+                                       capture_error_code, capture_error_message,
+                                       selection.name, frame.width, frame.height, frame.observation,
+                                       frame.stats, {}, {});
+        continue;
+      }
+      debug.log_event(std::string(warmup ? "warmup" : "capture") +
+                      " freshness boundary=" + std::to_string(freshness.boundary) +
+                      " accepted_update=" + std::to_string(frame.observation.last_sender_frame));
+      if (warmup) {
+        write_capture_session_response(true, "warmed", 0, {}, {}, selection.name,
+                                       frame.width, frame.height, frame.observation, frame.stats,
+                                       frame.captured_at, {});
+        continue;
+      }
+      if (frame.pixels.size() > kMaxCaptureSessionRgbaBytes - session_rgba_bytes) {
+        write_capture_session_response(false, "captured", frame.index, "session_memory_limit",
+                                       "Spout sessionの一時フレーム容量が上限を超えました。構図数または解像度を減らしてください。",
+                                       selection.name, frame.width, frame.height, frame.observation,
+                                       frame.stats, {}, {});
+        continue;
+      }
+      session_rgba_bytes += frame.pixels.size();
+      frames.push_back(std::move(frame));
+      const CaptureSessionFrame &stored = frames.back();
+      write_capture_session_response(true, "captured", stored.index, {}, {}, selection.name,
+                                     stored.width, stored.height, stored.observation, stored.stats,
+                                     stored.captured_at, {});
+      continue;
+    }
+
+    if (command == "finish") {
+      bool write_success = true;
+      for (const auto &frame : frames) {
+        std::ostringstream filename;
+        filename << "frame-" << std::setfill('0') << std::setw(4) << frame.index << ".png";
+        const std::filesystem::path output_path = options.output_dir / filename.str();
+        std::string write_error;
+        if (!write_png_wic(output_path, frame.width, frame.height, frame.pixels, &write_error)) {
+          write_success = false;
+          write_capture_session_response(false, "written", frame.index, "png_write_error", write_error,
+                                         selection.name, frame.width, frame.height, frame.observation,
+                                         frame.stats, frame.captured_at, {});
+          continue;
+        }
+        write_capture_session_response(true, "written", frame.index, {}, {}, selection.name,
+                                       frame.width, frame.height, frame.observation, frame.stats,
+                                       frame.captured_at, output_path.u8string());
+      }
+      std::cout << "{\"ok\":" << (write_success ? "true" : "false")
+                << ",\"event\":\"complete\",\"count\":" << frames.size()
+                << ",\"requested\":" << request_index << "}\n" << std::flush;
+      return write_success ? 0 : 5;
+    }
+
+    std::cout << "{\"ok\":false,\"event\":\"command\",\"code\":\"invalid_command\",\"message\":\"warmup、captureまたはfinishを指定してください。\"}\n" << std::flush;
+  }
+
+  print_error("session_input_closed", "finish前にSpout sessionの入力が閉じられました。");
+  std::cout << std::flush;
+  return 7;
+}
+
+// One persistent helper per source. The Go host requests all sources in parallel.
+// Binary pipes carry little-endian dimensions, receive time (Unix ms), and RGBA.
+// A Clip-managed fixed Dolly may request a 0 x 0 header for sustained
+// opaque black, with NO pixels. All other callers keep the normal timeout.
+int collage_pipe(SPOUTHANDLE spout, bool output) {
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+  spout->DisableSpoutLog();
+  if (!spout->CreateOpenGL()) return 2;
+  std::vector<unsigned char> pixels;
+  unsigned int width = 0, height = 0;
+  size_t count = 0, bytes = 0;
+  std::string error;
+  if (output) {
+    spout->SetSenderName(kCollageOutput);
+    while (std::cin.read(reinterpret_cast<char*>(&width), 4) &&
+           std::cin.read(reinterpret_cast<char*>(&height), 4)) {
+      if (!validate_sender_dimensions(width, height, &count, &bytes, &error)) return 3;
+      pixels.resize(bytes);
+      if (!std::cin.read(reinterpret_cast<char*>(pixels.data()), bytes) ||
+          !spout->SendImage(pixels.data(), width, height, GL_RGBA, false)) return 4;
+      std::cout.put('K').flush();
+    }
+    spout->ReleaseSender();
+  } else {
+    std::string name;
+    if (!std::getline(std::cin, name) || name.empty() ||
+        lower_copy(name).find(lower_copy(kCollageOutput)) == 0) return 3;
+    spout->SetReceiverName(name.c_str());
+    // With two buffers the first pixel copy can still belong to the last
+    // request, even after the caller waited for a different view to settle.
+    spout->SetBuffers(2);
+    char report_option[2] = {};
+    const bool report_black = GetEnvironmentVariableA("CLIPFORVRCHAT_DOLLY_REPORT_BLACK",
+        report_option, 2) == 1 && report_option[0] == '1';
+    while (std::cin.get() == 'F') {
+      spout_capture::CaptureFreshnessGate freshness;
+      spout_capture::CollageDarkGate dark;
+      const auto started = std::chrono::steady_clock::now();
+      const auto deadline = started + std::chrono::seconds(3);
+      for (;;) {
+        if (std::chrono::steady_clock::now() >= deadline) return 5;
+        HANDLE handle = nullptr;
+        DWORD format = 0;
+        // Dolly can register additional senders several frames after Play.
+        // Wait for this exact name within the frame deadline, without
+        // enumerating other applications or falling back to the active feed.
+        if (!spout->GetSenderInfo(name.c_str(), width, height, handle, format)) {
+          freshness = {};
+          dark = {};
+          std::this_thread::sleep_for(std::chrono::milliseconds(40));
+          continue;
+        }
+        if (!validate_sender_dimensions(width, height, &count, &bytes, &error)) return 3;
+        pixels.assign(bytes, 0);
+        if (spout->ReceiveImage(pixels.data(), GL_RGBA, false, 0)) {
+          if (spout->IsUpdated()) {
+            freshness = {};
+            dark = {};
+            continue;
+          }
+          if (!receiver_matches(spout, name)) return 3;
+          const long frame = spout->GetSenderFrame();
+          const auto stats = analyze_rgba_frame(pixels, width, height);
+          const bool is_new = spout->IsFrameNew();
+          const bool blocked = report_black && dark.observe(stats, frame, is_new,
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - started).count());
+          if (blocked || (!is_blank_frame(stats) && freshness.accept(frame, is_new))) {
+            const int64_t received = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            if (blocked) {
+              const uint32_t empty = 0;
+              std::cout.write(reinterpret_cast<const char*>(&empty), 4)
+                       .write(reinterpret_cast<const char*>(&empty), 4)
+                       .write(reinterpret_cast<const char*>(&received), 8).flush();
+              break;
+            }
+            std::cout.write(reinterpret_cast<const char*>(&width), 4)
+                     .write(reinterpret_cast<const char*>(&height), 4)
+                     .write(reinterpret_cast<const char*>(&received), 8)
+                     .write(reinterpret_cast<const char*>(pixels.data()), bytes).flush();
+            break;
+          }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+    }
+    spout->ReleaseReceiver();
+  }
+  spout->CloseOpenGL();
+  return 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+  if (argc == 2 && (std::string(argv[1]) == "--collage-in" || std::string(argv[1]) == "--collage-out")) {
+    SPOUTHANDLE spout = GetSpout();
+    if (!spout) return 1;
+    const int result = collage_pipe(spout, std::string(argv[1]) == "--collage-out");
+    spout->Release();
+    return result;
+  }
   Options options;
   std::string parse_error;
   if (!parse_args(argc, argv, &options, &parse_error)) {
@@ -1173,6 +1571,8 @@ int main(int argc, char **argv) {
     rc = list_senders(spout);
   } else if (options.diagnose) {
     rc = diagnose(spout, options);
+  } else if (options.capture_session) {
+    rc = capture_session(spout, options);
   } else {
     rc = capture(spout, options);
   }

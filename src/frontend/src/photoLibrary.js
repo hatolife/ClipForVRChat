@@ -126,3 +126,7 @@ export function pendingResults(results, processing = false) {
     .map((item, index) => ({ ...item, key: `result-${index}` }))
     .filter((item) => item.processing || item.error || (processing && !item.historyId))
 }
+
+export function canDeleteHistoryLocal(item) {
+  return !!(item && !item.pinned && item.outputPath && !item.localDeleted && !item.localReadOnly && item.localExists)
+}

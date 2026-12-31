@@ -1,10 +1,14 @@
 package appcore
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,6 +212,199 @@ func TestSpoutCaptureArgsDebugRecording(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args = %v, want %q", args, want)
 		}
+	}
+}
+
+func TestSpoutCaptureSessionArgs(t *testing.T) {
+	args := spoutCaptureSessionArgs(AutoCaptureStreamConfig{
+		SpoutAutoSelect:         false,
+		SpoutSenderName:         "VRChat Stream Camera",
+		DebugFrameCount:         999,
+		DebugRecordingDirectory: filepath.Join("out", "debug"),
+	}, filepath.Join("out", "session"), 100*time.Millisecond)
+	joined := strings.Join(args, "\n")
+	for _, want := range []string{
+		"--capture-session",
+		"--output-dir",
+		filepath.Join("out", "session"),
+		"--timeout-ms",
+		"100",
+		"--sender",
+		"VRChat Stream Camera",
+		"--debug-dir",
+		filepath.Join("out", "debug"),
+		"--debug-frames",
+		"120",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("args = %v, want %q", args, want)
+		}
+	}
+}
+
+func TestScanSpoutCaptureSessionResponses(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	responses := scanSpoutCaptureSessionResponses(ctx, strings.NewReader("{\"ok\":true,\"event\":\"captured\",\"index\":2,\"frame\":42}\n"))
+	read := <-responses
+	if read.err != nil {
+		t.Fatal(read.err)
+	}
+	if read.response.Event != "captured" || read.response.Index != 2 || read.response.Frame != 42 {
+		t.Fatalf("response = %+v", read.response)
+	}
+}
+
+func TestSpoutCaptureSessionCaptureAndFinishProtocol(t *testing.T) {
+	responses := make(chan spoutCaptureSessionRead, 3)
+	responses <- spoutCaptureSessionRead{response: spoutCaptureSessionResponse{
+		SpoutCaptureResult: SpoutCaptureResult{OK: true, SenderName: "VRChat Stream Camera", Frame: 41},
+		Event:              "captured",
+		Index:              1,
+	}}
+	responses <- spoutCaptureSessionRead{response: spoutCaptureSessionResponse{
+		SpoutCaptureResult: SpoutCaptureResult{OK: true, OutputPath: "frame-0001.png"},
+		Event:              "written",
+		Index:              1,
+	}}
+	responses <- spoutCaptureSessionRead{response: spoutCaptureSessionResponse{
+		SpoutCaptureResult: SpoutCaptureResult{OK: true},
+		Event:              "complete",
+		Count:              1,
+		Requested:          1,
+	}}
+	close(responses)
+
+	var commands bytes.Buffer
+	session := &spoutCaptureSession{
+		ctx:       context.Background(),
+		stdin:     nopWriteCloser{Writer: &commands},
+		responses: responses,
+		outputDir: t.TempDir(),
+	}
+	captured, err := session.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Index != 1 || captured.Frame != 41 {
+		t.Fatalf("captured = %+v", captured)
+	}
+	written, err := session.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := written[1].OutputPath; got != "frame-0001.png" {
+		t.Fatalf("written[1].OutputPath = %q", got)
+	}
+	if got := commands.String(); got != "capture\nfinish\n" {
+		t.Fatalf("commands = %q", got)
+	}
+}
+
+func TestSpoutCaptureSessionRejectedCaptureCanContinue(t *testing.T) {
+	responses := make(chan spoutCaptureSessionRead, 2)
+	responses <- spoutCaptureSessionRead{response: spoutCaptureSessionResponse{
+		SpoutCaptureResult: SpoutCaptureResult{OK: false, Code: "capture_no_new_frame", Message: "no frame"},
+		Event:              "captured",
+		Index:              1,
+	}}
+	responses <- spoutCaptureSessionRead{response: spoutCaptureSessionResponse{
+		SpoutCaptureResult: SpoutCaptureResult{OK: true, Frame: 42},
+		Event:              "captured",
+		Index:              2,
+	}}
+	close(responses)
+
+	var commands bytes.Buffer
+	session := &spoutCaptureSession{
+		ctx:       context.Background(),
+		stdin:     nopWriteCloser{Writer: &commands},
+		responses: responses,
+	}
+	first, err := session.Capture()
+	if err == nil || first.Index != 1 {
+		t.Fatalf("first = %+v, err = %v", first, err)
+	}
+	second, err := session.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Index != 2 || second.Frame != 42 {
+		t.Fatalf("second = %+v", second)
+	}
+	if session.finished {
+		t.Fatal("helper-level capture rejection must not finish the session")
+	}
+}
+
+func TestInstallSpoutSessionFrame(t *testing.T) {
+	sessionDir := t.TempDir()
+	source := filepath.Join(sessionDir, "frame-0001.png")
+	writeVariedPNG(t, source)
+	destination := filepath.Join(t.TempDir(), "capture.png")
+
+	result, err := installSpoutSessionFrame(sessionDir, 1, SpoutCaptureResult{
+		OK:         true,
+		OutputPath: source,
+	}, destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OutputPath != destination {
+		t.Fatalf("OutputPath = %q, want %q", result.OutputPath, destination)
+	}
+	if _, err := os.Stat(destination); err != nil {
+		t.Fatalf("destination: %v", err)
+	}
+	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source should be moved, err = %v", err)
+	}
+}
+
+func TestInstallSpoutSessionFrameRejectsUnexpectedReportedPath(t *testing.T) {
+	sessionDir := t.TempDir()
+	source := filepath.Join(sessionDir, "frame-0001.png")
+	writeVariedPNG(t, source)
+	destination := filepath.Join(t.TempDir(), "capture.png")
+
+	_, err := installSpoutSessionFrame(sessionDir, 1, SpoutCaptureResult{
+		OK:         true,
+		OutputPath: filepath.Join(t.TempDir(), "frame-0001.png"),
+	}, destination)
+	if err == nil || !strings.Contains(err.Error(), "予期しない出力パス") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(source); err != nil {
+		t.Fatalf("source must remain after rejection: %v", err)
+	}
+}
+
+type nopWriteCloser struct {
+	io.Writer
+}
+
+func (nopWriteCloser) Close() error {
+	return nil
+}
+
+func writeVariedPNG(t *testing.T, path string) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x * 8), G: uint8(y * 8), B: uint8((x + y) * 4), A: 255})
+		}
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

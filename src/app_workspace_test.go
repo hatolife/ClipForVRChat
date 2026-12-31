@@ -177,10 +177,22 @@ func TestDiagnosticHistoryOmitsUserNames(t *testing.T) {
 }
 
 func TestMiniWindowOffsetUsesPhysicalPixels(t *testing.T) {
-	if got := miniWindowOffset(2880, 1920, 400); got != 2280 {
+	if got := miniWindowOffset(2880, 1920, 0, 400); got != 2280 {
 		t.Fatalf("offset = %d", got)
 	}
-	if got := miniWindowOffset(0, 300, 400); got != 0 {
+	if got := miniWindowOffset(0, 300, 0, 400); got != 0 {
 		t.Fatalf("offset = %d", got)
+	}
+}
+
+func TestMiniWindowFitsWorkArea(t *testing.T) {
+	if got := miniWindowOffset(3840, 3840, 3778, 344+24); got != 3410 {
+		t.Fatalf("side taskbar: x=%d", got)
+	}
+	if got := miniWindowOffset(2880, 1920, 2790, 400); got != 2190 {
+		t.Fatalf("150%% scale: x=%d", got)
+	}
+	if got := miniWindowOffset(600, 600, 380, 430); got != 0 {
+		t.Fatalf("small work area: y=%d", got)
 	}
 }

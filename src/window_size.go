@@ -23,10 +23,20 @@ func initialWindowSize(screenWidth, screenHeight int) (int, int) {
 	return width, height
 }
 
-// miniWindowOffset は画面の右下から指定した余白を引いた位置を、画面の拡大率を考慮した物理ピクセルで返す。
-func miniWindowOffset(physical, logical, inset int) int {
+func scaledWindowPixels(physical, logical, value int) int {
 	if physical <= 0 || logical <= 0 {
-		return max(0, logical-inset)
+		return value
 	}
-	return max(0, physical-inset*physical/logical)
+	return value * physical / logical
+}
+
+// 作業領域は物理ピクセルで届く。余白とウィンドウの寸法だけを拡大率に合わせる。
+func miniWindowOffset(physical, logical, workArea, inset int) int {
+	if workArea <= 0 {
+		workArea = physical
+		if workArea <= 0 || logical <= 0 {
+			workArea = logical
+		}
+	}
+	return max(0, workArea-scaledWindowPixels(physical, logical, inset))
 }

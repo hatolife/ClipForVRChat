@@ -25,7 +25,11 @@ export const AutomationPanel = {
     enabled(source) { return sourceEnabled(this.config, source.id) },
     detail(source) {
       if (source.id === 'manual') return 'ドロップ、クリップボード'
-      if (source.id === 'autoCapture') return `${intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)}、${this.app.enabledAutoCaptureViewCount}構図`
+      if (source.id === 'autoCapture') {
+        const interval = intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)
+        const count = this.app.enabledAutoCaptureViewCount
+        return interval + '、' + (this.app.scheduledViews.length ? '合成（' + count + '構図）' : count + '構図')
+      }
       const folder = String(valueAt(this.config, source.directoryPath) || '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')
       return folder ? `${folder} を見張る` : '見張るフォルダが未設定です'
     },

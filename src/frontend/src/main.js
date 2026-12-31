@@ -1,5 +1,6 @@
 import { createApp } from 'vue/dist/vue.esm-bundler.js'
 import './style.css'
+import './collage.css'
 import { resumeAfterAutoPostConfirmation } from './settingsConfirmationFlow.js'
 import { modeAfterAutoCaptureResult } from './autoCaptureUiFlow.js'
 import { autoCaptureSettingsCategory, settingsNavigation } from './settingsNavigation.js'
@@ -13,7 +14,9 @@ import { CaptureProgress } from './captureProgress.js'
 import { ConnectionScreen } from './connectionScreen.js'
 import { AppIcon } from './icons.js'
 import { MiniWindow } from './miniWindow.js'
+import { MultiCameraScreen } from './collageEditor.js'
 import { PhotoScreen } from './photoScreen.js'
+import { canDeleteHistoryLocal } from './photoLibrary.js'
 import { newAutoCaptureView, oscForwardTargetIsSelf, uniqueAutoCaptureViewId, withAutoCaptureDefaults, withCameraViewDefaults } from './autoCaptureSettings.js'
 import { formatOSCLogLine, normalizeAvatarOSCBasisStatus, oscLogDirectionLabel } from './oscText.js'
 import { autoProcessingWatchDirectoryWarning, isTrustedDiscordImageURL, maskWebhook } from './postingSafety.js'
@@ -175,7 +178,7 @@ const vueApp = createApp({
       return withCameraViewDefaults(this.autoCaptureSettings.views || [])
     },
     enabledAutoCaptureViewCount() {
-      return this.autoCaptureViews.filter((view) => view.enabled).length
+      return this.scheduledViews.length || this.autoCaptureViews.filter((view) => view.enabled).length
     },
     settingsTabLabel() {
       return this.settingsTabs.find((tab) => tab.id === this.settingsTab)?.label || '設定'
@@ -187,6 +190,7 @@ const vueApp = createApp({
       return [
         { id: 'main', label: '写真', title: '処理した画像と撮った写真を見る' },
         { id: 'camera', label: 'カメラ', title: '構図を決めて自動で撮影する' },
+        { id: 'multiCamera', label: 'マルチカメラ', title: '複数の構図や写真を1枚にまとめる' },
         { id: 'automation', label: '自動化', title: '届いた画像をどう扱うか決める' }
       ]
     },
@@ -328,7 +332,7 @@ const vueApp = createApp({
     },
     showDropOverlay(event) {
       event.preventDefault()
-      this.dragging = true
+      this.dragging = !this.$refs.multiCamera
     },
     handleWindowDrop(event) {
       event.preventDefault()
@@ -421,7 +425,7 @@ const vueApp = createApp({
         }
         return
       }
-      if (['help', 'about', 'camera', 'automation', 'connection'].includes(action)) {
+      if (['help', 'about', 'camera', 'multiCamera', 'automation', 'connection'].includes(action)) {
         this.setView(action, 'after_settings')
       } else if (action === 'drop') {
         const paths = [...this.pendingDropPaths]
@@ -516,9 +520,14 @@ const vueApp = createApp({
         this.error = String(err)
       }
     },
-    async navigateTo(target) {
+    async navigateTo(target, request = null) {
       this.logUserAction('button_click', `navigate_${target}`)
-      if (this.screen === target) return
+      if (this.screen === target || this.multiCameraBusy) return
+      if (target === 'multiCamera' && !this.isSettings) {
+        const from = this.screen
+        if (this.processing || !(await this.flushConfig()) || this.screen !== from) return
+        this.multiCameraRequest = request
+      }
       this.error = ''
       if (target === 'settings') {
         await this.openSettings()
@@ -728,6 +737,10 @@ const vueApp = createApp({
       return `${actions.join('、')}を行いました。`
     },
     async handleDrop(paths, skipSettingsGuard = false) {
+      if (this.$refs.multiCamera) {
+        this.$refs.multiCamera.dropFiles(paths || [])
+        return
+      }
       this.error = ''
       this.saved = false
       this.logUserAction('input', `drop count=${(paths || []).length}`)
@@ -774,6 +787,7 @@ const vueApp = createApp({
       }
     },
     async processClipboard() {
+      if (this.multiCameraBusy) return
       this.error = ''
       this.logUserAction('button_click', 'process_clipboard')
       if (this.isSettings && !(await this.leaveSettings('home'))) return
@@ -844,9 +858,7 @@ const vueApp = createApp({
     canDeleteHistoryDiscord(item) {
       return !!(item && !item.pinned && !item.discordDeleted && this.hasHistoryDiscordRecord(item) && item.discordMessageId && item.discordWebhookId)
     },
-    canDeleteHistoryLocal(item) {
-      return !!(item && !item.pinned && item.outputPath && !item.localDeleted && item.localExists)
-    },
+    canDeleteHistoryLocal,
     async copy(url) {
       if (!url) return
       this.logUserAction('button_click', 'copy_text')
@@ -1412,19 +1424,19 @@ const vueApp = createApp({
       <header class="topbar">
         <h1>{{ info.name }}</h1>
         <nav class="modes" aria-label="画面">
-          <button v-for="mode in modes" :key="mode.id" type="button" :class="{ active: screen === mode.id }" :aria-current="screen === mode.id ? 'page' : null" :title="mode.title" @click="navigateTo(mode.id)">{{ mode.label }}</button>
+          <button v-for="mode in modes" :key="mode.id" type="button" :class="{ active: screen === mode.id }" :aria-current="screen === mode.id ? 'page' : null" :title="mode.title" :disabled="multiCameraBusy || (processing && mode.id === 'multiCamera')" @click="navigateTo(mode.id)">{{ mode.label }}</button>
         </nav>
-        <button type="button" class="connection-state" :class="{ active: screen === 'connection' }" :aria-current="screen === 'connection' ? 'page' : null" :title="advice.title + '。接続画面を開く'" @click="navigateTo('connection')"><i class="dot" :class="advice.level"></i><span>{{ advice.label }}</span></button>
-        <button type="button" class="secondary clipboard-button" @click="processClipboard" :disabled="processing" title="クリップボードの画像を処理する">クリップボードから追加</button>
-        <button type="button" class="plain-icon" title="小さな窓に切り替える" aria-label="小さな窓に切り替える" @click="setMini(true)" :disabled="isSettings"><app-icon name="mini" /></button>
-        <button type="button" class="plain-icon" :class="{ active: ['settings', 'help', 'about', 'licenses'].includes(screen) }" title="設定、使い方、情報" aria-label="設定、使い方、情報" @click="navigateTo('settings')"><app-icon name="settings" /></button>
+        <button type="button" class="connection-state" :disabled="multiCameraBusy" :class="{ active: screen === 'connection' }" :aria-current="screen === 'connection' ? 'page' : null" :title="advice.title + '。接続画面を開く'" @click="navigateTo('connection')"><i class="dot" :class="advice.level"></i><span>{{ advice.label }}</span></button>
+        <button type="button" class="secondary clipboard-button" @click="processClipboard" :disabled="processing || multiCameraBusy" title="クリップボードの画像を処理する">クリップボードから追加</button>
+        <button type="button" class="plain-icon" title="小さな窓に切り替える" aria-label="小さな窓に切り替える" @click="setMini(true)" :disabled="isSettings || multiCameraBusy"><app-icon name="mini" /></button>
+        <button type="button" class="plain-icon" :class="{ active: ['settings', 'help', 'about', 'licenses'].includes(screen) }" title="設定、使い方、情報" aria-label="設定、使い方、情報" :disabled="multiCameraBusy" @click="navigateTo('settings')"><app-icon name="settings" /></button>
       </header>
 
       <div v-if="shouldShowUpdateBanner || shouldShowDiscordWebhookWarning" class="banner-stack">
         <div v-if="shouldShowDiscordWebhookWarning" class="update-banner warning-banner">
           <span>{{ webhookMissingSources.map((source) => source.label).join('、') }}をDiscordへ投稿する設定ですが、投稿先がありません。</span>
           <div class="update-actions">
-            <button @click="openDiscordWebhookSettings" title="Discord投稿設定を開く">設定する</button>
+            <button @click="openDiscordWebhookSettings" :disabled="multiCameraBusy" title="Discord投稿設定を開く">設定する</button>
           </div>
         </div>
         <div v-if="shouldShowUpdateBanner" class="update-banner">
@@ -1442,6 +1454,7 @@ const vueApp = createApp({
 
       <photo-screen v-if="screen === 'main'" />
       <camera-screen v-else-if="screen === 'camera' && state.config" />
+      <multi-camera-screen v-else-if="screen === 'multiCamera' && state.config" ref="multiCamera" />
       <section v-else-if="screen === 'automation' && state.config" class="automation-screen"><automation-panel /></section>
       <connection-screen v-else-if="screen === 'connection' && state.config" />
       <div v-else class="reference">
@@ -1477,6 +1490,11 @@ const vueApp = createApp({
                 <p>フォールバックモードでは、VRChat内であらかじめ配置したローカルアンカーCameraを使って撮影できます。AvatarBeaconを使えない場合でも撮影できますが、ClipForVRChatはカメラ移動を送信しません。構図ごとの位置、拡大率、表示対象などは使われず、VRChat内で配置済みのカメラ状態をそのまま使います。</p>
               </li>
               <li>
+                <strong>複数の構図や写真を1枚にまとめる</strong>
+                <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。「定期撮影に適用」で同じ配置を繰り返し使えます。</p>
+                <p>手元の写真は「画像」に切り替えてドロップするか、「写真」で選んで「マルチカメラで合成」を押します。枠ごとに位置と拡大率を調整し、「合成して出力」を押してください。</p>
+              </li>
+              <li>
                 <strong>写真や接続を確認する</strong>
                 <p>「写真」で処理した画像を探して整理できます。Discordに投稿した画像も削除できます。右上の接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
               </li>
@@ -1485,7 +1503,7 @@ const vueApp = createApp({
 
           <section class="help-section">
             <h3>1. 画像縮小</h3>
-            <p>まずは、処理したい画像ファイルをこのウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、右上の「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
+            <p>「写真」で処理したい画像ファイルをウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、右上の「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
             <p>既定では、大きい画像は最大2048x2048に収まるよう縮小されます。それ以下の場合は縮小しません。画像形式、品質、ファイル名の末尾などは「自動化」で変更できます。</p>
           </section>
 
@@ -2263,7 +2281,7 @@ const vueApp = createApp({
           <ul class="confirmation-list">
             <li v-for="item in postingConfirmation.items" :key="item.id">
               <strong>{{ item.label }}</strong>
-              <span>{{ item.started ? 'これから届く画像を投稿します。' : '投稿先または見張るフォルダが変わります。' }}</span>
+              <span>{{ item.detail || (item.started ? 'これから届く画像を投稿します。' : '投稿先または見張るフォルダが変わります。') }}</span>
               <span :class="{ warning: !item.target }">投稿先: {{ item.targetLabel }}</span>
               <span v-if="item.directory">見張るフォルダ: {{ item.directory }}</span>
               <span v-if="item.warning" class="warning">{{ item.warning }}</span>
@@ -2314,7 +2332,7 @@ const vueApp = createApp({
   `
 })
 
-for (const component of [AppIcon, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, PhotoScreen]) {
+for (const component of [AppIcon, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, MultiCameraScreen, PhotoScreen]) {
   vueApp.component(component.name, component)
 }
 

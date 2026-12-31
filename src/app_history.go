@@ -13,7 +13,7 @@ import (
 func (a *App) GetHistory() ([]appcore.HistoryEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, err := appcore.LoadHistoryWithManagedOutputDir(appcore.HistoryPath(a.configPath), filepath.Dir(a.configPath), managedOutputDir(a.configPath, a.state.Config))
+	history, err := a.state.Config.HistoryOutputs().Load(appcore.HistoryPath(a.configPath))
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +24,7 @@ func (a *App) GetHistory() ([]appcore.HistoryEntry, error) {
 func (a *App) MarkHistoryCleared(ids []string) ([]appcore.HistoryEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, err := appcore.MarkHistoryCleared(appcore.HistoryPath(a.configPath), ids)
+	history, err := a.state.Config.HistoryOutputs().MarkCleared(appcore.HistoryPath(a.configPath), ids)
 	if err != nil {
 		return history, err
 	}
@@ -35,7 +35,7 @@ func (a *App) MarkHistoryCleared(ids []string) ([]appcore.HistoryEntry, error) {
 func (a *App) SetHistoryPinned(id string, pinned bool) ([]appcore.HistoryEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, err := appcore.SetHistoryPinned(appcore.HistoryPath(a.configPath), id, pinned)
+	history, err := a.state.Config.HistoryOutputs().SetPinned(appcore.HistoryPath(a.configPath), id, pinned)
 	if err != nil {
 		return history, err
 	}
@@ -46,7 +46,7 @@ func (a *App) SetHistoryPinned(id string, pinned bool) ([]appcore.HistoryEntry, 
 func (a *App) DeleteDiscordHistoryEntries(ids []string) ([]appcore.HistoryEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, err := appcore.LoadHistory(appcore.HistoryPath(a.configPath))
+	history, err := a.state.Config.HistoryOutputs().Load(appcore.HistoryPath(a.configPath))
 	if err != nil {
 		return history, err
 	}
@@ -109,7 +109,7 @@ func discordWebhookTokenForHistoryEntry(cfg appcore.Config, webhookID string) st
 func (a *App) DeleteLocalHistoryFiles(ids []string) ([]appcore.HistoryEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, _, err := appcore.DeleteLocalHistoryFilesWithManagedOutputDir(appcore.HistoryPath(a.configPath), ids, managedOutputDir(a.configPath, a.state.Config))
+	history, _, err := a.state.Config.HistoryOutputs().DeleteLocalFiles(appcore.HistoryPath(a.configPath), ids)
 	if err != nil {
 		return history, err
 	}
@@ -120,7 +120,7 @@ func (a *App) DeleteLocalHistoryFiles(ids []string) ([]appcore.HistoryEntry, err
 func (a *App) DeleteHistoryEntries(ids []string) ([]appcore.HistoryEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	history, _, err := appcore.DeleteHistoryEntries(appcore.HistoryPath(a.configPath), ids)
+	history, _, err := a.state.Config.HistoryOutputs().DeleteEntries(appcore.HistoryPath(a.configPath), ids)
 	if err != nil {
 		return history, err
 	}
@@ -135,7 +135,7 @@ func (a *App) PurgeDeletedHistoryEntries() ([]appcore.HistoryEntry, error) {
 	if err != nil {
 		return a.state.History, err
 	}
-	history, _, err := appcore.PurgeDiscordDeletedHistory(appcore.HistoryPath(a.configPath), cfg.Output.DeleteOutputOnHistoryPurge)
+	history, _, err := a.state.Config.HistoryOutputs().PurgeDiscordDeleted(appcore.HistoryPath(a.configPath), cfg.Output.DeleteOutputOnHistoryPurge)
 	if err != nil {
 		return history, err
 	}
@@ -144,20 +144,9 @@ func (a *App) PurgeDeletedHistoryEntries() ([]appcore.HistoryEntry, error) {
 }
 
 func (a *App) refreshHistory() {
-	if history, err := appcore.LoadHistoryWithManagedOutputDir(appcore.HistoryPath(a.configPath), filepath.Dir(a.configPath), managedOutputDir(a.configPath, a.state.Config)); err == nil {
+	if history, err := a.state.Config.HistoryOutputs().Load(appcore.HistoryPath(a.configPath)); err == nil {
 		a.state.History = history
 	}
-}
-
-func managedOutputDir(configPath string, cfg appcore.Config) string {
-	outputDir := strings.TrimSpace(cfg.Image.OutputDirectory)
-	if outputDir == "" {
-		outputDir = "./output"
-	}
-	if filepath.IsAbs(outputDir) {
-		return outputDir
-	}
-	return filepath.Join(filepath.Dir(configPath), outputDir)
 }
 
 func (a *App) RevealFileInExplorer(path string) error {

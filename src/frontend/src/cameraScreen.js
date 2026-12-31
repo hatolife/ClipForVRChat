@@ -1,3 +1,4 @@
+import { cameraBasis, CameraFields, cameraPose } from './cameraFields.js'
 import { aimAtHead, horizontalFov, localToWorld, moveAround, normalizeAngle, round, worldToLocal, yawToward } from './cameraGeometry.js'
 import { intervalLabel } from './connectionAdvice.js'
 import { sortPhotos } from './photoLibrary.js'
@@ -6,6 +7,7 @@ const defaultViewIds = new Set(['front', 'back', 'diagonal'])
 
 export const CameraScreen = {
   name: 'CameraScreen',
+  components: { CameraFields },
   inject: ['app'],
   data() { return { selectedId: '', drag: null, intervalOpen: false, testing: false } },
   computed: {
@@ -13,13 +15,13 @@ export const CameraScreen = {
     view() { return this.views.find(({ id }) => id === this.selectedId) || this.views[0] || null },
     fallback() { return this.app.effectiveAutoCapturePreplacedLocalAnchor },
     schedule() { return this.app.autoCaptureSettings.schedule },
-    intervalText() { return `${intervalLabel(this.schedule.captureIntervalSec)}に${this.app.enabledAutoCaptureViewCount}構図` },
-    canReset() { return defaultViewIds.has(this.view?.id) },
-    basis() {
-      const beacon = this.app.connection?.beacon
-      if (this.app.autoCaptureSettings.playerLocal.basisSource === 'manual') return this.app.autoCaptureSettings.playerLocal.calibrated ? this.app.autoCaptureSettings.playerLocal.basisPose : null
-      return beacon?.fresh ? beacon.pose : null
+    intervalText() {
+      const count = this.app.scheduledViews.length
+      const target = count ? '合成（' + count + '構図）' : this.app.enabledAutoCaptureViewCount + '構図'
+      return intervalLabel(this.schedule.captureIntervalSec) + 'に' + target
     },
+    canReset() { return defaultViewIds.has(this.view?.id) },
+    ...cameraBasis,
     latestPhotos() {
       const latest = {}
       for (const item of sortPhotos(this.app.state.history)) {
@@ -51,27 +53,9 @@ export const CameraScreen = {
   unmounted() { this.endDrag() },
   methods: {
     round,
-    localPose(view) {
-      if (view.coordinateSpace !== 'world') return view.pose
-      return this.basis ? worldToLocal(this.basis, view.pose) : null
-    },
-    setLocalPose(view, pose) {
-      if (view.lookAtMe) pose = this.aimed(pose)
-      const next = view.coordinateSpace === 'world' ? localToWorld(this.basis, pose) : pose
-      for (const part of ['position', 'rotation']) {
-        for (const axis of ['x', 'y', 'z']) view.pose[part][axis] = round(next[part][axis])
-      }
-    },
-    // aimed は自分の方を向かせる構図の角度を、VRChatが合わせる向きにそろえる。
-    aimed(pose) {
-      const aim = aimAtHead(pose.position)
-      return { position: pose.position, rotation: { x: round(aim.x, 1), y: round(aim.y, 1), z: pose.rotation.z } }
-    },
-    toggleLookAtMe(view) {
-      view.lookAtMe = !view.lookAtMe
-      const pose = this.localPose(view)
-      if (pose) this.setLocalPose(view, this.aimed(pose))
-      this.commit()
+    ...cameraPose,
+    included(view) {
+      return this.app.scheduledViews.length ? this.app.scheduledViews.includes(view.id) : view.enabled
     },
     commit() { this.app.commitConfig() },
     toggle(view, key) {
@@ -81,14 +65,6 @@ export const CameraScreen = {
     clampNumber(view, key, min, max) {
       const value = Number(view[key])
       view[key] = Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min
-      this.commit()
-    },
-    commitPose(view) {
-      for (const part of ['position', 'rotation']) {
-        for (const axis of ['x', 'y', 'z']) view.pose[part][axis] = Number.isFinite(Number(view.pose[part][axis])) ? Number(view.pose[part][axis]) : 0
-      }
-      const pose = this.localPose(view)
-      if (view.lookAtMe && pose) this.setLocalPose(view, pose)
       this.commit()
     },
     cone(view) {
@@ -170,6 +146,10 @@ export const CameraScreen = {
       this.commit()
     },
     async remove(view) {
+      if (this.app.scheduledViews.includes(view.id)) {
+        this.app.showToast('定期撮影の合成で使っています。先に割り当てを変更してください。')
+        return
+      }
       if (!(await this.app.ask({ title: `構図「${view.name}」を削除しますか`, message: '撮った写真は消えません。', action: '構図を削除' }))) return
       const index = this.views.indexOf(view)
       this.app.deleteAutoCaptureView(view)
@@ -187,6 +167,10 @@ export const CameraScreen = {
       this.app.rememberAppliedConfig()
     },
     async resetAll() {
+      if (this.app.scheduledViews.some(id => !defaultViewIds.has(id))) {
+        this.app.showToast('定期撮影の合成で追加した構図を使っています。先に割り当てを変更してください。')
+        return
+      }
       if (!(await this.app.ask({ title: '最初の3構図に戻しますか', message: 'いまの構図はすべて消えます。撮った写真は消えません。', action: '3構図に戻す' }))) return
       await this.run(() => this.app.resetCameraViewsToDefaults())
     },
@@ -214,7 +198,8 @@ export const CameraScreen = {
   template: `
     <section class="camera">
       <aside class="shots" aria-label="構図の一覧">
-        <article v-for="item in views" :key="item.id" class="shot" :class="{ on: view && item.id === view.id, off: !item.enabled }">
+        <button v-if="app.scheduledViews.length" type="button" class="secondary" @click="app.showMultiCamera('順次撮影')" :disabled="testing">定期撮影の合成を編集</button>
+        <article v-for="item in views" :key="item.id" class="shot" :class="{ on: view && item.id === view.id, off: !included(item) }">
           <button type="button" class="shot-image" :aria-label="item.name + 'を編集'" :aria-pressed="Boolean(view && item.id === view.id)" @click="selectedId = item.id">
             <img v-if="latestPhotos[item.id] && app.photoSource(latestPhotos[item.id])" :src="app.photoSource(latestPhotos[item.id])" alt="" @error="app.photoFailed(latestPhotos[item.id])" />
             <camera-preview v-else :view="item" :pose="localPose(item)" />
@@ -222,7 +207,8 @@ export const CameraScreen = {
           </button>
           <div class="shot-name">
             <strong>{{ item.name || '名前なし' }}</strong>
-            <label class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
+            <span v-if="app.scheduledViews.length" class="subtle">{{ included(item) ? '合成に使用' : '対象外' }}</span>
+            <label v-else class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
           </div>
         </article>
         <button type="button" class="secondary" @click="addView">構図を追加</button>
@@ -268,21 +254,7 @@ export const CameraScreen = {
           <input v-model.lazy.trim="view.name" aria-label="構図の名前" placeholder="構図の名前" @change="commit" />
           <span class="subtle">{{ view.coordinateSpace === 'world' ? 'ワールドに固定' : '自分についてくる' }}</span>
         </div>
-        <fieldset :disabled="fallback">
-          <div class="number-row">
-            <label v-for="(label, axis) in { x: '左右 m', y: '高さ m', z: '前後 m' }" :key="axis"><small>{{ label }}</small><input type="number" step="0.05" v-model.lazy.number="view.pose.position[axis]" @change="commitPose(view)" /></label>
-          </div>
-          <div class="number-row">
-            <label v-for="(label, axis) in { x: '上下角 °', y: '向き °', z: '傾き °' }" :key="axis"><small>{{ label }}</small><input type="number" step="1" v-model.lazy.number="view.pose.rotation[axis]" :disabled="Boolean(view.lookAtMe) && axis !== 'z'" :title="view.lookAtMe && axis !== 'z' ? '自分の方を向かせる間は自動で決まります' : ''" @change="commitPose(view)" /></label>
-          </div>
-          <label class="check-line"><input type="checkbox" :checked="Boolean(view.lookAtMe)" @change="toggleLookAtMe(view)" />VRChatの機能で自分の方を向かせる</label>
-          <label class="slider"><span>拡大率</span><input type="number" min="20" max="150" step="1" aria-label="拡大率の数値" v-model.lazy.number="view.zoom" @change="clampNumber(view, 'zoom', 20, 150)" /><input type="range" min="20" max="150" step="1" v-model.number="view.zoom" @change="clampNumber(view, 'zoom', 20, 150)" /></label>
-          <label class="slider"><span>明るさ</span><input type="number" min="-10" max="10" step="0.1" aria-label="明るさの数値" v-model.lazy.number="view.exposure" @change="clampNumber(view, 'exposure', -10, 10)" /><input type="range" min="-10" max="10" step="0.1" v-model.number="view.exposure" @change="clampNumber(view, 'exposure', -10, 10)" /></label>
-          <div class="chip-group" role="group" aria-label="写すもの">
-            <span>写すもの</span>
-            <div><button v-for="(label, key) in { localPlayer: '自分', remotePlayer: '他の人', environment: 'ワールド' }" :key="key" type="button" class="chip" :class="{ on: view[key] }" :aria-pressed="Boolean(view[key])" @click="toggle(view, key)">{{ label }}</button></div>
-          </div>
-        </fieldset>
+        <camera-fields :view="view" :basis="basis" :disabled="fallback" @change="commit" />
         <div class="camera-actions">
           <button type="button" class="secondary" @click="run(app.saveCurrentCameraPoseToView)" :disabled="fallback">いまのカメラ位置を使う</button>
           <button type="button" class="secondary" @click="run(app.moveCameraToView)" :disabled="fallback">VRChatのカメラをここへ動かす</button>

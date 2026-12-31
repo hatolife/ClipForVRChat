@@ -7,7 +7,9 @@ import (
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
 )
 
-type userCameraOSCSample struct {
+// CameraSample はVRChatから受信した値と受信順をまとめる。
+type CameraSample struct {
+	Sequence uint64
 	appcore.UserCameraOSCSample
 	ReceivedAt time.Time
 }
@@ -37,10 +39,10 @@ func (l *Link) latestUserCameraStateLocked(cfg appcore.Config, now time.Time) ap
 	if freshness <= 0 {
 		freshness = 10 * time.Second
 	}
-	freshSample := func(address string) (userCameraOSCSample, bool) {
+	freshSample := func(address string) (CameraSample, bool) {
 		sample, ok := l.userCameraSamples[address]
 		if !ok || sample.ReceivedAt.IsZero() || now.Sub(sample.ReceivedAt) > freshness {
-			return userCameraOSCSample{}, false
+			return CameraSample{}, false
 		}
 		return sample, true
 	}

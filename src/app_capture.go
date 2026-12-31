@@ -29,6 +29,7 @@ func autoCaptureScheduleKey(cfg appcore.Config) string {
 
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
 func photoWatcherKey(cfg appcore.Config) string {
+	cfg.ScheduledCollage = nil
 	cfg.AutoCapture = appcore.AutoCaptureConfig{Output: cfg.AutoCapture.Output, Presence: cfg.AutoCapture.Presence}
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -60,12 +61,6 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 		)
 		return
 	}
-	enabledAutoCaptureViews := 0
-	for _, view := range cfg.AutoCapture.Views {
-		if view.Enabled {
-			enabledAutoCaptureViews++
-		}
-	}
 	appcore.AppendDiagnosticLog(
 		logPath,
 		"auto-watchers start: autoPhoto=%t screenshotAutoPost=%t autoCaptureSchedule=%t autoCapture_captureOnStart=%t autoCapture_interval_sec=%d autoCapture_initial_delay_sec=%d autoCapture_max_batches=%d autoCapture_mode=%q osc=%s:%d photo_dir=%q auto_capture_output_dir=%q auto_capture_views=%d/%d",
@@ -81,7 +76,7 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 		cfg.AutoCapture.OSC.SendPort,
 		cfg.AutoPhoto.PhotoDirectory,
 		cfg.AutoCapture.Output.Directory,
-		enabledAutoCaptureViews,
+		captureViewCount(cfg),
 		len(cfg.AutoCapture.Views),
 	)
 	ctx, cancel := context.WithCancel(a.ctx)
@@ -134,7 +129,7 @@ func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Confi
 				appcore.AppendDiagnosticLog(logPath, "auto-photo url copy failed: %v", err)
 			}
 			appcore.AnnotateResultsWithVRChatContext(cfg, results)
-			if history, err := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), results); err == nil {
+			if history, err := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), results); err == nil {
 				a.state.History = history
 			}
 			event.Result = results[0]
@@ -169,7 +164,35 @@ func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Confi
 	}
 }
 
+// Capture source, feedback and camera ownership are shared by the timer and a manual run.
+func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCaptureRunner {
+	return appcore.AutoCaptureRunner{
+		Config:                  cfg,
+		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
+		OnCameraReleased:        release,
+		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || a.collageParked.Load(),
+		CollageParkingPose:      a.collageParkingForBatch(cfg),
+		Feedback:                a.link.CameraFeedback(cfg),
+	}
+}
+
 func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
+	kind := cameraScheduled
+	if cfg.AutoCapture.Capture.Mode == "stream" {
+		kind = cameraScheduledStream
+	}
+	release, done, err := a.reserveCameraJob(ctx, kind)
+	if err != nil {
+		if ctx.Err() == nil {
+			a.mu.Lock()
+			a.state.Message = "今回の定期撮影を見送りました: " + err.Error()
+			a.mu.Unlock()
+			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "auto-capture scheduler skipped: camera busy err=%v", err)
+		}
+		return
+	}
+	defer done()
+	defer release()
 	logPath := appcore.DiagnosticLogPath(a.configPath)
 	a.setAutoCaptureProgress(ctx, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
 	a.mu.Lock()
@@ -177,7 +200,7 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 		cfg = *a.autoCaptureLiveConfig
 	}
 	cfg.DiagnosticLogPath = logPath
-	cfg, err := a.link.PrepareCapture(cfg)
+	cfg, err = a.link.PrepareCapture(cfg)
 	if err != nil {
 		a.mu.Unlock()
 		appcore.AppendDiagnosticLog(logPath, "auto-capture batch error: player_local basis resolve failed: %v", err)
@@ -193,17 +216,16 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 		defer a.photoSuppression.End()
 	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
-	runner := appcore.AutoCaptureRunner{
-		Config:                  cfg,
-		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
-		Handler: func(event appcore.AutoCaptureEvent) {
-			a.emit("auto-capture:result", event)
-		},
-	}
+	runner := a.captureRunner(cfg, release)
+	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
 	if suppressAutoPhoto {
 		runner.ReserveSourcePath = a.photoSuppression.Reserve
 	}
-	results, err := runner.RunOnce(ctx)
+	results, err := appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
+	release()
+	if ctx.Err() != nil && err != nil {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err != nil {
@@ -224,7 +246,7 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
-		if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
+		if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
 			a.state.History = history
 		}
 		a.state.Message = fmt.Sprintf("自動撮影で%d件撮影しました。", len(visible))
@@ -298,6 +320,26 @@ func (a *App) emitAutoCaptureStatusLocked() {
 	a.emit("auto-capture:status", a.autoCaptureStatusLocked())
 }
 
+// 同じ構図を複数の枠で使う場合も撮影は1回。合成中は通常のオン・オフに依存しない。
+func captureViewCount(cfg appcore.Config) int {
+	if layout := cfg.ScheduledCollage; layout != nil {
+		ids := make(map[string]struct{}, len(layout.Panels))
+		for _, panel := range layout.Panels {
+			if panel.View != "" {
+				ids[panel.View] = struct{}{}
+			}
+		}
+		return len(ids)
+	}
+	count := 0
+	for _, view := range cfg.AutoCapture.Views {
+		if view.Enabled {
+			count++
+		}
+	}
+	return count
+}
+
 func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 	schedule := a.state.Config.AutoCapture.Schedule
 	status := AutoCaptureStatus{Enabled: schedule.Enabled, Phase: a.autoCaptureProgress.Phase, IntervalSec: schedule.CaptureIntervalSec}
@@ -307,11 +349,7 @@ func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 	if !a.autoCaptureProgress.NextAt.IsZero() {
 		status.NextAt = a.autoCaptureProgress.NextAt.Format(time.RFC3339Nano)
 	}
-	for _, view := range a.state.Config.AutoCapture.Views {
-		if view.Enabled {
-			status.ViewCount++
-		}
-	}
+	status.ViewCount = captureViewCount(a.state.Config)
 	return status
 }
 

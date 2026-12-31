@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
@@ -49,7 +48,7 @@ func initialUIState(configPath string, args []string) (UIState, bool) {
 		return state, true
 	}
 	state.Config = cfg
-	if history, err := appcore.LoadHistoryWithManagedOutputDir(appcore.HistoryPath(configPath), filepath.Dir(configPath), managedOutputDir(configPath, cfg)); err == nil {
+	if history, err := cfg.HistoryOutputs().Load(appcore.HistoryPath(configPath)); err == nil {
 		state.History = history
 	}
 	if draft, ok, reason, diffPaths, err := loadSettingsDraftForConfig(configPath, cfg, configExists); err != nil {
@@ -89,7 +88,7 @@ func initialUIState(configPath string, args []string) (UIState, bool) {
 	}
 	copyErr := copySingleURLIfNeeded(cfg, results)
 	appcore.AnnotateResultsWithVRChatContext(cfg, results)
-	if history, err := appcore.AddResultsToHistory(appcore.HistoryPath(configPath), results); err == nil {
+	if history, err := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(configPath), results); err == nil {
 		state.History = history
 	}
 

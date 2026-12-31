@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstddef>
@@ -10,6 +11,60 @@
 #include <vector>
 
 namespace spout_capture {
+
+inline bool sender_matches_requested(const std::string &candidate, const std::string &requested) {
+  return candidate.size() == requested.size() &&
+         std::equal(candidate.begin(), candidate.end(), requested.begin(),
+                    [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+}
+
+inline constexpr const char *vrchat_senders[] = {"VRCSender1", "VRCSender2", "VRCSender3", "VRCSender4"};
+
+inline bool is_vrchat_sender(const std::string &candidate) {
+  for (const auto *name : vrchat_senders) {
+    if (sender_matches_requested(candidate, name)) return true;
+  }
+  return false;
+}
+
+// VRChat's numbered shared textures can outlive a missing Spout sender-list
+// entry. Only supplement known slots with live, usable texture metadata.
+template <typename Probe>
+void include_vrchat_senders(std::vector<std::string> &names, Probe available) {
+  for (const std::string name : vrchat_senders) {
+    const bool listed = std::any_of(names.begin(), names.end(), [&](const std::string &entry) {
+      return sender_matches_requested(entry, name);
+    });
+    if (!listed && available(name)) names.push_back(name);
+  }
+}
+
+// Only probe a specifically requested name. Do not auto-select the
+// application's own output, including when Spout has added a suffix.
+inline bool direct_sender_candidate(const std::string &requested, const std::string &output) {
+  return !requested.empty() && requested.size() < 256 &&
+         !sender_matches_requested(requested.substr(0, output.size()), output);
+}
+
+// 2バッファ受信の最初の有効コピーは前回画像なので、構図ごとに捨てる。
+// 番号なしsenderはSDKが毎回コピーするため、次の有効コピーで排出する。
+// 呼び出し側は受信先をゼロ初期化し、未コピーではacceptを呼ばない。
+struct CaptureFreshnessGate {
+	int64_t boundary = -1;
+	bool unnumbered_copy = false;
+	bool accept(int64_t frame, bool is_new) {
+		if (frame <= 0) {
+			boundary = -1;
+			const bool drained = unnumbered_copy;
+			unnumbered_copy = true;
+			return drained;
+		}
+		unnumbered_copy = false;
+		if (!is_new) return false;
+		if (boundary < 0) { boundary = frame; return false; }
+		return frame != boundary;
+	}
+};
 
 struct FrameStats {
   int samples = 0;
@@ -112,6 +167,31 @@ inline bool is_blank_frame(const FrameStats &stats) {
   }
   return false;
 }
+
+// A parked camera can be below the floor. Warmup needs evidence of a real
+// pixel transfer, not a publishable image. Never accept a cleared buffer
+// (ReceiveImage can say connected without writing any pixels).
+inline bool is_dark_warmup(const FrameStats &stats) {
+  return stats.samples > 0 && stats.transparent_ratio < 0.01 &&
+         stats.mean < 4.0 && stats.near_black_ratio >= 0.95;
+}
+
+// A black Dolly source can be behind a wall. Only report it when fresh
+// opaque copies keep arriving. A stalled sender must remain a timeout.
+struct CollageDarkGate {
+  CaptureFreshnessGate freshness;
+  int64_t first_ms = -1;
+  bool observe(const FrameStats &stats, int64_t frame, bool is_new, int64_t now_ms) {
+    if (!is_blank_frame(stats) || !is_dark_warmup(stats)) {
+      *this = {};
+      return false;
+    }
+    if (!freshness.accept(frame, is_new)) return false;
+    freshness.boundary = frame;
+    if (first_ms < 0) first_ms = now_ms;
+    return now_ms - first_ms >= 350;
+  }
+};
 
 inline CaptureFrameState classify_capture_frame_state(const CaptureObservation &observation) {
   if (observation.saw_non_blank_frame) {

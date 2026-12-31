@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
@@ -18,6 +19,19 @@ var (
 
 // App は画面から呼ばれる操作を受け、処理の呼び出しと画面の状態の更新を行う。
 type App struct {
+	// Dolly callbacks run on the OSC receive thread, independently of the GUI.
+	dollyMu                sync.Mutex
+	dollyExports           chan string
+	dollyLoop              collageLoop
+	dollyPath              string
+	dollyPair              preparedPair
+	collageParked          atomic.Bool
+	collageInputs          collageInputCache
+	stream                 streamState
+	autoCaptureRunMu       sync.Mutex
+	autoCapturePending     int
+	cameraOwner            cameraJobKind
+	cameraReleased         chan struct{}
 	ctx                    context.Context
 	desktop                desktop
 	configPath             string
@@ -44,6 +58,7 @@ func NewApp(configPath string, initial UIState) *App {
 		photoSuppression:   &appcore.PhotoSuppression{LogPath: appcore.DiagnosticLogPath(configPath)},
 	}
 	a.link = vrclink.New(configPath, a.currentConfig, a.emitOSCLog)
+	a.link.OnDolly(a.observeDolly)
 	return a
 }
 
@@ -105,6 +120,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.EndCollageLoop()
+	a.StopCollageStream()
+	a.ClearCollagePreview()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.logLifecycleLocked("shutdown begin: auto_capture_osc=%t auto_photo=%t", a.link.Listening(), a.autoCancel != nil)

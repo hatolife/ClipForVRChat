@@ -192,7 +192,7 @@ AvatarBeacon は `avatar_osc` basis の確認に使う汎用アバターギミ�
 
 Stream方式は主経路です。ffmpeg/gdigrabによるデスクトップやVRChatウィンドウの画面キャプチャは、v0.1.8の通常導線では使いません。
 
-`spout-capture.exe` は、Spout/DirectX/OpenGL/DLLロードなどのWindowsネイティブ処理をClipForVRChat本体プロセスから隔離するための別プロセスです。責務は、Spout sender一覧の取得、指定または自動選択したsenderからの1フレーム受信、指定された出力先へのPNG保存、JSON形式の結果出力に限定します。設定ファイル、Webhook URL、履歴ファイル、診断パッケージを読み取らず、ネットワーク送信も行いません。
+`spout-capture.exe` は、Spout/DirectX/OpenGL/DLLロードなどのWindowsネイティブ処理をClipForVRChat本体プロセスから隔離するための別プロセスです。送信元の列挙、単発または連続したフレームの受信、PNG保存、JSON応答、コラージュのフレーム入出力を担当します。設定ファイル、Webhook URL、履歴ファイル、診断パッケージを読み取らず、ネットワーク送信も行いません。
 
 `SpoutLibrary.dll` はSpout2 SDKの実行時DLLです。`spout-capture.exe` がVRChat Stream CameraのSpout senderを列挙し、フレームを受信するために必要です。`spout-capture.exe` だけ、または `SpoutLibrary.dll` だけではStream方式は成立しません。
 
@@ -203,7 +203,7 @@ Stream方式は主経路です。ffmpeg/gdigrabによるデスクトップやVRC
 - `world`: `/usercamera/Pose` へ設定値をそのまま送信します。
 - `player_local`: 手動保存したプレイヤー基準位置、または専用アバターギミックから受信した `avatar_osc` basis に対して、構図のローカル位置/回転を加算してから `/usercamera/Pose` へ送信します。
 
-`avatar_osc` basisはバッチ開始時に固定せず、各 `player_local` 構図の `/usercamera/Pose` 送信直前に最新値を再取得して座標変換します。現行のSpout方式は構図ごとに1フレームを取得するため、1フレーム単位の連続追従は行いません。将来、単一のSpout録画セッションで構図数と同数のフレームを得る方式へ変更する場合は、フレームごとのbasis再計算を行います。
+`avatar_osc` basisはバッチ開始時に固定せず、各 `player_local` 構図の `/usercamera/Pose` 送信直前に最新値を再取得して座標変換します。Streamの連続撮影セッションでも構図ごとに基準を更新し、撮影済みフレームはカメラの復元後に書き出せます。
 
 標準OSCだけではローカルプレイヤーroot位置/Yawを自動取得できないため、`manual` basis は「現在位置をmanual基準に保存」で保存した手動基準位置を使います。`avatar_osc` basis は Head/avatar 基準であり、player root 基準そのものではありません。基準位置が未設定、または `avatar_osc` が未受信/鮮度切れの場合、`player_local` 構図は撮影失敗として扱います。
 
@@ -392,6 +392,18 @@ UIは Wails で実装します。
 各ボタンは初期画面では白で表示し、対応する画面を表示中は選択色で表示します。選択中のボタンを再度押すと初期画面へ戻ります。
 
 バージョン情報はタイトルバーと情報画面に表示し、ヘッダーには表示しません。
+
+### マルチカメラ
+
+- 上部の「写真」「カメラ」「マルチカメラ」「自動化」の各タブから画面を切り替える。マルチカメラのプレビューと構図編集は通常画面内に表示する。Spout、順次撮影（1台）、画像を切り替えて使う。
+- 写真画面からは選択したローカル画像、カメラ画面の「定期撮影の合成を編集」からは登録済みの配置を開く。出力は2〜7枠。画像がない枠にはプレビュー専用のグリッドを表示し、そのまま画像として書き出さない。
+- 配置は写真用とカメラ用に分けて端末に保存する。上部タブで戻ったときは作業中の配置、編集中の構図、元に戻す履歴を復元する。別画面で変更した構図を古い下書きで上書きしない。
+- 撮影・保存中は画面の切り替えを止める。マルチカメラを離れると送信元の監視、プレビューとアプリ側の合成映像の配信を停止する。VRChatのSpoutをオフにする指示は送らない。
+- 順次撮影の割り当ては `scheduledCollage` に保存する。ファイル名とSpout送信元を除外し、枠ごとに構図IDを保持する。重複する構図は1回だけ撮り、元の構図の有効状態は維持する。定期撮影の開始・停止とレイアウトの変更は独立し、変更時に次回予定をリセットしない。単一構図の「ためし撮り」に定期撮影のレイアウトを適用しない。
+- 画像とSpoutの合成は手動の処理設定、順次・定期撮影の合成は自動撮影の処理設定で履歴に追加する。自動投稿中に投稿対象を個別、合成のみ、両方の間で変える場合は保存前に確認する。
+- 固定Dollyは最大4視点を1組として扱う。5〜7視点は2組に分ける。高速撮影は任意で、切替を確認できなければ通常の待ち時間で再取得する。暗転補正は固定Dollyで遮蔽が疑われる枠を再撮影し、明るさの改善を確認した画像だけを採用する。追尾オフのStream順次撮影にはこの位置補正を適用しない。
+- 一時Dollyと定期撮影はカメラの予約を共有する。撮影と退避を終えてからカメラを解放し、画像保存・投稿中の次回利用を許す。Spoutを使う定期撮影との併用時はStreamingを維持する。経路の読み込みと本体位置・飛行状態のOSC応答は別に扱う。送信前の古い応答から退避成功を推定しない。
+- `--capture-session` は標準入力の `warmup`、`capture`、`finish` で受信と書き出しを分ける。`--collage-in` は入力ごとにプロセスを維持し、受信時刻とRGBAを本体に返す。`--collage-out` は本体から渡された合成結果を同じPCの `ClipForVRChat Collage` で配信する。自身の出力を入力の候補から除外する。
 
 ### 通常画面
 
@@ -955,7 +967,7 @@ Release workflowは同じAvatarBeacon Releaseの `.unitypackage.asc` も取得�
 - `spout-capture.exe` のソースは `tools/spout-capture/main.cpp`、ビルド設定は `tools/spout-capture/CMakeLists.txt` で管理します。
 - Spout2はBSD 2-Clause Licenseの `SpoutLibrary` を使用し、GPL-3.0のSpoutRecorder由来コードをコピー、リンク、派生利用しません。
 - `spout-capture.exe` はClipForVRChat本体からタイムアウト付きで起動されるCLI helperで、常駐サービスや自動起動項目として登録しません。
-- `spout-capture.exe` はネットワーク送信を行わず、入力はSpout sender、出力は指定されたPNGファイルと標準出力JSONに限定します。
+- `spout-capture.exe` はネットワーク送信を行いません。Spout、指定されたPNG、標準入出力を使います。コラージュの配信中はローカルのSpout送信元を作成します。
 - Release確認では、GitHub Release本文が `RELEASE_NOTES.md` から作成されること、Release添付ファイルが通常利用者向けzip、単一exe署名asc、分離版zipの3種類だけであること、各zip内に署名検証済みの `AvatarBeacon_v0.0.1.unitypackage` が含まれること、AvatarBeacon source zipや不要なSpoutRecorder由来ファイル、デバッグ成果物が含まれないことを確認します。
 
 Release asset にはsha256、個別exe、build metadataを添付しません。

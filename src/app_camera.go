@@ -139,6 +139,12 @@ func (a *App) ResetCameraViewsToDefaults() (appcore.Config, error) {
 }
 
 func (a *App) MoveCameraToView(viewID string) error {
+	release, done, lockErr := a.reserveAutoCaptureJob()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer done()
+	defer release()
 	a.mu.Lock()
 	cfg := a.state.Config
 	cfg.Normalize()
@@ -166,6 +172,12 @@ func (a *App) MoveCameraToView(viewID string) error {
 }
 
 func (a *App) ResetCameraOSC() error {
+	release, done, lockErr := a.reserveAutoCaptureJob()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer done()
+	defer release()
 	a.mu.Lock()
 	cfg := a.state.Config
 	cfg.Normalize()
@@ -214,51 +226,49 @@ func (a *App) ListSpoutSenders() appcore.SpoutHelperStatus {
 }
 
 func (a *App) TestAutoCaptureView(viewID string) ([]appcore.Result, error) {
-	a.mu.Lock()
-	cfg := a.state.Config
-	cfg.Normalize()
-	var err error
-	cfg, err = a.link.PrepareCapture(cfg)
+	release, done, err := a.reserveAutoCaptureJob()
 	if err != nil {
-		a.mu.Unlock()
 		return nil, err
 	}
+	defer done()
+	defer release()
+	cfg := a.currentConfig()
+	cfg.ScheduledCollage = nil // A view test never captures the schedule's other panels.
 	viewID = strings.TrimSpace(viewID)
+	if viewID == "" {
+		return nil, fmt.Errorf("構図を指定してください")
+	}
+	cfg.Normalize()
 	found := false
-	// 保存済みの設定と配列を共有しているため、写しに対してON/OFFを変える。
-	cfg.AutoCapture.Views = append([]appcore.CameraViewConfig(nil), cfg.AutoCapture.Views...)
-	for i := range cfg.AutoCapture.Views {
-		if cfg.AutoCapture.Views[i].ID == viewID {
-			cfg.AutoCapture.Views[i].Enabled = true
-			found = true
-			continue
-		}
-		cfg.AutoCapture.Views[i].Enabled = false
+	for i, v := range cfg.AutoCapture.Views {
+		enabled := v.ID == viewID
+		found = found || enabled
+		cfg.AutoCapture.Views[i].Enabled = enabled
 	}
 	if !found {
-		a.mu.Unlock()
 		return nil, fmt.Errorf("構図が見つかりません: %s", viewID)
 	}
-	cfg.AutoCapture.Schedule.Enabled = false
-	cfg.DiagnosticLogPath = appcore.DiagnosticLogPath(a.configPath)
-	if cfg.AutoCapture.Capture.Mode == "stream" && cfg.AutoCapture.Stream.DebugRecordingEnabled {
-		cfg.AutoCapture.Stream.DebugRecordingDirectory = spoutDebugRecordingDir(cfg.AutoCapture.Output.Directory, viewID)
-		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "spout debug recording enabled for test capture: view_id=%q dir=%q frames=%d", viewID, cfg.AutoCapture.Stream.DebugRecordingDirectory, cfg.AutoCapture.Stream.DebugFrameCount)
-	}
-	suppressAutoPhoto := a.photoSuppression.Begin(cfg)
-	a.mu.Unlock()
-	if suppressAutoPhoto {
-		defer a.photoSuppression.End()
-	}
+	return a.executeAutoCaptureTest(cfg, viewID, release)
+}
 
-	runner := appcore.AutoCaptureRunner{
-		Config:                  cfg,
-		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
+func (a *App) executeAutoCaptureTest(cfg appcore.Config, viewID string, release func()) ([]appcore.Result, error) {
+	cfg, err := a.link.PrepareCapture(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if suppressAutoPhoto {
+	cfg.DiagnosticLogPath = appcore.DiagnosticLogPath(a.configPath)
+	runner := a.captureRunner(cfg, release)
+	runner.Config.AutoCapture.Schedule.Enabled = false
+	if viewID != "" && cfg.AutoCapture.Capture.Mode == "stream" && cfg.AutoCapture.Stream.DebugRecordingEnabled {
+		runner.Config.AutoCapture.Stream.DebugRecordingDirectory = spoutDebugRecordingDir(cfg.AutoCapture.Output.Directory, viewID)
+		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "spout debug recording enabled for test capture: view_id=%q dir=%q frames=%d", viewID, runner.Config.AutoCapture.Stream.DebugRecordingDirectory, cfg.AutoCapture.Stream.DebugFrameCount)
+	}
+	if a.photoSuppression.Begin(cfg) {
+		defer a.photoSuppression.End()
 		runner.ReserveSourcePath = a.photoSuppression.Reserve
 	}
-	results, err := runner.RunOnce(context.Background())
+	results, err := appcore.RunCollageBatch(a.captureContext(), runner, appcore.AutoCaptureRunner.RunOnce)
+	release()
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -270,7 +280,7 @@ func (a *App) TestAutoCaptureView(viewID string) ([]appcore.Result, error) {
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
-		if history, historyErr := appcore.AddResultsToHistory(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
+		if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
 			a.state.History = history
 		}
 		a.state.Message = fmt.Sprintf("自動撮影テストで%d件撮影しました。", len(visible))

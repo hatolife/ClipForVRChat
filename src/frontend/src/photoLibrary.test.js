@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { dayLabel, filterPhotos, groupPhotos, pendingResults, photoRatio, sizeLabel, sortPhotos } from './photoLibrary.js'
+import { PhotoScreen } from './photoScreen.js'
+import { canDeleteHistoryLocal, dayLabel, filterPhotos, groupPhotos, pendingResults, photoRatio, sizeLabel, sortPhotos } from './photoLibrary.js'
 
 const now = new Date(2026, 5, 21, 23, 0).getTime()
 const at = (day, hour, minute = 0) => new Date(2026, 5, day, hour, minute).toISOString()
@@ -41,4 +42,16 @@ test('履歴に載った結果は処理中の一覧へ重ねて出さない', ()
   const results = [{ historyId: 'a' }, { error: '失敗' }, { processing: true }, { name: 'done' }]
   assert.deepEqual(pendingResults(results).map(({ key }) => key), ['result-1', 'result-2'])
   assert.equal(pendingResults(results, true).length, 3)
+})
+
+test('定期撮影の保存先を写真詳細に表示し、通常保存の管理外の原本は削除候補にしない', () => {
+  const capture = { kind: 'autoCapture', outputPath: 'scheduled/front.png', localExists: true, localReadOnly: true }
+  const managed = { outputPath: 'output/collage.png', localExists: true }
+  const { localLabel, fileName } = PhotoScreen.methods
+  assert.equal(localLabel(capture) || fileName(capture), 'front.png')
+  assert.equal(localLabel({ ...capture, localExists: false }), 'ファイルが見つかりません')
+  assert.equal(canDeleteHistoryLocal(capture), false)
+  assert.equal(canDeleteHistoryLocal(managed), true)
+  assert.equal(canDeleteHistoryLocal({ ...managed, pinned: true }), false)
+  assert.equal(canDeleteHistoryLocal({ ...managed, localDeleted: true }), false)
 })

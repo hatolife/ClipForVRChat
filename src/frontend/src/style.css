@@ -537,10 +537,16 @@ button.tick.on:hover:not(:disabled) { background: var(--accent-hover); color: va
   .connection-body { grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; }
   .connection-log header { flex-wrap: wrap; }
 }
-@media (max-width: 760px) {
+@media (max-width: 940px) {
   .topbar h1 { display: none; }
   .modes { margin-left: 0; }
   .modes button { padding-inline: 10px; }
+}
+@media (max-width: 760px) {
+  .topbar { padding-inline: 8px; gap: 4px; }
+  .modes button { padding-inline: 7px; }
+  button.connection-state { padding-inline: 7px; flex: none; }
+  button.connection-state span { max-width: 70px; }
   .clipboard-button { overflow: hidden; text-overflow: ellipsis; }
   .photos:not(.no-photos) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 40%); }
   .inspector { border-left: 0; border-top: 1px solid var(--line); }
