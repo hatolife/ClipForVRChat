@@ -409,6 +409,8 @@ button.chip.on, button.chip.on:hover:not(:disabled) { border-color: transparent;
 .camera-props details .button-row button.secondary { min-height: 28px; padding: 2px 9px; font-size: 12px; }
 
 .camera-run { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 8px var(--gutter); border-top: 1px solid var(--line); }
+.camera-progress { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.camera-progress small { text-wrap: pretty; overflow-wrap: anywhere; }
 .capture-progress { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; }
 .capture-time { flex: none; display: grid; }
 .capture-time strong { font-size: 28px; line-height: 1.15; font-variant-numeric: tabular-nums; }
@@ -666,6 +668,8 @@ button.tick.on svg { color: var(--on-accent); }
 .setting-row > label:not(.switch), .setting-row > .settings-control-stack, .setting-row > .input-with-button { width: clamp(232px, 38cqw, 348px); }
 /* 数値の単位は入力欄の右に置く。 */
 .setting-row > label:not(.switch) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.setting-row .similarity-range input { grid-column: 1; width: 100%; min-width: 0; }
+.similarity-range output { min-width: 4em; font-variant-numeric: tabular-nums; text-align: right; }
 .setting-row.disabled { opacity: 0.55; }
 .setting-row.unsaved-setting-row, .view-card.unsaved-setting-row { box-shadow: -8px 0 0 var(--bg), -10px 0 0 var(--warn-line); }
 .settings-control-stack { display: grid; gap: 6px; }

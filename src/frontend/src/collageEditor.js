@@ -80,11 +80,13 @@ export const MultiCameraScreen = {
       if (this.mode === '画像') return '画像の編集中も撮影を続けます。'
       const discord = this.app.state.config.autoCapture.discord
       const posts = discord.enabled && discord.includeImages
+      const mode = this.app.state.config.autoCapture.similarity?.mode
+      const hint = mode === 'all' ? '似た写真は保存・投稿を省きます。' : (mode === 'discord' && posts ? '似た写真は投稿だけ省きます。' : '')
       if (this.sequential) {
         const posted = this.layout.onlyComposite ? '合成画像のみ' : '両方'
-        return '「自動撮影」で各構図と合成画像を保存' + (posts ? '。' + posted + 'をDiscordに投稿します。' : '。')
+        return '「自動撮影」で各構図と合成画像を保存' + (posts ? '。' + posted + 'をDiscordに投稿します。' : '。') + hint
       }
-      const output = '「自動撮影」で合成画像を保存' + (posts ? '・Discordに投稿' : '')
+      const output = hint + '「自動撮影」で合成画像を保存' + (posts ? '・Discordに投稿' : '')
       if (!this.temporary) return output + '。指定した送信元だけを受信します。'
       return output + '。' + (this.backupEnabled ? '毎回Dolly経路をバックアップし、撮影後に退避します。' : '毎回Dolly経路を上書きし、撮影後に退避します。')
     },
@@ -1071,6 +1073,7 @@ export const MultiCameraScreen = {
         <button v-if="scheduled && mode !== '画像'" :disabled="busy || live || savingSchedule" @click="schedule(false)" :title="timerRunning?'通常の構図で定期撮影を続けます':'通常の構図に戻します'">合成を解除</button>
       </div>
       <small v-if="timerRunning && app.captureStatus?.lastError" role="status" class="failure cl-timer-error">前回の撮影 ・ {{app.captureStatus.lastError}}</small>
+      <small v-if="timerRunning && app.captureStatus?.lastNotice" role="status" class="subtle cl-timer-error">{{app.captureStatus.lastNotice}}</small>
     </section>
     </section>
   `

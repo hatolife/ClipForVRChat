@@ -311,7 +311,10 @@ export const CameraScreen = {
       <aside v-else class="camera-props"><p class="subtle">構図がありません。「構図を追加」から作れます。</p><button type="button" class="secondary" @click="resetAll">最初の3構図に戻す</button></aside>
 
       <footer class="camera-run">
-        <capture-progress bar />
+        <div class="camera-progress">
+          <capture-progress bar />
+          <small v-if="schedule.enabled && app.captureStatus?.lastNotice" role="status" class="subtle">{{ app.captureStatus.lastNotice }}</small>
+        </div>
         <span class="subtle run-interval">{{ intervalText }}</span>
         <div class="popover-anchor">
           <button type="button" class="secondary" :aria-expanded="intervalOpen" @click="intervalOpen = !intervalOpen">間隔を変える</button>
@@ -322,6 +325,7 @@ export const CameraScreen = {
               <label><small>最初の待ち時間（秒）</small><input type="number" min="0" v-model.lazy.number="schedule.initialDelaySec" @change="commitInterval" /></label>
             </div>
             <label class="check-line"><input type="checkbox" v-model="schedule.captureOnStart" @change="commit" />始めたときにも1回撮る</label>
+            <button type="button" class="link-button" @click="app.openSettingsTab('autoCapture')">似た写真の扱いを設定</button>
             <button type="button" class="secondary" @click="intervalOpen = false">閉じる</button>
           </div>
         </div>

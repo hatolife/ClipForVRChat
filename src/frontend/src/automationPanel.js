@@ -86,7 +86,8 @@ export const AutomationPanel = {
                 </div>
               </th>
               <td v-for="action in actions" :key="action.id">
-                <button type="button" role="checkbox" class="tick" :class="{ on: actionEnabled(config, source.id, action.id) }" :aria-checked="actionEnabled(config, source.id, action.id)" :aria-label="source.label + '：' + action.label" :disabled="actionLocked(source.id, action.id)" :title="actionLocked(source.id, action.id) ? '自動撮影の画像は必ず保存します' : ''" @click="toggleAction(source, action)"><app-icon name="check" /><span>{{ action.label }}</span></button>
+                <button type="button" role="checkbox" class="tick" :class="{ on: actionEnabled(config, source.id, action.id) }" :aria-checked="actionEnabled(config, source.id, action.id)" :aria-label="source.label + '：' + action.label" :disabled="actionLocked(source.id, action.id)" :title="actionLocked(source.id, action.id) ? '似た写真の扱いは「設定」の「撮影処理」で変更できます' : ''" @click="toggleAction(source, action)"><app-icon name="check" /><span>{{ action.label }}</span></button>
+                <small v-if="source.id === 'autoCapture' && action.id === 'saveLocal' && config.autoCapture.similarity?.mode === 'all'">似た写真は省く</small>
                 <small v-if="action.id === 'uploadDiscord' && postingNote(source)" :class="{ warning: postingNote(source) === '投稿先が未設定' }">{{ postingNote(source) }}</small>
               </td>
             </tr>
