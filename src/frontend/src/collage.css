@@ -91,14 +91,14 @@
 .collage .cl-editor .camera-preview { height: clamp(100px, 20vh, 180px); width: auto; max-width: 100%; aspect-ratio: 16/9; justify-self: center; border-radius: 7px }
 .collage .cl-editor .cl-row { justify-content: end; margin: 0 }
 .collage .cl-editor .chip.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent) }
-@media (max-width: 900px) {
+@container workspace (max-width: 900px) {
   .collage .cl-description { display: none }
   .collage .cl-body { grid-template-columns: minmax(0, 1fr) 304px }
   .collage .cl-preview, .collage fieldset.cl-controls { padding: 10px }
   .collage .cl-map { grid-template-columns: 30px minmax(0, 1fr) auto }
   .collage .cl-map > :nth-child(3) { grid-row: 2; grid-column: 2 / -1 }
 }
-@media (max-width: 720px) {
+@container workspace (max-width: 720px) {
   .collage .cl-body { display: block; overflow: auto }
   .collage .cl-preview, .collage fieldset.cl-controls, .collage .cl-editor { overflow: visible; border-left: 0 }
   .collage .cl-editor { border-top: 1px solid var(--line) }
@@ -129,13 +129,13 @@
 .collage .cl-timer-info small { flex: 1; font-size: 12px }
 .collage .cl-timer-info button { font-size: 12px; min-height: 26px; padding: 3px 10px }
 .collage .cl-timer-error { max-height: 3.1em; overflow: auto }
-@media (max-width: 955px) {
+@container workspace (max-width: 955px) {
   .collage .cl-timer { padding: 8px 12px }
   .collage .cl-timer-main { flex-wrap: wrap; gap: 6px 12px }
   .collage .cl-timer .capture-time { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 6px }
   .collage .cl-timing { order: 1; flex: 1 0 100%; flex-wrap: wrap; gap: 6px 14px }
 }
-@media (max-width: 600px) {
+@container workspace (max-width: 600px) {
   .collage .cl-timer-main .capture-time span { display: none }
   .collage .cl-timer-info { flex-wrap: wrap }
   .collage .cl-timer-info small { flex: 1 0 100% }

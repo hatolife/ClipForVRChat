@@ -1,6 +1,7 @@
 import { scheduleInputs } from './collageSchedule.js'
 import { createApp } from 'vue/dist/vue.esm-bundler.js'
 import './style.css'
+import './navigation.css'
 import './collage.css'
 import { resumeAfterAutoPostConfirmation } from './settingsConfirmationFlow.js'
 import { modeAfterAutoCaptureResult } from './autoCaptureUiFlow.js'
@@ -13,6 +14,7 @@ import { CameraPreview } from './cameraPreview.js'
 import { CameraScreen } from './cameraScreen.js'
 import { CaptureProgress } from './captureProgress.js'
 import { ConnectionScreen } from './connectionScreen.js'
+import { AppNavigation } from './appNavigation.js'
 import { AppIcon } from './icons.js'
 import { MiniWindow } from './miniWindow.js'
 import { MultiCameraScreen } from './collageEditor.js'
@@ -186,14 +188,6 @@ const vueApp = createApp({
     },
     settingsTabs() {
       return settingsNavigation.filter((tab) => tab.id !== 'automation' || this.includeAutomationSettings)
-    },
-    modes() {
-      return [
-        { id: 'main', label: '写真', title: '処理した画像と撮った写真を見る' },
-        { id: 'camera', label: 'カメラ', title: '構図を決めて自動で撮影する' },
-        { id: 'multiCamera', label: 'マルチカメラ', title: '複数の構図や写真を1枚にまとめる' },
-        { id: 'automation', label: '自動化', title: '届いた画像をどう扱うか決める' }
-      ]
     },
     dialogOpen() {
       return Boolean(this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
@@ -1412,7 +1406,7 @@ const vueApp = createApp({
     }
   },
   template: `
-    <main class="shell">
+    <main class="shell" :class="{ 'is-mini': mini }">
       <div v-if="startupLoading || startupError" class="startup-backdrop" :class="{ 'startup-backdrop-error': startupError }" role="status" aria-live="polite">
         <div class="busy-dialog startup-dialog">
           <h2>{{ startupError ? '起動中にエラーが発生しました' : '起動中' }}</h2>
@@ -1422,17 +1416,8 @@ const vueApp = createApp({
       </div>
       <mini-window v-if="mini" />
       <template v-else>
-      <header class="topbar">
-        <h1>{{ info.name }}</h1>
-        <nav class="modes" aria-label="画面">
-          <button v-for="mode in modes" :key="mode.id" type="button" :class="{ active: screen === mode.id }" :aria-current="screen === mode.id ? 'page' : null" :title="mode.title" :disabled="multiCameraBusy || (processing && mode.id === 'multiCamera')" @click="navigateTo(mode.id)">{{ mode.label }}</button>
-        </nav>
-        <button type="button" class="connection-state" :disabled="multiCameraBusy" :class="{ active: screen === 'connection' }" :aria-current="screen === 'connection' ? 'page' : null" :title="advice.title + '。接続画面を開く'" @click="navigateTo('connection')"><i class="dot" :class="advice.level"></i><span>{{ advice.label }}</span></button>
-        <button type="button" class="secondary clipboard-button" @click="processClipboard" :disabled="processing || multiCameraBusy" title="クリップボードの画像を処理する">クリップボードから追加</button>
-        <button type="button" class="plain-icon" title="小さな窓に切り替える" aria-label="小さな窓に切り替える" @click="setMini(true)" :disabled="isSettings || multiCameraBusy"><app-icon name="mini" /></button>
-        <button type="button" class="plain-icon" :class="{ active: ['settings', 'help', 'about', 'licenses'].includes(screen) }" title="設定、使い方、情報" aria-label="設定、使い方、情報" :disabled="multiCameraBusy" @click="navigateTo('settings')"><app-icon name="settings" /></button>
-      </header>
-
+      <app-navigation />
+      <div class="workspace">
       <div v-if="shouldShowUpdateBanner || shouldShowDiscordWebhookWarning" class="banner-stack">
         <div v-if="shouldShowDiscordWebhookWarning" class="update-banner warning-banner">
           <span>{{ webhookMissingSources.map((source) => source.label).join('、') }}をDiscordへ投稿する設定ですが、投稿先がありません。</span>
@@ -1498,14 +1483,14 @@ const vueApp = createApp({
               </li>
               <li>
                 <strong>写真や接続を確認する</strong>
-                <p>「写真」で処理した画像を探して整理できます。Discordに投稿した画像も削除できます。右上の接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
+                <p>「写真」で処理した画像を探して整理できます。Discordに投稿した画像も削除できます。ナビゲーションの接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
               </li>
             </ol>
           </section>
 
           <section class="help-section">
             <h3>1. 画像縮小</h3>
-            <p>「写真」で処理したい画像ファイルをウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、右上の「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
+            <p>「写真」で処理したい画像ファイルをウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
             <p>既定では、大きい画像は最大2048x2048に収まるよう縮小されます。それ以下の場合は縮小しません。画像形式、品質、ファイル名の末尾などは「自動化」で変更できます。</p>
           </section>
 
@@ -1545,7 +1530,7 @@ const vueApp = createApp({
               <p>AvatarBeaconの導入は、Unityでアバターを編集できる環境で行います。VRCSDKとModular Avatarを導入済みのアバタープロジェクトを開き、<code>AvatarBeacon_v0.0.1.unitypackage</code> をimportしてください。importできると、Projectに <code>Assets/PoppoWorks/AvatarBeacon</code> が追加されます。</p>
               <p>この中にある <code>Assets/PoppoWorks/AvatarBeacon/Prefabs/AvatarBeacon_main.prefab</code> を使用します。Hierarchy上で、使いたいアバターのroot直下に <code>AvatarBeacon_main.prefab</code> を配置してください。</p>
               <p>設定できたらアバターをアップロードし、VRChatでそのアバターに切り替えます。VRChatのAction Menuで <code>Options &gt; OSC &gt; Enabled</code> をONにしてください。</p>
-              <p>AvatarBeaconのOSCが届かない場合は、ゲーム内で位置を移動すると反応する場合があります。それでもダメな場合、<code>Options &gt; OSC &gt; Reset OSC Config</code> を実行し、アバターを読み込み直してください。ClipForVRChat側では、右上の接続状態を開き、自分の位置と向きが更新されることを確認します。</p>
+              <p>AvatarBeaconのOSCが届かない場合は、ゲーム内で位置を移動すると反応する場合があります。それでもダメな場合、<code>Options &gt; OSC &gt; Reset OSC Config</code> を実行し、アバターを読み込み直してください。ClipForVRChat側では、ナビゲーションの接続状態を開き、自分の位置と向きが更新されることを確認します。</p>
             </div>
 
             <p>また、フォールバックモードでも通常モードでも、ゲーム内でカメラを手動で起動しておく必要があります。これは、2026年7月時点のVRChatでは、Camera UIを閉じるとOSCによるカメラ制御が効かない不具合があるためです。そのため、自動撮影を使うときはゲーム内でカメラを手動で起動しておく必要があります。</p>
@@ -1556,7 +1541,7 @@ const vueApp = createApp({
             <h3>4. 写真の整理と接続の確認</h3>
             <p>「写真」では、これまで処理した画像をワールド名、一緒にいた人、日付で探せます。ワールドと一緒にいた人は、VRChatのログから分かった場合だけ記録します。</p>
             <p>「削除」では、Discordの投稿、PCに保存したファイル、一覧のどこから消すかを選べます。ピン留めした写真は削除されません。</p>
-            <p>右上の接続状態を開くと、VRChatから受信したOSCやClipForVRChatから送信したOSCを確認できます。他のOSCアプリも同時に使いたい場合は、VRChatから届いたOSCを別ポートへ転送できます。</p>
+            <p>ナビゲーションの接続状態を開くと、VRChatから受信したOSCやClipForVRChatから送信したOSCを確認できます。他のOSCアプリも同時に使いたい場合は、VRChatから届いたOSCを別ポートへ転送できます。</p>
             <p>不具合報告が必要なときは、接続画面か情報画面から不具合報告用データを生成できます。</p>
           </section>
         </article>
@@ -2219,6 +2204,7 @@ const vueApp = createApp({
       </section>
 
       </div>
+      </div>
       </template>
 
       <div v-if="dragging" class="drop-overlay">
@@ -2334,7 +2320,7 @@ const vueApp = createApp({
   `
 })
 
-for (const component of [AppIcon, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, MultiCameraScreen, PhotoScreen]) {
+for (const component of [AppIcon, AppNavigation, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, MultiCameraScreen, PhotoScreen]) {
   vueApp.component(component.name, component)
 }
 
