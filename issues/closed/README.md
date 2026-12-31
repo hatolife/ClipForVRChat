@@ -293,3 +293,4 @@
 | 328 | [UIを一から設計した場合のモックHTMLを作成する](unreleased/328-design-ui-mock-from-scratch.md) | 完了 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を静的HTMLのモックとして作成した。 |
 | 330 | [CIの脆弱性監査エラーを解消する](unreleased/330-update-audited-frontend-dependencies.md) | 完了 | 未定 | `npm audit` と `govulncheck` の失敗を、依存とGoのパッチ更新で解消。 |
 | 331 | [GUIの実装とそれ以外の実装を分離する](unreleased/331-separate-gui-from-core-logic.md) | 完了 | 未定 | `App` からOSC処理、自動撮影の時間管理、Wails呼び出しを切り離し、役割別に分割。 |
+| 342 | [自動撮影で似た画像の保存・Discord投稿を省けるか調べる](investigation-only/342-auto-capture-similarity.md) | 完了 | 未定 | 通常のカメラとマルチカメラの判定箇所を特定し、枠別比較と投稿のみの見送りを検証。 |
