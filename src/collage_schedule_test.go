@@ -366,6 +366,53 @@ func TestSimilarCaptureNoticeAndVisibility(t *testing.T) {
 	}
 }
 
+func TestScheduledPhotoKeepsOriginalByDefault(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	cfg := a.currentConfig()
+	sink, port := listenAppOSCPackets(t)
+	defer sink.Close()
+	ac := &cfg.AutoCapture
+	ac.OSC.Host, ac.OSC.SendPort = "127.0.0.1", port
+	ac.PlayerLocal.BasisSource = "manual"
+	ac.Presence.WatchOutputLog = false
+	ac.Presence.OutputLogDirectory = t.TempDir()
+	ac.Schedule.Enabled = true
+	ac.Capture.Mode = "photo"
+	ac.Capture.ButtonReleaseDelayMS = 1
+	ac.Restore.Enabled = false
+	ac.Output.WriteEXIF = false
+	ac.Views = []appcore.CameraViewConfig{{ID: "a", Name: "a", Enabled: true, CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1}}
+	ac.Similarity.Mode = appcore.SimilarityAll
+	cfg.AutoPhoto.Enabled = true
+	a.state.Config = cfg
+	var photos []string
+	t.Cleanup(appcore.SetOSCTraceHandler(func(e appcore.OSCTraceEvent) {
+		if e.Direction == "send" && e.Status == "ok" && e.Address == "/usercamera/Capture" && e.TypeTags == ",T" {
+			p := filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRChat_"+time.Now().Format("2006-01-02_15-04-05.000")+"_128x64.png")
+			writeTestPNG(t, p, 128, 64)
+			photos = append(photos, p)
+		}
+	}))
+	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
+	tick(t.Context())
+	tick(t.Context())
+	status := a.GetAutoCaptureStatus()
+	if len(photos) != 2 || status.LastError != "" || !strings.Contains(status.LastNotice, "原本1枚を残しました") ||
+		len(a.state.Results) != 1 || len(a.state.History) != 1 {
+		t.Fatalf("photos=%d results=%d history=%d status=%+v", len(photos), len(a.state.Results), len(a.state.History), status)
+	}
+	for _, p := range photos {
+		if _, err := os.Stat(p); err != nil || !a.photoSuppression.ShouldSkip(p) {
+			t.Fatalf("missing original or unguarded duplicate post: %v", err)
+		}
+	}
+	// Starting a new timer must capture a fresh first image.
+	a.autoCaptureScheduler(t.Context(), cfg).Capture(t.Context())
+	if len(a.state.History) != 2 || a.GetAutoCaptureStatus().LastNotice != "" {
+		t.Fatal("restart retained comparison or notice")
+	}
+}
+
 func TestShutdownWaitsForScheduledCameraRelease(t *testing.T) {
 	a := newWorkspaceTestApp(t)
 	ctx, cancel := context.WithCancel(a.ctx)

@@ -303,7 +303,7 @@ func similarCaptureNotice(results []appcore.Result) string {
 		message += fmt.Sprintf("原本%d枚をごみ箱に移しました。", recycled)
 	}
 	if retained > 0 {
-		message += fmt.Sprintf("安全のため原本%d枚を残しました。", retained)
+		message += fmt.Sprintf("原本%d枚を残しました。", retained)
 	}
 	return message
 }

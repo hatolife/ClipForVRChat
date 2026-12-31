@@ -150,8 +150,7 @@ func (b *photoRecycleBatch) finish(ctx context.Context, r AutoCaptureRunner, res
 		if result.Error != "" {
 			b.ambiguous = true
 		}
-		if result.SkippedSave && result.SourcePath != "" {
-			result.PhotoRetained = true
+		if result.SkippedSave && result.PhotoRetained && result.SourcePath != "" {
 			pending = true
 		}
 	}
@@ -166,7 +165,7 @@ func (b *photoRecycleBatch) finish(ctx context.Context, r AutoCaptureRunner, res
 		result := &results[i]
 		path := result.SourcePath
 		original, ok := b.candidates[path]
-		if !result.PhotoRetained || !ok || result.URL != "" || result.OutputPath != "" {
+		if !result.SkippedSave || !result.PhotoRetained || !ok || result.URL != "" || result.OutputPath != "" {
 			continue
 		}
 		ref := r.Comparison.last["view:"+result.ViewID]

@@ -62,6 +62,18 @@ func (s *CaptureComparison) ForBatch(cfg Config) *CaptureComparison {
 		*s = CaptureComparison{}
 		return nil
 	}
+	// Imported settings may contain duplicate IDs. Don't let two cameras
+	// share a reference or qualify one another for recycling.
+	if cfg.ScheduledSpout == nil {
+		ids := make(map[string]bool, len(ac.Views))
+		for _, view := range ac.Views {
+			if view.ID == "" || ids[view.ID] {
+				*s = CaptureComparison{}
+				return nil
+			}
+			ids[view.ID] = true
+		}
+	}
 	data, err := json.Marshal([]any{
 		ac.Similarity, ac.Capture.Mode, ac.Capture.PreplacedLocalAnchorEnabled(), ac.Views,
 		cfg.ScheduledCollage, cfg.ScheduledSpout, ac.Stream.SpoutSenderName, ac.Stream.SpoutAutoSelect,

@@ -105,6 +105,11 @@ func TestSimilarityReferenceScope(t *testing.T) {
 	if f.ForBatch(cfg) != nil {
 		t.Fatal("manual run inherited timer filter")
 	}
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.AutoCapture.Views = append(cfg.AutoCapture.Views, cfg.AutoCapture.Views[0])
+	if f.ForBatch(cfg) != nil {
+		t.Fatal("duplicate view IDs shared a reference")
+	}
 }
 
 func TestSimilarityDiscordRetryAndSuppression(t *testing.T) {
