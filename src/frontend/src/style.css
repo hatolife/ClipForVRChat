@@ -161,6 +161,9 @@ button.with-icon svg { width: 16px; height: 16px; }
 button.quiet { background: transparent; color: var(--text-2); border-color: transparent; padding: 4px 8px; }
 button.quiet:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: transparent; }
 
+.status-label { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; background: var(--sunken); color: var(--text-2); }
+.status-label.ok { background: var(--ok-soft); color: var(--ok); }
+.status-label.warn { background: var(--warn-soft); color: var(--warn); }
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--dot-off); }
 .dot.ok { background: var(--dot-ok); }
 .dot.warn { background: var(--dot-warn); }
@@ -192,31 +195,50 @@ hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--line); }
 .section-title { display: grid; gap: 2px; margin-bottom: 14px; }
 
 /* 写真 */
-.photos { display: grid; grid-template-columns: minmax(0, 1fr) 330px; }
-.photos.no-photos { grid-template-columns: minmax(0, 1fr); }
-.photo-welcome { place-self: center; display: grid; justify-items: center; gap: 8px; padding: 24px; text-align: center; }
-.photo-welcome > svg { width: 40px; height: 40px; color: var(--accent-text); }
+.photos { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.photos.has-detail { grid-template-columns: minmax(0, 1fr) clamp(284px, 31cqw, 360px); }
+.photos.no-photos { grid-template-rows: minmax(0, 1fr); overflow: auto; }
+.photo-welcome { margin: auto; display: grid; justify-items: center; gap: 8px; padding: 24px; text-align: center; }
+.welcome-icon { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 16px; background: var(--accent-soft); color: var(--accent-text); }
+.welcome-icon svg { width: 28px; height: 28px; }
 .photo-welcome h2 { font-size: 20px; }
 .photo-welcome p { max-width: 34em; color: var(--text-2); text-wrap: balance; }
-.photo-welcome .button-row { justify-content: center; margin-top: 8px; }
-.photo-list { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.photo-tools { display: flex; align-items: center; gap: 7px; padding: 10px 14px; }
+.photo-welcome .button-row { justify-content: center; gap: 8px; margin-top: 12px; }
+.photo-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: var(--gutter); }
+.photo-tools .page-heading { margin-right: auto; flex: none; }
 .photo-tools select { width: auto; flex: none; }
-.search-field { position: relative; flex: 1; min-width: 0; display: block; }
-.search-field svg { position: absolute; left: 9px; top: 6px; color: var(--text-2); pointer-events: none; }
-.search-field input { padding-left: 34px; border-color: transparent; background: var(--sunken); }
-.photo-scroll { min-height: 0; overflow: auto; }
-.photo-feed { --tile: 158px; position: relative; min-height: 100%; display: grid; align-content: start; gap: 16px; padding: 2px 14px 16px; user-select: none; }
+.search-field { position: relative; flex: 1; min-width: 0; max-width: 384px; display: flex; align-items: center; }
+.search-field svg { position: absolute; left: 8px; color: var(--text-2); pointer-events: none; }
+.search-field input { padding-left: 32px; border-color: transparent; background: var(--sunken); }
+.search-field kbd { position: absolute; right: 6px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--text-3); font: inherit; font-size: 11px; pointer-events: none; }
+.search-field:focus-within kbd { display: none; }
+.photo-scroll { container: album / inline-size; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.photo-feed {
+  /* 16:9 の写真を並べた時に行末を揃え、縦長の写真は同じ高さに合わせる。 */
+  --columns: 3;
+  --tile: min(160px, (100cqw - var(--gutter) * 2 - (var(--columns) - 1) * 8px) / (var(--columns) * 1.78));
+  position: relative;
+  min-height: 100%;
+  display: grid;
+  align-content: start;
+  gap: 24px;
+  padding: 0 var(--gutter) var(--gutter);
+  user-select: none;
+}
+@container album (max-width: 560px) { .photo-feed { --columns: 2; } }
+@container album (min-width: 860px) { .photo-feed { --columns: 4; } }
+@container album (min-width: 1120px) { .photo-feed { --columns: 5; } }
 .photo-group { min-width: 0; }
-.photo-group header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; margin-bottom: 6px; }
-.photo-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 5px; }
+.photo-group header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; margin-bottom: 8px; }
+.photo-group header .subtle { font-size: 12px; }
+.photo-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .photo-fill { flex: 999 1 0; }
-button.photo-tile, .photo-tile.static { position: relative; min-width: 0; min-height: 0; max-width: 100%; padding: 0; border: 0; border-radius: 4px; background: var(--press); overflow: hidden; }
+button.photo-tile, .photo-tile.static { position: relative; min-width: 0; min-height: 0; max-width: 100%; padding: 0; border: 0; border-radius: 8px; background: var(--press); overflow: hidden; }
 button.photo-tile { max-height: calc(var(--tile) * 1.7); cursor: pointer; }
 button.photo-tile:hover:not(:disabled) { background: var(--press); }
 .photo-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 button.photo-tile:hover img { filter: brightness(1.06); }
-.photo-tile.selected::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: 4px; box-shadow: inset 0 0 0 2px #ffffff; }
+.photo-tile.selected::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: inherit; box-shadow: inset 0 0 0 2px #ffffff; }
 .photo-tile.gone img { filter: grayscale(0.7); opacity: 0.6; }
 .photo-tags { position: absolute; left: 7px; bottom: 7px; z-index: 1; display: flex; flex-wrap: wrap; gap: 3px; }
 .photo-tags span, .shot-tag { padding: 1px 7px; border-radius: 4px; background: rgba(18, 20, 29, 0.8); color: #ffffff; font-size: 11px; line-height: 1.5; }
@@ -230,21 +252,58 @@ button.photo-tile:hover img { filter: brightness(1.06); }
 .selection-rect { position: absolute; z-index: 4; border: 1px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
 .progress-ring { --progress: 35%; position: relative; width: 34px; height: 34px; border-radius: 50%; background: conic-gradient(var(--accent) var(--progress), var(--line-strong) 0); -webkit-mask: radial-gradient(circle closest-side, transparent 80%, #000 82%); mask: radial-gradient(circle closest-side, transparent 80%, #000 82%); }
 
-.inspector { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px; border-left: 1px solid var(--line); overflow: auto; }
+.inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 var(--gutter) var(--gutter) 0;
+  padding: 12px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.inspector > * { flex: none; min-width: 0; }
 .inspector > button { width: 100%; }
-.inspector h3 { overflow-wrap: anywhere; }
-.inspector-image { flex: none; display: grid; place-items: center; min-height: 120px; border-radius: 5px; background: var(--sunken); overflow: hidden; }
-.inspector-image img { display: block; max-width: 100%; max-height: 300px; }
+.inspector-caption { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.inspector-image { display: grid; place-items: center; min-height: 96px; border-radius: 8px; background: var(--sunken); overflow: hidden; }
+.inspector-image img { display: block; max-width: 100%; max-height: 260px; }
 .inspector-stack { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .inspector-stack img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: var(--press); }
-.url-box { flex: none; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
-.facts { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 6px 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.url-box { padding: 6px 10px; background: var(--sunken); border-radius: 6px; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.facts { display: grid; align-items: baseline; grid-template-columns: 56px minmax(0, 1fr); gap: 10px 8px; padding-block: 12px; border-block: 1px solid var(--line); font-size: 13px; }
 .facts dt { color: var(--text-2); }
 .facts dd { overflow-wrap: anywhere; user-select: text; }
+.facts dd.missing { color: var(--warn); }
 .people { display: flex; flex-wrap: wrap; gap: 4px; }
-.people button { min-height: 0; max-width: 100%; padding: 1px 8px; border-color: transparent; border-radius: 4px; background: var(--sunken); color: var(--text); overflow: hidden; text-overflow: ellipsis; }
-.people button:hover:not(:disabled) { border-color: transparent; background: var(--hover); }
-.inspector-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; }
+.people button { min-height: 0; max-width: 100%; padding: 2px 8px; border-color: transparent; border-radius: 6px; background: var(--sunken); color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.people button:hover:not(:disabled) { border-color: transparent; background: var(--press); }
+.inspector-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.inspector-actions button { flex: 1 0 auto; padding-inline: 6px; font-size: 12px; gap: 4px; }
+@container workspace (max-width: 760px) {
+  .search-field kbd { display: none; }
+  .photos.has-detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 42%); }
+  .inspector { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-auto-rows: max-content; align-content: start; gap: 8px 12px; margin: 8px var(--gutter) var(--gutter); }
+  .inspector > * { grid-column: 2; }
+  .inspector-image, .inspector-stack { grid-column: 1; grid-row: 1 / span 3; align-self: start; }
+  .inspector-image img { max-height: 152px; }
+  .inspector .url-box { grid-row: 3; }
+  .inspector .facts { grid-column: 1; grid-row: 4 / span 2; }
+  .inspector-actions { grid-row: 4; align-self: start; }
+  .inspector > button { align-self: start; }
+  .inspector > button:last-child { grid-row: 5; }
+}
+@container workspace (max-width: 590px) {
+  .photo-tools { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .photo-tools .page-heading { grid-column: 1 / -1; flex-wrap: nowrap; }
+  .search-field { grid-column: 1 / -1; max-width: none; }
+  .photo-tools select { width: 100%; }
+  .inspector { display: flex; }
+  .inspector .url-box { width: 100%; }
+  .inspector-image, .inspector-stack { width: 100%; }
+  .photo-group header { display: grid; }
+}
 
 /* カメラ */
 .camera { display: grid; grid-template-columns: 200px minmax(0, 1fr) 276px; grid-template-rows: minmax(0, 1fr) auto; }
@@ -542,8 +601,6 @@ button.tick.on:hover:not(:disabled) { background: var(--accent-hover); color: va
 }
 @container workspace (max-width: 1040px) {
   .pose-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .photos { grid-template-columns: minmax(0, 1fr) 270px; }
-  .photo-feed { --tile: 130px; }
   .camera { grid-template-columns: 150px minmax(0, 1fr) 252px; }
   .stage-view { width: 168px; }
   .stage-hint { max-width: calc(100% - 206px); }
@@ -552,9 +609,6 @@ button.tick.on:hover:not(:disabled) { background: var(--accent-hover); color: va
   .connection-log header { flex-wrap: wrap; }
 }
 @container workspace (max-width: 760px) {
-  .photos:not(.no-photos) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 40%); }
-  .inspector { border-left: 0; border-top: 1px solid var(--line); }
-  .inspector-image img { max-height: 130px; }
   .camera { grid-template-columns: minmax(0, 1fr) 236px; grid-template-rows: auto minmax(0, 1fr) auto; }
   .shots { grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: 112px; align-items: end; border-right: 0; border-bottom: 1px solid var(--line); }
   .shots > button { height: 63px; align-self: start; padding: 2px; white-space: normal; }
