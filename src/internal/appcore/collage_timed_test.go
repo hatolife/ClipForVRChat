@@ -94,6 +94,62 @@ func TestDollyZoomTransition(t *testing.T) {
 	}
 }
 
+func TestDollyWaitForFirstViewFromParking(t *testing.T) {
+	shot, _, _ := fixedFixture(t, "ab")
+	view := shot.Views[0]
+	played := time.Now().Add(-350 * time.Millisecond)
+	var samples int
+	var start time.Time
+	feedback := func() (CameraPoseConfig, time.Time, uint64) {
+		samples++
+		current := view.Pose
+		// After returning from 100 m below the camera reports intermediate
+		// positions, even with smooth movement off.
+		if samples == 12 {
+			current.Position.Y -= .2
+		} else {
+			current.Position.Y -= 100 / float64(uint(1)<<min(samples, 16))
+		}
+		return current, start, uint64(samples)
+	}
+	shot.Camera.Pose = feedback
+	start = played.Add(-time.Millisecond)
+	if err := shot.waitMain(t.Context(), view.ID, played, ""); err != nil || samples != 1 {
+		t.Fatal("previous move blocked the first shot", err, samples)
+	}
+	samples = 0
+	start = played.Add(time.Millisecond)
+	if err := shot.waitMain(t.Context(), view.ID, played, ""); err != nil || samples < 14 {
+		t.Fatal("first frame taken during return from parking", err, samples)
+	}
+	samples = 0
+	if err := shot.waitMain(t.Context(), view.ID, played.Add(-3*time.Second), ""); !errors.Is(err, ErrDollyMoved) {
+		t.Fatal("a known incorrect position must not be used", err)
+	}
+	// Keep the evidence from the original command while allowing the
+	// rewind time to bring the body back into place.
+	samples = 0
+	shot.AttemptStartedAt = played
+	if err := shot.waitMain(t.Context(), view.ID, played.Add(-3*time.Second), ""); err != nil || samples < 14 {
+		t.Fatal("new attempt inherited an expired deadline", err, samples)
+	}
+	shot.AttemptStartedAt = time.Time{}
+	shot.Views[0].CoordinateSpace = "player_local"
+	samples = 0
+	if err := shot.waitMain(t.Context(), view.ID, played, ""); err != nil || samples != 0 {
+		t.Fatal("local route compared against world response", err, samples)
+	}
+	shot.Views[0].CoordinateSpace = "world"
+	ctx, cancel := context.WithCancel(t.Context())
+	shot.Camera.Pose = func() (CameraPoseConfig, time.Time, uint64) {
+		cancel()
+		return feedback()
+	}
+	if err := shot.waitMain(ctx, view.ID, played, ""); !errors.Is(err, context.Canceled) {
+		t.Fatal("expected cancellation during camera movement", err)
+	}
+}
+
 func TestDollyWorldPositionDuringCapture(t *testing.T) {
 	shot, _, _ := fixedFixture(t, "abcdef")
 	pose, at, seq := shot.Views[4].Pose, time.Now(), uint64(12)
@@ -353,7 +409,7 @@ func TestCollageFastSwitch(t *testing.T) {
 func TestCollageFastCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := switchDollyPass(ctx, Config{}, "test.json", true, dollyZoomChange{}); !errors.Is(err, context.Canceled) {
+	if _, err := switchDollyPass(ctx, Config{}, "test.json", true, dollyZoomChange{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

@@ -33,6 +33,13 @@ func TestCollageParkingFeedbackUsesOnlyThisPark(t *testing.T) {
 		}
 	}
 	check(true, "本体Y -100.000 m", "位置差 0.00 m", "飛行オフ")
+	setup.DollyMove = true
+	flight.ReceivedAt = setup.FlyingOffSentAt.Add(116 * time.Millisecond)
+	check(true, "Dollyで位置を再指定", "位置差 0.00 m", "飛行オフ")
+	flight.ReceivedAt = setup.FlyingOffSentAt.Add(parkingReplyWindow + time.Millisecond)
+	check(false, "飛行状態は未確認")
+	flight.ReceivedAt = setup.FlyingOffSentAt.Add(time.Millisecond)
+	setup.DollyMove = false
 	setup.DefaultPark = true
 	check(true, "退避先を取得できず既定位置を指定", "ワールドY -100 m", "飛行オフ")
 	setup.DefaultPark = false

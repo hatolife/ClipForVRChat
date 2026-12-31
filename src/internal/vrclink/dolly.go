@@ -34,6 +34,9 @@ func (l *Link) handleDolly(address, tags string, payload []byte, now time.Time) 
 		return false
 	}
 	l.mu.Lock()
+	if address == "/dolly/Play" {
+		l.lastDollyPlay = event
+	}
 	handler := l.dollyHandler
 	l.mu.Unlock()
 	// Never call application code while holding the receive lock.
@@ -55,6 +58,11 @@ func avatarPositionWithinRange(p appcore.CameraVector3Config, scale float64) boo
 
 func (l *Link) CameraFeedback(cfg appcore.Config) appcore.CameraFeedback {
 	return appcore.CameraFeedback{
+		DollyStoppedSince: func(start time.Time) bool {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return !l.lastDollyPlay.Playing && !l.lastDollyPlay.At.Before(start) && !l.lastDollyPlay.At.After(time.Now())
+		},
 		Sequence: func() uint64 {
 			l.mu.Lock()
 			defer l.mu.Unlock()

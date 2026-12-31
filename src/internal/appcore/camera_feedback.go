@@ -12,6 +12,8 @@ type CameraFeedback struct {
 	Pose     func() (CameraPoseConfig, time.Time, uint64)
 	Head     func() (CameraPoseConfig, bool)
 	Sequence func() uint64
+	// Only a confirmed stop of this shot allows an additional temporary route.
+	DollyStoppedSince func(time.Time) bool
 }
 
 type cameraMove struct {

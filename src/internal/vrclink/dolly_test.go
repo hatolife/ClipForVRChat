@@ -105,6 +105,22 @@ func TestDollyAcceptsOnlyLocalPlaybackAndExportReplies(t *testing.T) {
 	if handle(play, true) || !handle(export, true) || len(events) != 2 || !events[0].Playing || events[1].ExportPath != "backup.json" {
 		t.Fatal(events)
 	}
+	stopped := l.CameraFeedback(appcore.DefaultConfig()).DollyStoppedSince
+	stop := packet("/dolly/Play", ",F", "")
+	handle(stop, false)
+	if stopped(now) {
+		t.Fatal("accepted remote stop")
+	}
+	handle(stop, true)
+	handle(export, true)
+	if !stopped(now) || stopped(now.Add(time.Millisecond)) {
+		t.Fatal("stop must be current and independent of an export reply")
+	}
+	handle(play, true)
+	if stopped(now) {
+		t.Fatal("a later play must invalidate the stop")
+	}
+
 }
 
 func TestCameraReplyOrderWithinOneTick(t *testing.T) {

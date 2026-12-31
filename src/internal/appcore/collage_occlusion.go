@@ -24,6 +24,7 @@ type DollyShot struct {
 	ReadZoom                      func() (float64, time.Time, uint64)
 	Camera                        CameraFeedback
 	FirstPlayedAt                 time.Time
+	AttemptStartedAt              time.Time
 	Switched                      bool
 	Feedback                      string
 	adjusted, refreshed, retained []int
@@ -120,7 +121,7 @@ func (shot *DollyShot) samplePanels(ctx context.Context, cfg Config, l collage.L
 		if path != "" {
 			shot.Switched = true
 			if fast {
-				err = switchDollyPass(ctx, cfg, path, true, dollyZoomChange{})
+				_, err = switchDollyPass(ctx, cfg, path, true, dollyZoomChange{})
 				wait = 0
 			} else {
 				err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)

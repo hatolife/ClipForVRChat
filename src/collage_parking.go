@@ -12,7 +12,10 @@ import (
 
 // VRChat reports position and flight changes separately. A stationary camera
 // may send neither. Only use replies inside this park's camera reservation.
-const parkingReplyWindow = 100 * time.Millisecond
+const (
+	parkingSettleWindow = 100 * time.Millisecond
+	parkingReplyWindow  = 250 * time.Millisecond
+)
 
 func (a *App) setCollageParkingTarget(cfg appcore.Config, setup *appcore.DollySetup) {
 	setup.SetParkingTarget(func() *appcore.CameraPoseConfig {
@@ -52,9 +55,12 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 	if setup.DefaultPark {
 		flying += fmt.Sprintf(" ・ 退避先を取得できず既定位置を指定（ワールドY %d m）", appcore.CollageParkingY)
 	}
+	if setup.DollyMove {
+		flying += " ・ Dollyで位置を再指定"
+	}
 	if setup.AlternatePark {
 		flying += fmt.Sprintf(" ・ 代替退避（初回の位置差 %.2f m）", setup.ParkingMiss)
-	} else if setup.ParkingMiss > 0.5 {
+	} else if setup.ParkingMiss > 0.5 && !setup.DollyMove {
 		flying += " ・ 位置を再指定"
 	}
 	return flying + "\n" + position, hasPosition && hasFlight
@@ -83,12 +89,15 @@ func (a *App) reportCollageParking(setup appcore.DollySetup) {
 		listening := a.link.Listening()
 		remaining := time.Until(deadline)
 		// Flying=false can arrive before the last moving Pose. Keep the
-		// reservation until both have had their full observation window.
-		if !listening || remaining <= 0 {
-			message, _ := parkingFeedback(setup, pose, flight)
-			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(message, "\n", " ・ "))
-			a.emit("collage:parking", message)
-			return
+		// usual settling window, then allow for slow VR frame updates
+		// only if a reply is missing or the camera is still flying.
+		if !listening || remaining <= parkingReplyWindow-parkingSettleWindow {
+			message, complete := parkingFeedback(setup, pose, flight)
+			if !listening || remaining <= 0 || (complete && !flight.Bool) {
+				appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(message, "\n", " ・ "))
+				a.emit("collage:parking", message)
+				return
+			}
 		}
 		time.Sleep(min(10*time.Millisecond, remaining))
 	}
