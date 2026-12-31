@@ -1783,12 +1783,31 @@ type VRChatWorldCache struct {
 	path     string
 	size     int64
 	modified time.Time
+	tail     [sha256.Size]byte
 	meta     AutoCaptureVRChatMetadata
 }
 
 func SnapshotVRChatWorld(logDir string) AutoCaptureVRChatMetadata {
 	var cache VRChatWorldCache
 	return cache.Snapshot(logDir)
+}
+
+// VRChatはログの末尾に追記する。Windowsで短時間に同じ長さのログへ
+// 入れ替わると更新時刻も一致し得るため、末尾も照合してから再利用する。
+const worldLogTailSize = 4096
+
+func (c *VRChatWorldCache) matchesTail(path string) bool {
+	f, err := os.Open(path) // #nosec G304 -- same VRChat output log as Snapshot.
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var buf [worldLogTailSize]byte
+	n := min(c.size, worldLogTailSize)
+	if _, err = f.ReadAt(buf[:n], c.size-n); err != nil {
+		return false
+	}
+	return sha256.Sum256(buf[:n]) == c.tail
 }
 
 func (c *VRChatWorldCache) Snapshot(logDir string) AutoCaptureVRChatMetadata {
@@ -1802,7 +1821,7 @@ func (c *VRChatWorldCache) Snapshot(logDir string) AutoCaptureVRChatMetadata {
 		*c = VRChatWorldCache{}
 		return AutoCaptureVRChatMetadata{}
 	}
-	if path == c.path && info.Size() == c.size && info.ModTime().Equal(c.modified) {
+	if path == c.path && info.Size() == c.size && info.ModTime().Equal(c.modified) && c.matchesTail(path) {
 		return c.meta
 	}
 	*c = VRChatWorldCache{}
@@ -1811,9 +1830,15 @@ func (c *VRChatWorldCache) Snapshot(logDir string) AutoCaptureVRChatMetadata {
 		return AutoCaptureVRChatMetadata{}
 	}
 	meta := parseVRChatWorldMetadata(string(data))
-	// 追記中なら次の信号で再読込する。保持するのはIDだけで、ログ本文は参照しない。
+	// 追記中なら次の信号で再読込する。IDと比較用の情報だけを保持し、ログ本文への参照は残さない。
 	if int64(len(data)) == info.Size() {
-		*c = VRChatWorldCache{path: path, size: info.Size(), modified: info.ModTime(), meta: meta}
+		*c = VRChatWorldCache{
+			path:     path,
+			size:     info.Size(),
+			modified: info.ModTime(),
+			tail:     sha256.Sum256(data[max(0, len(data)-worldLogTailSize):]),
+			meta:     meta,
+		}
 	}
 	return meta
 }

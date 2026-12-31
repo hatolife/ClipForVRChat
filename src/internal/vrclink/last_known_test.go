@@ -104,7 +104,13 @@ func TestLastKnownBasisKeepsPoseAcrossAvatarChangeOnly(t *testing.T) {
 	l.cfg.AutoCapture.Presence.OutputLogDirectory = dir
 	change := func(place, avatar string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "output_log_test.txt"), []byte("Joining "+place+"\nLoading avatar "+avatar+"\n"), 0600); err != nil {
+		path := filepath.Join(dir, "output_log_test.txt")
+		if err := os.WriteFile(path, []byte("Joining "+place+"\nLoading avatar "+avatar+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Windowsでサイズと更新時刻が両方変わらない連続更新を再現する。
+		at := time.Unix(1700000000, 0)
+		if err := os.Chtimes(path, at, at); err != nil {
 			t.Fatal(err)
 		}
 	}
