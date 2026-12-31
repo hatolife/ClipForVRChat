@@ -42,8 +42,11 @@ export function intervalLabel(seconds) {
 // captureSummary は自動撮影の進み具合を、時間表示、説明、進んだ割合へまとめる。
 export function captureSummary(status, now = Date.now()) {
   if (!status?.enabled || status.phase === 'stopped') return { text: '停止中', note: '自動撮影は動いていません', ratio: 0, running: false }
-  if (status.phase === 'capturing') return { text: '撮影中', note: '構図を順番に撮っています', ratio: 1, running: true }
+  if (status.phase === 'capturing') return { text: '撮影中', note: '撮影と保存を進めています', ratio: 1, running: true }
   const remaining = remainingLabel(status.nextAt, now)
+  if (status.phase === 'preparing' && remaining && Date.parse(status.nextAt) > now) {
+    return { text: remaining, note: '初回待機の残り', ratio: 0, running: true }
+  }
   if (status.phase === 'waiting' && remaining) {
     const total = Math.max(1, status.intervalSec) * 1000
     const ratio = Math.min(1, Math.max(0, 1 - (Date.parse(status.nextAt) - now) / total))

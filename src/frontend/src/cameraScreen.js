@@ -16,9 +16,7 @@ export const CameraScreen = {
     fallback() { return this.app.effectiveAutoCapturePreplacedLocalAnchor },
     schedule() { return this.app.autoCaptureSettings.schedule },
     intervalText() {
-      const count = this.app.scheduledViews.length
-      const target = count ? '合成（' + count + '構図）' : this.app.enabledAutoCaptureViewCount + '構図'
-      return intervalLabel(this.schedule.captureIntervalSec) + 'に' + target
+      return intervalLabel(this.schedule.captureIntervalSec) + 'に' + this.app.captureTarget
     },
     canReset() { return defaultViewIds.has(this.view?.id) },
     ...cameraBasis,
@@ -55,7 +53,7 @@ export const CameraScreen = {
     round,
     ...cameraPose,
     included(view) {
-      return this.app.scheduledViews.length ? this.app.scheduledViews.includes(view.id) : view.enabled
+      return this.app.state.config.scheduledCollage ? this.app.scheduledViews.includes(view.id) : view.enabled
     },
     commit() { this.app.commitConfig() },
     toggle(view, key) {
@@ -198,7 +196,7 @@ export const CameraScreen = {
   template: `
     <section class="camera">
       <aside class="shots" aria-label="構図の一覧">
-        <button v-if="app.scheduledViews.length" type="button" class="secondary" @click="app.showMultiCamera('順次撮影')" :disabled="testing">定期撮影の合成を編集</button>
+        <button v-if="app.state.config.scheduledCollage" type="button" class="secondary" @click="app.showMultiCamera('定期撮影')" :disabled="testing">定期撮影の合成を編集</button>
         <article v-for="item in views" :key="item.id" class="shot" :class="{ on: view && item.id === view.id, off: !included(item) }">
           <button type="button" class="shot-image" :aria-label="item.name + 'を編集'" :aria-pressed="Boolean(view && item.id === view.id)" @click="selectedId = item.id">
             <img v-if="latestPhotos[item.id] && app.photoSource(latestPhotos[item.id])" :src="app.photoSource(latestPhotos[item.id])" alt="" @error="app.photoFailed(latestPhotos[item.id])" />
@@ -207,7 +205,7 @@ export const CameraScreen = {
           </button>
           <div class="shot-name">
             <strong>{{ item.name || '名前なし' }}</strong>
-            <span v-if="app.scheduledViews.length" class="subtle">{{ included(item) ? '合成に使用' : '対象外' }}</span>
+            <span v-if="app.state.config.scheduledCollage" class="subtle">{{ included(item) ? '合成に使用' : '対象外' }}</span>
             <label v-else class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
           </div>
         </article>

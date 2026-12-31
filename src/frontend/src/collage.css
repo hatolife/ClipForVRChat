@@ -1,6 +1,6 @@
 .collage {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -8,7 +8,8 @@
   background: var(--bg);
 }
 .collage .cl-toolbar { display: flex; gap: 14px; align-items: center; padding: 9px 16px; border-bottom: 1px solid var(--line) }
-.collage .cl-toolbar small { margin-left: auto }
+.collage .cl-toolbar small { min-width: 0; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.collage .cl-toolbar .notice { color: var(--accent-text); font-weight: 600 }
 .collage .cl-description { color: var(--text-2); font-size: 13px }
 .collage .cl-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 32%, 420px); min-height: 0 }
 .collage .cl-row, .collage .cl-preview label, .collage .cl-controls label {
@@ -107,4 +108,35 @@
   .collage .cl-toolbar { padding: 6px 12px }
   .collage .cl-preview, .collage fieldset.cl-controls { padding: 10px }
   .collage .cl-stage { height: 32vh }
+}
+
+/* 撮影中もプレビューを隠さず、停止操作はスクロールの外に置く。 */
+.collage .cl-timer { background: var(--raised); border-top: 1px solid var(--line); padding: 10px 16px; display: grid; gap: 6px; font-size: 13px }
+.collage .cl-timer-main, .collage .cl-timer-info, .collage .cl-timing, .collage .cl-timing label { display: flex; align-items: center; gap: 14px }
+.collage .cl-timer-heading { min-width: 0; font-size: 14px }
+.collage .cl-timer-heading small { font-size: 12px }
+.collage .cl-timer-main .capture-progress { flex: 1 0 auto; padding-left: 6px; border-left: 1px solid var(--line) }
+.collage .cl-timer .capture-time { padding-left: 8px }
+.collage .cl-timer .capture-time strong { font-size: 18px }
+.collage .cl-timer .capture-progress:not(.running) .capture-time strong { font-size: 14px }
+.collage .cl-timer .capture-progress:not(.running) span { display: none }
+.collage .cl-timing, .collage .cl-timer button { flex: none; white-space: nowrap }
+.collage .cl-timing label { gap: 6px }
+.collage .cl-timing input[type=number] { height: 30px; width: 80px; padding: 4px 6px; font-variant-numeric: tabular-nums }
+.collage .cl-timer-main > button { min-height: 34px; padding-inline: 16px; font-weight: 600 }
+.collage .cl-stop-timer { color: var(--danger); border-color: currentColor }
+.collage .cl-timer-info { gap: 8px }
+.collage .cl-timer-info small { flex: 1; font-size: 12px }
+.collage .cl-timer-info button { font-size: 12px; min-height: 26px; padding: 3px 10px }
+.collage .cl-timer-error { max-height: 3.1em; overflow: auto }
+@media (max-width: 955px) {
+  .collage .cl-timer { padding: 8px 12px }
+  .collage .cl-timer-main { flex-wrap: wrap; gap: 6px 12px }
+  .collage .cl-timer .capture-time { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 6px }
+  .collage .cl-timing { order: 1; flex: 1 0 100%; flex-wrap: wrap; gap: 6px 14px }
+}
+@media (max-width: 600px) {
+  .collage .cl-timer-main .capture-time span { display: none }
+  .collage .cl-timer-info { flex-wrap: wrap }
+  .collage .cl-timer-info small { flex: 1 0 100% }
 }

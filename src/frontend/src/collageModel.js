@@ -60,8 +60,8 @@ export function photoLayout(files, previous) {
   return layout
 }
 
-export function scheduleViews(layout) {
-  return [...new Set((layout?.panels || []).map(p => p.view).filter(Boolean))]
+export function scheduleViews(layout, field = 'view') {
+  return [...new Set((layout?.panels || []).map(p => p[field]).filter(Boolean))]
 }
 
 export function scheduledLayout(layout) {

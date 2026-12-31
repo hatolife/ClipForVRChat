@@ -1,3 +1,4 @@
+import { scheduleInputs } from './collageSchedule.js'
 import { createApp } from 'vue/dist/vue.esm-bundler.js'
 import './style.css'
 import './collage.css'
@@ -178,7 +179,7 @@ const vueApp = createApp({
       return withCameraViewDefaults(this.autoCaptureSettings.views || [])
     },
     enabledAutoCaptureViewCount() {
-      return this.scheduledViews.length || this.autoCaptureViews.filter((view) => view.enabled).length
+      return this.state.config?.scheduledCollage ? scheduleInputs(this.state.config).length : this.autoCaptureViews.filter((view) => view.enabled).length
     },
     settingsTabLabel() {
       return this.settingsTabs.find((tab) => tab.id === this.settingsTab)?.label || '設定'
@@ -1491,7 +1492,8 @@ const vueApp = createApp({
               </li>
               <li>
                 <strong>複数の構図や写真を1枚にまとめる</strong>
-                <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。「定期撮影に適用」で同じ配置を繰り返し使えます。</p>
+                <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。画面下で間隔を指定して「定期撮影を開始」を押すと、この配置で繰り返し撮影します。</p>
+                <p>定期撮影は「カメラ」と共通です。別の画面でも撮影を続け、「自動撮影」の設定で保存・投稿します。変更は「定期撮影に適用」で反映し、止めるには「定期撮影を停止」を押します。固定Dollyは毎回経路を入れ替えて撮影後に退避します。送信元指定では配信中の映像だけを受信します。</p>
                 <p>手元の写真は「画像」に切り替えてドロップするか、「写真」で選んで「マルチカメラで合成」を押します。枠ごとに位置と拡大率を調整し、「合成して出力」を押してください。</p>
               </li>
               <li>
@@ -2030,7 +2032,7 @@ const vueApp = createApp({
               </div>
             </div>
             <div class="setting-row">
-              <div><strong>構図</strong><p>位置、拡大率、写すもの、撮る順番はカメラ画面で決めます。いまは{{ autoCaptureViews.length }}個のうち{{ enabledAutoCaptureViewCount }}個を撮影します。</p></div>
+              <div><strong>構図</strong><p>位置、拡大率、写すもの、撮る順番はカメラ画面で決めます。定期撮影の対象は{{ captureTarget }}です。</p></div>
               <button type="button" class="secondary" @click="navigateTo('camera')">カメラ画面を開く</button>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.schedule.enabled')">
@@ -2046,7 +2048,7 @@ const vueApp = createApp({
               <label><input type="number" min="0" step="1" v-model.number="autoCaptureSettings.schedule.initialDelaySec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
             </div>
             <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureOnStart')]">
-              <div><strong>開始時に撮影</strong><p>AvatarBeaconのOSC基準が確定したら、定期撮影の初回待機とは別に1回撮影します。ワールド移動中は延期します。</p></div>
+              <div><strong>開始時に撮影</strong><p>初回待機後、撮影に必要な信号が揃ったら1回撮影します。オフの場合はさらに撮影間隔の分だけ待ちます。</p></div>
               <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.captureOnStart" :disabled="!autoCaptureSettings.schedule.enabled" /><span></span></label>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.idle')">
@@ -2327,7 +2329,7 @@ const vueApp = createApp({
           <div class="indeterminate-progress"><span></span></div>
         </div>
       </div>
-      <div v-if="toast" class="toast">{{ toast }}</div>
+      <div v-if="toast && (mini || screen !== 'multiCamera')" class="toast">{{ toast }}</div>
     </main>
   `
 })

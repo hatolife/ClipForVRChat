@@ -64,3 +64,18 @@ test('定期撮影の投稿対象が切り替わるときは投稿先が同じ�
   config.autoCapture.schedule.enabled = false
   assert.deepEqual(changed(c => { c.scheduledCollage = null }, config), [])
 })
+
+test('マルチカメラの定期投稿は開始・入力変更・方式変更で確認し、間隔や停止だけなら確認しない', () => {
+  const cfg = makeConfig()
+  cfg.scheduledCollage = { onlyComposite: true, panels: [{ sender: 'A' }, { sender: 'B' }] }
+  cfg.scheduledSpout = { mode: 'senders' }
+  const active = structuredClone(cfg)
+  active.autoCapture.schedule.enabled = true
+  const items = postingChanges(cfg, active)
+  assert.equal(items.length, 1)
+  assert.match(items[0].detail, /Spout送信元の合成画像のみ/)
+  assert.deepEqual(changed(c => { c.scheduledCollage.panels[0].sender = 'C' }, active), ['autoCapture'])
+  assert.deepEqual(changed(c => { c.scheduledSpout.mode = 'dolly' }, active), ['autoCapture'])
+  assert.deepEqual(changed(c => { c.autoCapture.schedule.captureIntervalSec = 10 }, active), [])
+  assert.deepEqual(changed(c => { c.autoCapture.schedule.enabled = false }, active), [])
+})

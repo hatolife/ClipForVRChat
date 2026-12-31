@@ -77,12 +77,17 @@ export function webhookFor(config, source) {
 function collagePosting(config) {
   const layout = config.scheduledCollage
   if (!layout) return ''
+  if (config.scheduledSpout?.mode === 'dolly') return '固定Dollyの合成画像のみ'
+  if (config.scheduledSpout?.mode === 'senders') return '指定したSpout送信元の合成画像のみ'
   return layout.onlyComposite ? '合成画像のみ' : '各構図の画像と合成画像'
 }
 
 function posting(config, source) {
   return {
     collage: source.id === 'autoCapture' ? collagePosting(config) : '',
+    inputs: source.id === 'autoCapture' && config.scheduledSpout
+      ? JSON.stringify(config.scheduledCollage?.panels?.map(p => config.scheduledSpout.mode === 'senders' ? p.sender : p.view))
+      : '',
     active: sourceEnabled(config, source.id) && actionEnabled(config, source.id, 'uploadDiscord'),
     target: webhookFor(config, source.id),
     directory: source.directoryPath ? String(valueAt(config, source.directoryPath) || '') : ''
@@ -92,9 +97,9 @@ function posting(config, source) {
 // postingChanges は変更後に新しく投稿される画像の種類と、送り先や見張る場所が変わる種類を返す。
 export function postingChanges(before, after) {
   return automationSources.map((source) => ({ source, from: posting(before, source), to: posting(after, source) }))
-    .filter(({ from, to }) => to.active && (!from.active || (to.target && from.target !== to.target) || from.directory !== to.directory || from.collage !== to.collage))
+    .filter(({ from, to }) => to.active && (!from.active || (to.target && from.target !== to.target) || from.directory !== to.directory || from.collage !== to.collage || from.inputs !== to.inputs))
     .map(({ source, from, to }) => ({ id: source.id, label: source.label,
-      ...(from.collage !== to.collage ? { detail: '定期撮影で' + (to.collage || '各構図の画像') + 'を投稿します。' } : {}),
+      ...(from.collage !== to.collage || from.inputs !== to.inputs || (!from.active && to.collage) ? { detail: '定期撮影で' + (to.collage || '各構図の画像') + 'を投稿します。' } : {}),
       started: !from.active, target: to.target, directory: to.directory }))
 }
 
