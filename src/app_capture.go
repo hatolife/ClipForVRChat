@@ -12,12 +12,13 @@ import (
 
 // AutoCaptureStatus は自動撮影の進み具合を画面へ渡す。
 type AutoCaptureStatus struct {
-	Enabled     bool   `json:"enabled"`
-	Phase       string `json:"phase"`
-	NextAt      string `json:"nextAt,omitempty"`
-	IntervalSec int    `json:"intervalSec"`
-	ViewCount   int    `json:"viewCount"`
-	LastError   string `json:"lastError,omitempty"`
+	Enabled        bool   `json:"enabled"`
+	Phase          string `json:"phase"`
+	NextAt         string `json:"nextAt,omitempty"`
+	IntervalSec    int    `json:"intervalSec"`
+	ViewCount      int    `json:"viewCount"`
+	LastError      string `json:"lastError,omitempty"`
+	UnchangedViews bool   `json:"unchangedViews,omitempty"`
 }
 
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
@@ -217,10 +218,11 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	cfg.DiagnosticLogPath = logPath
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
 	var results []appcore.Result
+	var unchanged bool
 	if cfg.ScheduledSpout != nil {
 		results, err = a.runScheduledSpout(ctx, cfg, release)
 	} else {
-		results, err = a.runScheduledViews(ctx, cfg, release)
+		results, unchanged, err = a.runScheduledViews(ctx, cfg, release)
 	}
 	release()
 	a.mu.Lock()
@@ -245,6 +247,9 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 			errorCount++
 		}
 	}
+	if ctx.Err() == nil {
+		a.unchangedViews = unchanged && errorCount == 0
+	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch complete: results=%d errors=%d", len(results), errorCount)
 	visible := autoCaptureVisibleResults(results)
 	a.finishAutoCaptureResultsLocked(cfg, visible)
@@ -263,18 +268,21 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	a.state.Mode = autoCaptureResultMode(a.state.Mode)
 }
 
-func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func()) ([]appcore.Result, error) {
+func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func()) ([]appcore.Result, bool, error) {
 	cfg, err := a.link.PrepareCapture(cfg)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	runner := a.captureRunner(cfg, release)
+	var unchanged bool
+	runner.OnUnchangedViews = func() { unchanged = true }
 	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
 	if a.photoSuppression.Begin(cfg) {
 		defer a.photoSuppression.End()
 		runner.ReserveSourcePath = a.photoSuppression.Reserve
 	}
-	return appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
+	results, err := appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
+	return results, unchanged, err
 }
 
 // finishAutoCaptureResultsLocked は自動撮影の結果へ場所と同席者を補い、必要なら最後のURLをコピーする。
@@ -333,6 +341,9 @@ func (a *App) setAutoCaptureProgressLocked(progress appcore.AutoCaptureProgress)
 	if progress.Phase == appcore.AutoCapturePhaseCapturing {
 		a.autoCaptureLastError = ""
 	}
+	if progress.Phase == appcore.AutoCapturePhaseCapturing || progress.Phase == appcore.AutoCapturePhaseStopped {
+		a.unchangedViews = false
+	}
 	a.autoCaptureProgress = progress
 	a.emitAutoCaptureStatusLocked()
 }
@@ -376,6 +387,9 @@ func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 	}
 	status.ViewCount = captureViewCount(a.state.Config)
 	status.LastError = a.autoCaptureLastError
+	cfg := a.state.Config
+	status.UnchangedViews = a.unchangedViews && status.Enabled && status.LastError == "" && status.ViewCount > 1 &&
+		cfg.ScheduledSpout == nil && cfg.AutoCapture.Capture.Mode == "stream" && !cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled()
 	return status
 }
 

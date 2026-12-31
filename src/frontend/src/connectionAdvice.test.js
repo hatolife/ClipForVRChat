@@ -101,3 +101,21 @@ test('基準位置を必要としない定期Spout撮影でAvatarBeaconを要求
   config.autoCapture.views[0].coordinateSpace = 'world'
   assert.equal(label({ mode: 'dolly' }), 'VRChatと接続中')
 })
+
+test('前回の定期撮影で映像が似ていたときだけ、カメラの開閉と区別して写真に案内する', () => {
+  const context = connectionContext(modeZero, streamConfig, list, 3100)
+  const capture = { enabled: true, unchangedViews: true }
+  const advice = connectionAdvice(modeZero, context, capture)
+  assert.equal(advice.level, 'warn')
+  assert.equal(advice.label, '前回の構図を確認')
+  assert.equal(advice.reviewPhotos, true)
+  assert.match(advice.detail, /カメラ位置の応答/)
+  assert.doesNotMatch(JSON.stringify(advice), /閉じ|失敗|停止/)
+  for (const patch of [{ enabled: false }, { lastError: '撮影に失敗' }, { unchangedViews: false }]) {
+    assert.equal(connectionAdvice(modeZero, context, { ...capture, ...patch }).level, 'ok')
+  }
+  assert.equal(connectionAdvice(modeZero, { ...context, fallback: true }, capture).level, 'ok')
+  assert.equal(connectionAdvice({ ...modeZero, receiving: false }, context, capture).label, 'VRChatを待っています')
+  assert.equal(connectionAdvice({ ...modeZero, beacon: {} }, context, capture).label, '自分の位置が不明')
+  assert.equal(connectionAdvice(modeZero, {}, capture).label, 'カメラが閉じています')
+})

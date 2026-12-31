@@ -196,3 +196,43 @@ func TestMiniWindowFitsWorkArea(t *testing.T) {
 		t.Fatalf("small work area: y=%d", got)
 	}
 }
+
+func TestUnchangedViewsOnlyWarnForCompletedStreamSchedule(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	cfg := &a.state.Config
+	ac := &cfg.AutoCapture
+	ac.Schedule.Enabled = true
+	ac.Capture.Mode = "stream"
+	ac.Capture.PreplacedLocalAnchor = nil
+	ac.Views = []appcore.CameraViewConfig{{Enabled: true, ID: "first"}, {Enabled: true, ID: "second"}}
+	a.unchangedViews = true
+	status := a.GetAutoCaptureStatus()
+	if !status.UnchangedViews || status.LastError != "" || status.ViewCount != 2 {
+		t.Fatalf("missing warning %+v", status)
+	}
+	for _, stage := range []string{"error", "stopped", "one view", "photo", "fixed camera", "new batch", "timer off"} {
+		t.Run(stage, func(t *testing.T) {
+			ac.Schedule.Enabled = stage != "timer off"
+			ac.Views[1].Enabled = stage != "one view"
+			ac.Capture.Mode = "stream"
+			if stage == "photo" {
+				ac.Capture.Mode = "photo"
+			}
+			fixed := stage == "fixed camera"
+			ac.Capture.PreplacedLocalAnchor = &fixed
+			a.unchangedViews = true
+			a.autoCaptureLastError = ""
+			switch stage {
+			case "error":
+				a.autoCaptureLastError = "test"
+			case "new batch":
+				a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
+			case "stopped":
+				a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
+			}
+			if a.GetAutoCaptureStatus().UnchangedViews {
+				t.Fatal("stale warning")
+			}
+		})
+	}
+}

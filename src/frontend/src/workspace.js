@@ -42,7 +42,7 @@ export const workspace = {
       return connectionContext(this.connection, this.state.config, this.spoutStatus)
     },
     advice() {
-      return connectionAdvice(this.connection, this.connectionContext)
+      return connectionAdvice(this.connection, this.connectionContext, this.captureStatus)
     },
     webhookMissingSources() {
       return this.state.config ? missingWebhookSources(this.state.config) : []
