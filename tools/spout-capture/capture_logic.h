@@ -27,16 +27,18 @@ inline bool is_vrchat_sender(const std::string &candidate) {
   return false;
 }
 
-// VRChat's numbered shared textures can outlive a missing Spout sender-list
-// entry. Only supplement known slots with live, usable texture metadata.
+// Spout の一覧にない場合も共有テクスチャの存在を確認できた名前だけを補う。
+template <typename Probe>
+void include_live_sender(std::vector<std::string> &names, const std::string &name, Probe available) {
+  const bool listed = std::any_of(names.begin(), names.end(), [&](const std::string &entry) {
+    return sender_matches_requested(entry, name);
+  });
+  if (!listed && available(name)) names.push_back(name);
+}
+
 template <typename Probe>
 void include_vrchat_senders(std::vector<std::string> &names, Probe available) {
-  for (const std::string name : vrchat_senders) {
-    const bool listed = std::any_of(names.begin(), names.end(), [&](const std::string &entry) {
-      return sender_matches_requested(entry, name);
-    });
-    if (!listed && available(name)) names.push_back(name);
-  }
+  for (const auto *name : vrchat_senders) include_live_sender(names, name, available);
 }
 
 // Only probe a specifically requested name. Do not auto-select the
@@ -44,6 +46,13 @@ void include_vrchat_senders(std::vector<std::string> &names, Probe available) {
 inline bool direct_sender_candidate(const std::string &requested, const std::string &output) {
   return !requested.empty() && requested.size() < 256 &&
          !sender_matches_requested(requested.substr(0, output.size()), output);
+}
+
+// 手動選択した名前の確認は自動選択の候補に影響させない。
+template <typename Probe>
+void include_requested_sender(std::vector<std::string> &names, const std::string &requested,
+                              const std::string &output, Probe available) {
+  if (direct_sender_candidate(requested, output)) include_live_sender(names, requested, available);
 }
 
 // 2バッファ受信の最初の有効コピーは前回画像なので、構図ごとに捨てる。

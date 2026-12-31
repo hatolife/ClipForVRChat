@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,23 @@ func TestClassifyCapturedImageValidationFailure(t *testing.T) {
 				t.Fatalf("message = %q, want substring %q", message, tt.wantText)
 			}
 		})
+	}
+}
+
+func TestSpoutListSenderSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		auto bool
+		want []string
+	}{
+		{"Named Camera", false, []string{"--list-senders", "--sender", "Named Camera"}},
+		{"Named Camera", true, []string{"--list-senders"}},
+		{"  ", false, []string{"--list-senders"}},
+	} {
+		cfg := AutoCaptureStreamConfig{SpoutSenderName: tc.name, SpoutAutoSelect: tc.auto}
+		if got := withSpoutSender([]string{"--list-senders"}, cfg); !slices.Equal(got, tc.want) {
+			t.Errorf("name=%q auto=%t: args=%q, want %q", tc.name, tc.auto, got, tc.want)
+		}
 	}
 }
 

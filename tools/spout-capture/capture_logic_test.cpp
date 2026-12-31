@@ -42,6 +42,21 @@ void test_missing_vrchat_senders() {
   expect(!spout_capture::direct_sender_candidate("", output), "do not extend automatic discovery");
   expect(!spout_capture::direct_sender_candidate("clipforvrchat COLLAGE (2)", output), "exclude loopback");
   expect(!spout_capture::direct_sender_candidate(std::string(256, 'x'), output), "no truncated matches");
+
+  names.clear();
+  requests.clear();
+  const auto probe = [&](const std::string &name) {
+    requests.push_back(name);
+    return name == "named camera";
+  };
+  spout_capture::include_requested_sender(names, "", output, probe);
+  spout_capture::include_requested_sender(names, "clipforvrchat COLLAGE (2)", output, probe);
+  spout_capture::include_requested_sender(names, "offline", output, probe);
+  expect(names.empty(), "offline names do not suppress recovery");
+  spout_capture::include_requested_sender(names, "named camera", output, probe);
+  spout_capture::include_requested_sender(names, "Named Camera", output, probe);
+  expect(names == std::vector<std::string>{"named camera"}, "include the requested live sender once");
+  expect(requests == std::vector<std::string>{"offline", "named camera"}, "probe only missing external names");
 }
 
 void test_analyze_rgba_frame_tracks_transparency() {
