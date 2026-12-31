@@ -191,7 +191,7 @@ func TestCollageScheduleStopDoesNotReportFailedPhoto(t *testing.T) {
 	a := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Config: cfg, Message: "停止済み"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	a.runAutoCaptureBatch(ctx, cfg)
+	a.runAutoCaptureBatch(ctx, cfg, nil)
 	if a.state.Message != "停止済み" || len(a.state.Results) != 0 || a.autoCapturePending != 0 {
 		t.Fatal("cancelled timer ran a capture")
 	}
@@ -271,7 +271,7 @@ func TestScheduledSpoutNoFallback(t *testing.T) {
 	}
 	for mode, reason := range map[string]string{appcore.ScheduledSpoutSenders: "入力", "invalid": "撮影方式"} {
 		cfg.ScheduledSpout.Mode = mode
-		a.runAutoCaptureBatch(t.Context(), cfg)
+		a.runAutoCaptureBatch(t.Context(), cfg, nil)
 		if got := a.GetAutoCaptureStatus().LastError; !strings.Contains(got, reason) || len(a.state.Results) != 0 || a.autoCapturePending != 0 || a.cameraReleased != nil {
 			t.Fatalf("unexpected fallback or leaked camera for %s: %q", mode, got)
 		}
@@ -308,13 +308,13 @@ cat >/dev/null
 		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Missing", Zoom: 1}},
 		Cuts:   []collage.Cut{{Position: .5, Color: "#ffffff"}}}
 	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
-	a.runAutoCaptureBatch(t.Context(), cfg)
+	a.runAutoCaptureBatch(t.Context(), cfg, nil)
 	if len(a.state.Results) != 0 || !strings.Contains(a.GetAutoCaptureStatus().LastError, "Missing") {
 		t.Fatal("incomplete composite was saved or failure not reported")
 	}
 	cfg.ScheduledCollage.Panels[1].Sender = "Right"
 	for i := 1; i <= 2; i++ {
-		a.runAutoCaptureBatch(t.Context(), cfg)
+		a.runAutoCaptureBatch(t.Context(), cfg, nil)
 		if got := a.GetAutoCaptureStatus(); got.LastError != "" || len(a.state.Results) != i || len(a.state.History) != i {
 			t.Fatalf("scheduled batch %d: %+v results=%d history=%d", i, got, len(a.state.Results), len(a.state.History))
 		}
@@ -334,6 +334,35 @@ cat >/dev/null
 	}
 	if len(a.collageInputs.frames) != 0 || a.collageParked.Load() {
 		t.Fatal("named inputs changed editor or Dolly state")
+	}
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.AutoCapture.Similarity.Mode = appcore.SimilarityAll
+	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
+	tick(t.Context())
+	tick(t.Context())
+	if got := a.GetAutoCaptureStatus(); got.LastError != "" || got.LastNotice == "" || len(a.state.Results) != 3 || len(a.state.History) != 3 {
+		t.Fatalf("duplicate changed history: %+v results=%d history=%d", got, len(a.state.Results), len(a.state.History))
+	}
+}
+
+func TestSimilarCaptureNoticeAndVisibility(t *testing.T) {
+	results := []appcore.Result{
+		{SkippedSave: true, SkippedPost: true, PhotoRecycled: true},
+		{SkippedSave: true, PhotoRetained: true},
+		{OutputPath: "saved.png", SkippedPost: true},
+		{Error: "failed"},
+	}
+	got := similarCaptureNotice(results)
+	for _, part := range []string{"保存2件", "投稿2件", "原本1枚をごみ箱", "原本1枚を残し"} {
+		if !strings.Contains(got, part) {
+			t.Fatal(got)
+		}
+	}
+	if visible := autoCaptureVisibleResults(results); len(visible) != 2 || visible[0].OutputPath == "" || visible[1].Error == "" {
+		t.Fatal("missing local result or error, or skipped result became visible")
+	}
+	if len(autoCaptureVisibleResults(results[:2])) != 0 || similarCaptureNotice(results[3:]) != "" {
+		t.Fatal("empty batch produced a result or stale notice")
 	}
 }
 

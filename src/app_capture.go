@@ -18,6 +18,7 @@ type AutoCaptureStatus struct {
 	IntervalSec int    `json:"intervalSec"`
 	ViewCount   int    `json:"viewCount"`
 	LastError   string `json:"lastError,omitempty"`
+	LastNotice  string `json:"lastNotice,omitempty"`
 }
 
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
@@ -43,6 +44,7 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 	a.photoWatcherCancel = nil
 	a.autoCaptureLiveConfig = nil
 	a.autoCaptureLastError = ""
+	a.autoCaptureLastNotice = ""
 	a.autoCaptureSchedule = cfg.AutoCapture.Schedule
 	a.autoCaptureUpdates = nil
 	a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
@@ -191,7 +193,7 @@ func (a *App) scheduledConfig(cfg appcore.Config) appcore.Config {
 	return cfg
 }
 
-func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
+func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, comparison *appcore.CaptureComparison) {
 	cfg = a.scheduledConfig(cfg)
 	kind := cameraScheduled
 	if cfg.ScheduledSpout != nil || cfg.AutoCapture.Capture.Mode == "stream" {
@@ -217,9 +219,9 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
 	var results []appcore.Result
 	if cfg.ScheduledSpout != nil {
-		results, err = a.runScheduledSpout(ctx, cfg, release)
+		results, err = a.runScheduledSpout(ctx, cfg, release, comparison)
 	} else {
-		results, err = a.runScheduledViews(ctx, cfg, release)
+		results, err = a.runScheduledViews(ctx, cfg, release, comparison)
 	}
 	release()
 	a.mu.Lock()
@@ -246,6 +248,10 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch complete: results=%d errors=%d", len(results), errorCount)
 	visible := autoCaptureVisibleResults(results)
+	a.autoCaptureLastNotice = similarCaptureNotice(results)
+	if a.autoCaptureLastNotice != "" {
+		appcore.AppendDiagnosticLog(logPath, "auto-capture similarity: %s", a.autoCaptureLastNotice)
+	}
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
 		a.state.Results = append(visible, a.state.Results...)
@@ -253,21 +259,69 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config) {
 			a.state.History = history
 		}
 		a.state.Message = fmt.Sprintf("自動撮影で%d件撮影しました。", len(visible))
-		for _, result := range results {
+		for _, result := range visible {
 			a.emit("auto-photo:result", appcore.AutoPhotoEvent{Path: result.SourcePath, Result: result, Error: result.Error})
 		}
+	} else if a.autoCaptureLastNotice != "" {
+		a.state.Message = a.autoCaptureLastNotice
+		a.emitAutoCaptureStatusLocked()
+		return
 	} else if len(results) > 0 {
 		a.state.Message = summarizeAutoCaptureErrors(results)
 	}
 	a.state.Mode = autoCaptureResultMode(a.state.Mode)
 }
 
-func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func()) ([]appcore.Result, error) {
+func similarCaptureNotice(results []appcore.Result) string {
+	var saves, posts, recycled, retained int
+	for _, r := range results {
+		if r.SkippedSave {
+			saves++
+		}
+		if r.SkippedPost {
+			posts++
+		}
+		if r.PhotoRecycled {
+			recycled++
+		}
+		if r.PhotoRetained {
+			retained++
+		}
+	}
+	var parts []string
+	if saves > 0 {
+		parts = append(parts, fmt.Sprintf("保存%d件", saves))
+	}
+	if posts > 0 {
+		parts = append(parts, fmt.Sprintf("投稿%d件", posts))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	message := "似た写真の" + strings.Join(parts, "・") + "を見送りました。"
+	if recycled > 0 {
+		message += fmt.Sprintf("原本%d枚をごみ箱に移しました。", recycled)
+	}
+	if retained > 0 {
+		message += fmt.Sprintf("安全のため原本%d枚を残しました。", retained)
+	}
+	return message
+}
+
+func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func(), comparison *appcore.CaptureComparison) ([]appcore.Result, error) {
 	cfg, err := a.link.PrepareCapture(cfg)
 	if err != nil {
 		return nil, err
 	}
 	runner := a.captureRunner(cfg, release)
+	runner.Comparison = comparison
+	runner.AllowPhotoRecycle = func() bool {
+		// The user may have stopped the timer or changed their mind mid-shot.
+		live := a.scheduledConfig(cfg)
+		return ctx.Err() == nil && live.AutoCapture.Schedule.Enabled && live.AutoCapture.Capture.Mode == "photo" &&
+			live.AutoCapture.Similarity == cfg.AutoCapture.Similarity &&
+			live.AutoPhoto.PhotoDirectory == cfg.AutoPhoto.PhotoDirectory && live.ScheduledSpout == nil
+	}
 	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
 	if a.photoSuppression.Begin(cfg) {
 		defer a.photoSuppression.End()
@@ -331,6 +385,7 @@ func (a *App) setAutoCaptureProgress(ctx context.Context, progress appcore.AutoC
 func (a *App) setAutoCaptureProgressLocked(progress appcore.AutoCaptureProgress) {
 	if progress.Phase == appcore.AutoCapturePhaseCapturing {
 		a.autoCaptureLastError = ""
+		a.autoCaptureLastNotice = ""
 	}
 	a.autoCaptureProgress = progress
 	a.emitAutoCaptureStatusLocked()
@@ -375,6 +430,7 @@ func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
 	}
 	status.ViewCount = captureViewCount(a.state.Config)
 	status.LastError = a.autoCaptureLastError
+	status.LastNotice = a.autoCaptureLastNotice
 	return status
 }
 
@@ -387,6 +443,7 @@ func (a *App) GetAutoCaptureStatus() AutoCaptureStatus {
 // autoCaptureScheduler は撮影の予定と、撮影時や見送り時の処理を組み合わせる。
 func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appcore.AutoCaptureScheduler {
 	cfg.Normalize()
+	comparison := &appcore.CaptureComparison{}
 	return appcore.AutoCaptureScheduler{
 		Schedule: cfg.AutoCapture.Schedule,
 		Updates:  a.autoCaptureUpdates,
@@ -404,7 +461,7 @@ func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appc
 			a.autoCaptureLastError = a.state.Message
 			a.state.Mode = ModeResults
 		},
-		Capture:  func(ctx context.Context) { a.runAutoCaptureBatch(ctx, cfg) },
+		Capture:  func(ctx context.Context) { a.runAutoCaptureBatch(ctx, cfg, comparison) },
 		Progress: func(progress appcore.AutoCaptureProgress) { a.setAutoCaptureProgress(ctx, progress) },
 	}
 }
