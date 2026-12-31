@@ -395,3 +395,28 @@ test('自動プレビューを設定済みでも定期撮影中はタブ再表�
   assert.equal(resumed.pending, false)
   assert.equal(resumed.session.openingTimer, undefined)
 })
+
+test('前回の位置でDollyを準備し、同じ保持値による再起動はしない', async t => {
+  const pose = { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 30, z: 0 } }
+  api.GetLatestPlayerLocalBasis = async () => ({
+    source: 'avatar_osc', fresh: false, status: 'last_known', updatedAt: '2026-01-01T00:00:00Z', pose
+  })
+  t.after(() => { delete api.GetLatestPlayerLocalBasis })
+  const prepared = []
+  const ctx = {
+    session: {}, mode: 'Spout', autoPrepare: true, dollyReady: true, follow: true,
+    views: [{ id: 'front', coordinateSpace: 'player_local' }], layout: { panels: [{ view: 'front' }] },
+    cancelPreparation() {}, prepareDolly(...args) { prepared.push(args) }
+  }
+  let run
+  t.mock.method(globalThis, 'setTimeout', fn => { run = fn; return 1 })
+  MultiCameraScreen.methods.queuePreparation.call(ctx)
+  await run()
+  assert.equal(prepared.length, 1)
+  assert.equal(ctx.pending, false)
+  ctx.session.monitor = { basis: pose, motion: { pose, since: 0 } }
+  assert.equal(await MultiCameraScreen.methods.checkFollow.call(ctx, ctx.session.monitor), false)
+  assert.equal(ctx.session.monitor.motion, null)
+  assert.match(ctx.followStatus, /前回の位置/)
+  assert.equal(prepared.length, 1)
+})

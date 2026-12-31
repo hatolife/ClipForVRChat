@@ -1,3 +1,4 @@
+import { hasPlayerBasis, isLastKnownBasis } from './oscText.js'
 import { markRaw } from 'vue'
 import { api } from './appApi.js'
 import { centeredPanel, hasCustomCenter, collagePhotoPaths, photoLayout, distinctViewPlan, spoutViews, oppositeID, fillEmptyViews, followStep, preset, presets, remove, split, scheduledLayout, mapDollySenders, spoutSources } from './collageModel.js'
@@ -364,7 +365,7 @@ export const MultiCameraScreen = {
           try {
             const snapshot = await api.GetLatestPlayerLocalBasis()
             if (this.session.closed || this.session.prepareTimer !== ticket) return
-            if (snapshot.source === 'avatar_osc' && (!snapshot.fresh || snapshot.status !== 'ready')) {
+            if (snapshot.source === 'avatar_osc' && !hasPlayerBasis(snapshot)) {
               this.dollyStatus = 'AvatarBeacon受信待ち。受信すると自動で準備します。'
               this.session.prepareTimer = setTimeout(run, 1200)
               return
@@ -588,7 +589,8 @@ export const MultiCameraScreen = {
       const sample = await api.GetLatestPlayerLocalBasis()
       if (this.session.closed || this.session.monitor !== session || !this.follow || session.manual || this.pending || this.busy || this.searching) return false
       const action = followStep(session, sample, performance.now())
-      this.followStatus = action === 'waiting' ? 'AvatarBeacon受信待ち ・ 前の構図を維持' :
+      this.followStatus = isLastKnownBasis(sample) ? '前回の位置と向きを使用中' :
+        action === 'waiting' ? 'AvatarBeacon受信待ち ・ 前の構図を維持' :
         action === 'steady' ? '頭の位置・向きを追従中' : '移動を検出しました'
       if (action !== 'reload') return false
       this.followStatus = '全視点を更新中…'
