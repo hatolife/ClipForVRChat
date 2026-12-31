@@ -120,7 +120,9 @@ Stream方式で `Spout helperが見つかりません`、`Spout helperは見つ�
 
 プレイヤー基準構図は、AvatarBeacon導入済みアバターから受け取る `avatar_osc` basis を基本にします。標準OSCだけでは動かず、positionとyawはHead基準で、player root そのものではありません。専用ギミックなしの場合は `manual` basis で手動保存した基準位置をフォールバックとして使えます。確認手順は `docs/v0.1.8-avatar-osc-basis-verification.md` と `docs/v0.1.8-player-local-verification.md`、AvatarBeaconの詳細は `docs/avatarbeacon-spec.md` を参照してください。
 
-AvatarBeaconの受信が途切れると、「接続」に **前回の位置を使用** と表示し、最後に正常に受信した頭の位置と向きで撮影を続けます。移動した場合は構図がずれることがあります。再受信すると自動で更新します。アプリを終了したときや、VRChatのログからワールド・インスタンスの移動を検出したときは保持した座標を破棄します。初回の位置をまだ受信していない場合は、AvatarBeaconを入れたアバターで少し歩いてください。
+AvatarBeaconの受信が途切れると、「接続」に **前回の位置を使用** と表示し、最後に正常に受信した頭の位置と向きで撮影を続けます。移動した場合は構図がずれることがあります。再受信すると自動で更新します。アプリを終了したときや、VRChatのログからワールド・インスタンスの移動を検出したときは保持した座標を破棄します。
+
+起動時に静止していて位置が届かない場合は、同じPCのVRChatから [OSCQuery](https://docs.vrchat.com/docs/oscquery) でAvatarBeaconの現在値を取得します。VRChatのログ監視がオンで、OSCの受信が始まっている場合に使えます。取得できない場合は、AvatarBeaconを入れたアバターで少し歩いてください。
 
 「接続」の **Spout送信元を検出** は、送信元が一覧にある状態です。「マルチカメラ」で「映像確認」を押すと、保存や投稿をせずに映像を確認できます。直近に実際のフレームを受け取った場合は **Spout映像を受信済み** と表示します。
 
