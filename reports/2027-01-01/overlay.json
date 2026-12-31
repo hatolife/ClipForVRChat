@@ -1,0 +1,6 @@
+{
+  "Replace": {
+    "internal/collage/similarity_study_test.go": "../reports/2027-01-01/similarity_study_test.go",
+    "internal/appcore/output_study_test.go": "../reports/2027-01-01/output_study_test.go"
+  }
+}
