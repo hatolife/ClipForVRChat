@@ -93,7 +93,7 @@ const vueApp = createApp({
       autoCaptureListScrollTop: 0,
       pendingAutoPostConfirmation: null,
       pendingSensitiveSettingsConfirmation: null,
-      autoCaptureHelpExpanded: false,
+      autoCaptureHelpExpanded: null,
       pendingDropPaths: [],
       diagnosticGenerating: false,
       autoCaptureTestResults: {},
@@ -159,7 +159,7 @@ const vueApp = createApp({
       return Boolean(this.autoCaptureSettings.capture?.preplacedLocalAnchor)
     },
     shouldShowAutoCaptureHelpDetails() {
-      return this.autoCaptureHelpExpanded || !this.autoCaptureAvatarBeaconOK
+      return this.autoCaptureHelpExpanded ?? !this.autoCaptureAvatarBeaconOK
     },
     hasUnsavedSettings() {
       if (!this.isSettings || !this.state.config || !this.settingsBaseline) return false
@@ -229,6 +229,8 @@ const vueApp = createApp({
     }
   },
   watch: {
+    // 受信状態が変わったら案内を開くかどうかを改めて判断する。
+    autoCaptureAvatarBeaconOK() { this.autoCaptureHelpExpanded = null },
     'state.config': {
       handler() {
         this.scheduleSettingsDraftSync()
@@ -363,6 +365,7 @@ const vueApp = createApp({
     rememberSettingsBaseline(options = {}) {
       this.settingsBaseline = serializeSettings(this.state.settingsBaselineConfig || this.state.config)
       if (options.resetView === false) return
+      this.autoCaptureHelpExpanded = null
       this.settingsTab = this.includeAutomationSettings ? 'automation' : 'autoCapture'
       this.autoCaptureDetailView = ''
     },
@@ -1445,10 +1448,14 @@ const vueApp = createApp({
       <connection-screen v-else-if="screen === 'connection' && state.config" />
       <div v-else class="reference">
       <nav class="rail" aria-label="設定と案内">
-        <button v-for="tab in settingsTabs" :key="tab.id" type="button" :class="{ active: isSettings && settingsTab === tab.id, 'unsaved-setting-tab': isSettings && settingTabChanged(tab.id) }" :aria-current="isSettings && settingsTab === tab.id ? 'page' : null" :title="tab.label + (isSettings && settingTabChanged(tab.id) ? '（保存していない変更があります）' : '')" @click="isSettings ? selectSettingsTab(tab.id) : openSettingsTab(tab.id)">{{ tab.label }}</button>
+        <h3>設定</h3>
+        <button v-for="tab in settingsTabs" :key="tab.id" type="button" :class="{ 'unsaved-setting-tab': isSettings && settingTabChanged(tab.id) }" :aria-current="isSettings && settingsTab === tab.id ? 'page' : null" :title="tab.label + (isSettings && settingTabChanged(tab.id) ? '（保存していない変更があります）' : '')" @click="isSettings ? selectSettingsTab(tab.id) : openSettingsTab(tab.id)">
+          <app-icon :name="{ automation: 'photos', autoCapture: 'camera', osc: 'activity', other: 'settings' }[tab.id]" />
+          {{ tab.label }}
+        </button>
         <hr />
-        <button type="button" :class="{ active: screen === 'help' }" @click="navigateTo('help')">使い方</button>
-        <button type="button" :class="{ active: screen === 'about' || screen === 'licenses' }" @click="navigateTo('about')">情報</button>
+        <button type="button" :aria-current="screen === 'help' ? 'page' : null" @click="navigateTo('help')"><app-icon name="help" />使い方</button>
+        <button type="button" :aria-current="screen === 'about' || screen === 'licenses' ? 'page' : null" @click="navigateTo('about')"><app-icon name="info" />情報</button>
         <span class="rail-version">{{ info.version }}</span>
       </nav>
       <section v-if="view === 'help'" class="panel help">
@@ -1701,7 +1708,7 @@ const vueApp = createApp({
           <div class="settings-actions">
             <span v-if="saved" class="saved" role="status">保存しました</span>
             <button type="button" class="secondary" @click="closeSettings" title="設定画面を閉じる">閉じる</button>
-            <button v-if="state.config" type="button" @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'">{{ saving ? '保存中' : '保存' }}</button>
+            <button v-if="state.config" type="button" class="with-icon" @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'"><app-icon name="check" />{{ saving ? '保存中' : '保存' }}</button>
           </div>
         </div>
         <p v-if="state.message" class="message settings-message" :class="{ warning: isError }">{{ state.message }}</p>
@@ -1718,8 +1725,8 @@ const vueApp = createApp({
             <div v-if="!autoCaptureDetailView" class="settings-explainer">
               <strong>自動撮影は、VRChatのカメラをOSCで操作し、自動で定期的に撮影する機能です。</strong>
               <p :class="['setting-note', autoCaptureAvatarBeaconOK ? 'ok' : 'warning']">{{ autoCaptureAvatarBeaconStatusLine }}</p>
-              <div v-if="autoCaptureAvatarBeaconOK" class="settings-explainer-actions">
-                <button type="button" class="secondary" @click="autoCaptureHelpExpanded = !autoCaptureHelpExpanded" :title="shouldShowAutoCaptureHelpDetails ? '自動撮影の詳細情報を閉じる' : '自動撮影の詳細情報を開く'">{{ shouldShowAutoCaptureHelpDetails ? '詳細情報を閉じる' : '詳細情報' }}</button>
+              <div class="settings-explainer-actions">
+                <button type="button" class="secondary" :aria-expanded="shouldShowAutoCaptureHelpDetails" @click="autoCaptureHelpExpanded = !shouldShowAutoCaptureHelpDetails" :title="shouldShowAutoCaptureHelpDetails ? '自動撮影の詳細情報を閉じる' : '自動撮影の詳細情報を開く'">{{ shouldShowAutoCaptureHelpDetails ? '詳細情報を閉じる' : '詳細情報' }}</button>
               </div>
               <div v-if="shouldShowAutoCaptureHelpDetails" class="settings-explainer-detail">
                 <p>自動撮影を有効にするには2つの作業が必要です。</p>
@@ -1727,15 +1734,19 @@ const vueApp = createApp({
                   <li>アバターギミックを設定</li>
                   <li>ゲーム内でカメラを起動する</li>
                 </ol>
-                <h4>1. アバターギミックについて</h4>
-                <p>自動撮影では、アバターの正面、背面、斜めなど、アバター基準でカメラ位置を自動配置する機能を用意しています。</p>
-                <p>ワールド座標系でアバターの正面位置を計算するにはアバターの位置情報が必要ですが、公式の方法ではワールド内のアバター位置を取得できません。そのため、公式機能だけではアバター基準の自動配置を実現できません。</p>
-                <p>ClipForVRChatでは、ワールド内のプレイヤー位置をOSCで送信するアバターギミック AvatarBeacon を用意しています。AvatarBeaconをアバターに導入すると、Headの座標と向きをOSCで送信できます。</p>
-                <p>ClipForVRChatはAvatarBeaconから受信した位置と向きを使ってカメラ位置を計算し、アバター基準の自動撮影を実現します。</p>
-                <h4>2. ゲーム内カメラについて</h4>
-                <p>本来は公式機能によりOSCでカメラの表示/非表示を切り替えられますが、現在はCamera UIを閉じるとCamera OSCが効かない不具合が報告されています。</p>
-                <p>公式で対応されるまでは、ゲーム内でカメラを手動で起動しておく必要があります。対応され次第、自動でカメラをON/OFFする機能を有効化する予定です。</p>
-                <button type="button" class="link-button inline" @click="openURL('https://feedback.vrchat.com/bug-reports/p/camera-osc-does-not-work-unless-camera-ui-is-open')" title="VRChat FeedbackのCamera OSC不具合報告を開く">VRChat Feedback: Camera OSC does not work unless Camera UI is open</button>
+                <section>
+                  <h4>1. アバターギミックについて</h4>
+                  <p>自動撮影では、アバターの正面、背面、斜めなど、アバター基準でカメラ位置を自動配置する機能を用意しています。</p>
+                  <p>ワールド座標系でアバターの正面位置を計算するにはアバターの位置情報が必要ですが、公式の方法ではワールド内のアバター位置を取得できません。そのため、公式機能だけではアバター基準の自動配置を実現できません。</p>
+                  <p>ClipForVRChatでは、ワールド内のプレイヤー位置をOSCで送信するアバターギミック AvatarBeacon を用意しています。AvatarBeaconをアバターに導入すると、Headの座標と向きをOSCで送信できます。</p>
+                  <p>ClipForVRChatはAvatarBeaconから受信した位置と向きを使ってカメラ位置を計算し、アバター基準の自動撮影を実現します。</p>
+                </section>
+                <section>
+                  <h4>2. ゲーム内カメラについて</h4>
+                  <p>本来は公式機能によりOSCでカメラの表示/非表示を切り替えられますが、現在はCamera UIを閉じるとCamera OSCが効かない不具合が報告されています。</p>
+                  <p>公式で対応されるまでは、ゲーム内でカメラを手動で起動しておく必要があります。対応され次第、自動でカメラをON/OFFする機能を有効化する予定です。</p>
+                  <button type="button" class="link-button inline" @click="openURL('https://feedback.vrchat.com/bug-reports/p/camera-osc-does-not-work-unless-camera-ui-is-open')" title="VRChat FeedbackのCamera OSC不具合報告を開く">VRChat Feedback: Camera OSC does not work unless Camera UI is open</button>
+                </section>
               </div>
             </div>
             <div v-if="autoCaptureDetailView" class="settings-detail-view">

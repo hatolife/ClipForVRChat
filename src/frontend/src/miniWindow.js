@@ -17,7 +17,11 @@ export const MiniWindow = {
   methods: { photoWhen },
   template: `
     <section class="mini-window">
-      <header><i class="dot" :class="app.advice.level" :title="app.advice.title"></i><strong>{{ photo?.worldName || app.advice.label }}</strong><button type="button" class="plain-icon" title="通常の大きさに戻す" aria-label="通常の大きさに戻す" @click="app.setMini(false)"><app-icon name="expand" /></button></header>
+      <header>
+        <strong>{{ photo?.worldName || 'ClipForVRChat' }}</strong>
+        <span class="status-label" :class="app.advice.level" :title="app.advice.title"><i class="dot" :class="app.advice.level"></i>{{ app.advice.label }}</span>
+        <button type="button" class="plain-icon" title="通常の大きさに戻す" aria-label="通常の大きさに戻す" @click="app.setMini(false)"><app-icon name="expand" /></button>
+      </header>
       <div class="mini-image">
         <img v-if="photo && app.photoSource(photo)" :src="app.photoSource(photo)" :alt="photo.name || '最新の写真'" @error="app.photoFailed(photo)" />
         <p v-else>{{ photo ? '画像を表示できません' : 'まだ写真がありません。画像をここへドロップできます。' }}</p>
@@ -25,12 +29,17 @@ export const MiniWindow = {
       </div>
       <p v-if="app.error" class="error mini-error">{{ app.error }}</p>
       <div class="mini-actions">
-        <button type="button" @click="app.copy(photo.url)" :disabled="!photo?.url || photo.discordDeleted" :title="photo && !photo.url ? 'Discordに投稿した写真だけURLがあります' : ''">URLをコピー</button>
-        <button type="button" class="secondary" @click="app.revealPhoto(photo)" :disabled="!photo || photo.localDeleted">開く</button>
-        <button type="button" class="secondary" @click="app.requestDelete([photo])" :disabled="!photo || photo.pinned">消す</button>
+        <button type="button" class="with-icon" @click="app.copy(photo.url)" :disabled="!photo?.url || photo.discordDeleted" :title="photo && !photo.url ? 'Discordに投稿した写真だけURLがあります' : ''"><app-icon name="copy" />URLをコピー</button>
+        <button type="button" class="secondary with-icon" @click="app.revealPhoto(photo)" :disabled="!photo || photo.localDeleted"><app-icon name="folder" />開く</button>
+        <button type="button" class="secondary with-icon danger-button" @click="app.requestDelete([photo])" :disabled="!photo || photo.pinned"><app-icon name="trash" />消す</button>
       </div>
-      <div class="mini-recent"><button v-for="item in recent" :key="item.id" type="button" :aria-label="photoWhen(item) + 'の写真を選ぶ'" @click="selectedId = item.id"><img v-if="app.photoSource(item)" :src="app.photoSource(item, 320)" alt="" @error="app.photoFailed(item)" /></button></div>
-      <footer><capture-progress /><button type="button" class="secondary" @click="app.toggleAutoCapture">{{ scheduled ? '止める' : '始める' }}</button></footer>
+      <div v-if="recent.length" class="mini-recent"><button v-for="item in recent" :key="item.id" type="button" :aria-label="photoWhen(item) + 'の写真を選ぶ'" @click="selectedId = item.id"><img v-if="app.photoSource(item)" :src="app.photoSource(item, 320)" alt="" @error="app.photoFailed(item)" /></button></div>
+      <footer>
+        <capture-progress />
+        <button type="button" class="secondary with-icon" :class="{ 'danger-button': scheduled }" @click="app.toggleAutoCapture">
+          <app-icon :name="scheduled ? 'stop' : 'timer'" />{{ scheduled ? '止める' : '始める' }}
+        </button>
+      </footer>
     </section>
   `
 }
