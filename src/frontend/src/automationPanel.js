@@ -69,9 +69,12 @@ export const AutomationPanel = {
   },
   template: `
     <div class="automation">
-      <div class="automation-head"><h2>届いた画像の扱い</h2><p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '変更はすぐ保存。Discordへの投稿を増やすときだけ確認します' }}</p></div>
+      <header class="automation-head">
+        <h2>届いた画像の扱い</h2>
+        <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '変更はすぐ保存。Discordへの投稿を増やすときだけ確認します。' }}</p>
+      </header>
       <div class="matrix-scroll">
-        <table class="matrix">
+        <table class="matrix" aria-label="画像の種類ごとの処理">
           <thead><tr><th scope="col">画像の種類</th><th v-for="action in actions" :key="action.id" scope="col">{{ action.label }}</th></tr></thead>
           <tbody>
             <tr v-for="source in sources" :key="source.id" :class="{ off: !enabled(source) }">
@@ -83,7 +86,7 @@ export const AutomationPanel = {
                 </div>
               </th>
               <td v-for="action in actions" :key="action.id">
-                <button type="button" role="checkbox" class="tick" :class="{ on: actionEnabled(config, source.id, action.id) }" :aria-checked="actionEnabled(config, source.id, action.id)" :aria-label="source.label + '：' + action.label" :disabled="actionLocked(source.id, action.id)" :title="actionLocked(source.id, action.id) ? '自動撮影の画像は必ず保存します' : ''" @click="toggleAction(source, action)"><app-icon name="check" /></button>
+                <button type="button" role="checkbox" class="tick" :class="{ on: actionEnabled(config, source.id, action.id) }" :aria-checked="actionEnabled(config, source.id, action.id)" :aria-label="source.label + '：' + action.label" :disabled="actionLocked(source.id, action.id)" :title="actionLocked(source.id, action.id) ? '自動撮影の画像は必ず保存します' : ''" @click="toggleAction(source, action)"><app-icon name="check" /><span>{{ action.label }}</span></button>
                 <small v-if="action.id === 'uploadDiscord' && postingNote(source)" :class="{ warning: postingNote(source) === '投稿先が未設定' }">{{ postingNote(source) }}</small>
               </td>
             </tr>
@@ -92,7 +95,7 @@ export const AutomationPanel = {
       </div>
       <div class="automation-details">
         <section>
-          <h3>縮小</h3>
+          <h3><app-icon name="resize" />縮小</h3>
           <div class="line"><span>大きさの上限</span><div class="size-pair"><input type="number" min="1" max="8192" aria-label="幅の上限" :value="config.image.maxWidth" @change="setNumber('image.maxWidth', $event.target.value, 1, 8192)" />×<input type="number" min="1" max="8192" aria-label="高さの上限" :value="config.image.maxHeight" @change="setNumber('image.maxHeight', $event.target.value, 1, 8192)" /></div></div>
           <label class="line"><span>形式</span><select :value="config.image.outputFormat" @change="setValue('image.outputFormat', $event.target.value)"><option value="png">PNG（きれい）</option><option value="jpg">JPG（軽い）</option></select></label>
           <label v-if="config.image.outputFormat === 'jpg'" class="line"><span>JPGの画質</span><input type="number" min="1" max="100" :value="config.image.jpegQuality" @change="setNumber('image.jpegQuality', $event.target.value, 1, 100)" /></label>
@@ -100,17 +103,17 @@ export const AutomationPanel = {
           <p class="subtle">例: {{ app.outputExample }}</p>
         </section>
         <section>
-          <h3>フォルダ</h3>
-          <div class="line stacked"><span>保存先</span><div class="input-with-button"><input aria-label="保存先" :value="config.image.outputDirectory" placeholder="./output" @change="setPath('image.outputDirectory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'image.outputDirectory')">選ぶ</button></div></div>
-          <div class="line stacked"><span>自動撮影の保存先</span><div class="input-with-button"><input aria-label="自動撮影の保存先" :value="config.autoCapture.output.directory" @change="setPath('autoCapture.output.directory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'autoCapture.output.directory')">選ぶ</button></div></div>
+          <h3><app-icon name="folder" />フォルダ</h3>
+          <div class="line"><span>保存先</span><div class="input-with-button"><input aria-label="保存先" :value="config.image.outputDirectory" placeholder="./output" @change="setPath('image.outputDirectory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'image.outputDirectory')">選ぶ</button></div></div>
+          <div class="line"><span>自動撮影の保存先</span><div class="input-with-button"><input aria-label="自動撮影の保存先" :value="config.autoCapture.output.directory" @change="setPath('autoCapture.output.directory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'autoCapture.output.directory')">選ぶ</button></div></div>
           <template v-for="source in sources.slice(1, 3)" :key="source.id">
-            <div class="line stacked"><span>{{ source.id === 'photo' ? 'VRChatの写真を見張る場所' : 'スクリーンショットを見張る場所' }}</span><div class="input-with-button"><input :aria-label="source.label + 'を見張る場所'" :value="valueAt(config, source.directoryPath)" @change="setPath(source.directoryPath, $event.target.value)" /><button type="button" class="secondary" @click="choose(source.id, source.directoryPath)">選ぶ</button></div></div>
+            <div class="line"><span>{{ source.id === 'photo' ? 'VRChatの写真を見張る場所' : 'スクリーンショットを見張る場所' }}</span><div class="input-with-button"><input :aria-label="source.label + 'を見張る場所'" :value="valueAt(config, source.directoryPath)" @change="setPath(source.directoryPath, $event.target.value)" /><button type="button" class="secondary" @click="choose(source.id, source.directoryPath)">選ぶ</button></div></div>
             <p v-if="folderWarning(source)" class="setting-note warning">{{ folderWarning(source) }}</p>
           </template>
         </section>
         <section>
-          <h3>Discordの投稿先</h3>
-          <div v-for="row in webhooks" :key="row.id" class="line stacked">
+          <h3><app-icon name="send" />Discordの投稿先</h3>
+          <div v-for="row in webhooks" :key="row.id" class="line">
             <span>{{ row.label }}</span>
             <div class="input-with-button"><input :type="shownWebhook === row.id ? 'text' : 'password'" autocomplete="off" :aria-label="row.label + 'のWebhook URL'" :value="valueAt(config, row.path)" :placeholder="row.note || 'Webhook URLを貼り付け'" :class="{ 'attention-input': row.id === 'manual' && app.webhookMissingSources.length }" @change="setValue(row.path, $event.target.value.trim())" /><button type="button" class="secondary" @click="shownWebhook = shownWebhook === row.id ? '' : row.id">{{ shownWebhook === row.id ? '隠す' : '見る' }}</button></div>
           </div>

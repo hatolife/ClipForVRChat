@@ -443,37 +443,81 @@ button.chip.on, button.chip.on:hover:not(:disabled) { border-color: transparent;
   .popover { right: auto; left: 0; width: min(304px, 92cqw); }
 }
 
-/* 自動化 */
-.automation-screen { overflow: auto; padding: 16px 20px 24px; }
+/* 自動化（タブと設定画面で共用） */
+.automation-screen { overflow: auto; padding: var(--gutter); }
 .unsaved-change-list + .automation { margin-top: 12px; }
-.automation { container-type: inline-size; display: grid; gap: 14px; max-width: 1400px; }
-.automation-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 16px; }
-.matrix-scroll { min-width: 0; overflow-x: auto; }
-.matrix { width: 100%; min-width: 640px; table-layout: fixed; border-collapse: collapse; }
-.matrix th, .matrix td { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: center; }
-.matrix thead th { padding-block: 7px; border-top: 1px solid var(--line); background: var(--sunken); font-weight: 600; text-wrap: balance; }
-.matrix th:first-child { width: 290px; text-align: left; }
+.automation { container: automation / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 1400px; }
+.automation-head { display: grid; gap: 4px; }
+.automation-head p { font-size: 13px; }
+.matrix-scroll, .automation-details section { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+.matrix-scroll { overflow: hidden; }
+.matrix { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.matrix th, .matrix td { padding: 10px 8px; text-align: center; }
+.matrix tbody tr { border-top: 1px solid var(--line); }
+.matrix tbody tr:focus-within, .matrix tbody tr:hover { background: var(--side); }
+.matrix thead th { background: var(--side); color: var(--text-2); font-weight: 600; font-size: 13px; text-wrap: balance; }
+.matrix th:first-child { width: 30%; text-align: left; padding-left: 16px; }
 .matrix tbody th { font-weight: 400; }
 .matrix tbody th > div { display: flex; align-items: center; gap: 12px; }
-.matrix tbody th > div > span { min-width: 0; display: grid; }
+.matrix tbody th > div > span { min-width: 0; display: grid; gap: 2px; }
 .matrix tbody th small { overflow-wrap: anywhere; }
-.matrix td small { display: block; margin-top: 2px; font-size: 11px; white-space: nowrap; }
+.matrix td small { display: block; font-size: 12px; overflow-wrap: anywhere; }
 .matrix small.warning { color: var(--warn); }
-.matrix tr.off td > *, .matrix tr.off th > div > span { opacity: 0.5; }
-.matrix tr.off td > button:hover, .matrix tr.off td > button:focus-visible { opacity: 1; }
+.matrix tr.off th strong { color: var(--text-2); }
 .switch-space { width: 36px; flex: none; }
-button.tick { display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; margin: auto; padding: 0; border: 1.5px solid var(--line-strong); border-radius: 50%; background: var(--raised); color: transparent; }
-button.tick:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-button.tick.on { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-button.tick.on:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
-.automation-details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 28px; }
-.automation-details section { min-width: 0; display: grid; align-content: start; gap: 9px; }
-.line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.line > input, .line > select, .line > .size-pair { flex: 0 1 190px; }
-.line.stacked { display: grid; gap: 3px; }
-.line.stacked > span { color: var(--text-2); font-size: 12px; }
-.size-pair { display: flex; align-items: center; gap: 6px; }
+button.tick {
+  display: inline-grid;
+  grid-template-columns: 20px;
+  align-items: center;
+  vertical-align: middle;
+  padding: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+}
+button.tick::before, button.tick svg { grid-area: 1 / 1; }
+button.tick::before { content: ""; box-sizing: border-box; height: 20px; border-radius: 6px; border: 1px solid var(--dot-off); background: var(--raised); }
+button.tick svg { justify-self: center; color: transparent; stroke-width: 2; }
+button.tick span { display: none; }
+button.tick:hover:not(:disabled) { background: var(--hover); }
+button.tick:hover:not(:disabled)::before { border-color: var(--accent); }
+button.tick.on::before { border-color: transparent; background: var(--accent); }
+.off button.tick.on::before { background: var(--text-2); }
+button.tick.on:hover:not(:disabled)::before { background: var(--accent-hover); }
+button.tick.on svg { color: var(--on-accent); }
+.off button.tick.on:not(:hover) svg { color: var(--bg); }
+.automation-details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.automation-details section { min-width: 0; padding: 16px; display: grid; align-content: start; gap: 10px; }
+.automation-details h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.automation-details h3 svg { color: var(--text-2); }
+.automation-details p { font-size: 12px; overflow-wrap: anywhere; }
+.line { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.line > span { color: var(--text-2); font-size: 12px; }
+.size-pair { display: flex; align-items: center; gap: 8px; }
 .size-pair input { padding-inline: 6px; text-align: center; }
+@container automation (max-width: 835px) {
+  .automation-details { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .automation-details section:last-child { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .automation-details section:last-child :is(h3, .link-button) { grid-column: 1 / -1; }
+  .matrix th, .matrix td { padding: 10px 4px; font-size: 13px; }
+  .matrix th:first-child { width: 31%; padding-left: 12px; }
+  .matrix tbody th > div { gap: 8px; }
+  .matrix thead th { font-size: 12px; }
+  .matrix thead th:nth-child(2), .matrix thead th:nth-child(3) { width: 10%; }
+  .matrix thead th:nth-child(4), .matrix thead th:nth-child(5) { width: 18%; }
+}
+@container automation (max-width: 560px) {
+  .matrix, .matrix tbody { display: block; }
+  .matrix thead { display: none; }
+  .matrix tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; gap: 4px; }
+  .matrix tbody tr:first-child { border: 0; }
+  .matrix th:first-child { grid-column: 1 / -1; width: auto; padding: 0 4px 8px; }
+  .matrix td { text-align: left; padding: 0; }
+  .matrix td small { padding-left: 6px; }
+  .matrix button.tick { grid-template-columns: 20px minmax(0, 1fr); gap: 6px; width: 100%; text-align: left; font-size: 12px; white-space: normal; }
+  .matrix button.tick span { display: block; }
+  .automation-details, .automation-details section:last-child { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* 接続 */
 .connection { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 16px; padding: 16px 20px; overflow: auto; }
@@ -627,13 +671,6 @@ button.tick.on:hover:not(:disabled) { background: var(--accent-hover); color: va
 .toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; max-width: min(420px, calc(100vw - 32px)); padding: 8px 14px; border-radius: 6px; background: #1b2130; color: #ffffff; box-shadow: var(--shadow); overflow-wrap: anywhere; }
 
 /* 狭いウィンドウ */
-@container (max-width: 900px) {
-  .automation-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .matrix th:first-child { width: 220px; }
-}
-@container (max-width: 620px) {
-  .automation-details { grid-template-columns: minmax(0, 1fr); }
-}
 @container workspace (max-width: 1040px) {
   .pose-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .connection-body { grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; }
