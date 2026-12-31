@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"os"
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/collage"
@@ -16,6 +17,10 @@ func RenderFiles(l collage.Layout, limit int, preview bool) (*image.RGBA, error)
 	if err != nil {
 		return nil, err
 	}
+	return renderFiles(plan, l, limit, preview)
+}
+
+func renderFiles(plan *collage.Plan, l collage.Layout, limit int, preview bool) (*image.RGBA, error) {
 	var lastPath string
 	var lastImage image.Image
 	return plan.RenderSources(func(i int) (image.Image, error) {
@@ -46,12 +51,36 @@ func (p Processor) ProcessCollage(img image.Image) Result {
 
 // RunCollageBatch scopes view selection and Discord suppression to a copy of this run.
 func RunCollageBatch(ctx context.Context, r AutoCaptureRunner, run func(AutoCaptureRunner, context.Context) ([]Result, error)) ([]Result, error) {
+	r.Comparison = r.Comparison.ForBatch(r.Config)
+	ac := r.Config.AutoCapture
+	if r.Comparison != nil && ac.Capture.Mode == "stream" && ac.Similarity.Mode == SimilarityAll {
+		dir, err := os.MkdirTemp("", "clipforvrchat-capture-")
+		if err != nil {
+			return nil, fmt.Errorf("撮影用の一時フォルダーを作成できません: %w", err)
+		}
+		defer os.RemoveAll(dir)
+		r.stagingDir = dir
+	}
+	r.photoRecycle = r.newPhotoRecycleBatch()
+	results, err := runCaptureViews(ctx, r, run)
+	r.photoRecycle.finish(ctx, r, results, err)
+	for i := range results {
+		if results[i].SkippedSave {
+			// The source was needed only by RenderFiles and must never reach history.
+			results[i].SourcePath = ""
+		}
+	}
+	return results, err
+}
+
+func runCaptureViews(ctx context.Context, r AutoCaptureRunner, run func(AutoCaptureRunner, context.Context) ([]Result, error)) ([]Result, error) {
 	cfg := r.Config
 	if cfg.ScheduledCollage == nil {
 		return run(r, ctx)
 	}
 	l := *cfg.ScheduledCollage
-	if _, err := l.Compile(); err != nil {
+	plan, err := l.Compile()
+	if err != nil {
 		return nil, err
 	}
 	l.Panels = append([]collage.Panel(nil), l.Panels...)
@@ -102,14 +131,37 @@ func RunCollageBatch(ctx context.Context, r AutoCaptureRunner, run func(AutoCapt
 	for i := range l.Panels {
 		l.Panels[i].File = paths[l.Panels[i].View]
 	}
-	img, err := RenderFiles(l, cfg.Image.MaxInputMB, false)
+	img, err := renderFiles(plan, l, cfg.Image.MaxInputMB, false)
 	if err != nil {
 		return fail(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return results, err
 	}
-	return append(results, ProcessScheduledCollage(cfg, img)), nil
+	return append(results, r.Comparison.processCollage(cfg, img, plan)), nil
+}
+
+// ProcessCollage compares the visible panels together before writing any file.
+func (s *CaptureComparison) ProcessCollage(cfg Config, img image.Image) Result {
+	if s == nil || cfg.ScheduledCollage == nil {
+		return ProcessScheduledCollage(cfg, img)
+	}
+	plan, err := cfg.ScheduledCollage.Compile()
+	if err != nil {
+		return Result{Name: "コラージュ", Error: err.Error()}
+	}
+	return s.processCollage(cfg, img, plan)
+}
+
+func (s *CaptureComparison) processCollage(cfg Config, img image.Image, plan *collage.Plan) Result {
+	d := s.compare(cfg, "collage", img, plan, "")
+	if d.skipSave {
+		return d.skipped("", "コラージュ")
+	}
+	if d.skipPost {
+		cfg.AutoCapture.Discord.Enabled = false
+	}
+	return d.finish(ProcessScheduledCollage(cfg, img))
 }
 
 // ProcessScheduledCollage は順次撮影とSpoutの合成画像を同じ保存先・投稿設定で処理する。

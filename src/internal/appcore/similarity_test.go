@@ -1,0 +1,235 @@
+package appcore
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func similarityConfig(t *testing.T) Config {
+	t.Helper()
+	cfg := DefaultConfig()
+	cfg.AutoPhoto.PhotoDirectory = t.TempDir()
+	cfg.AutoCapture.Output.Directory = filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRC-AutoCapture")
+	cfg.AutoCapture.Capture.Mode = "photo"
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.AutoCapture.Presence.WatchOutputLog = false
+	cfg.AutoCapture.Output.WriteEXIF = false
+	cfg.AutoCapture.Similarity.Mode = SimilarityAll
+	cfg.Normalize()
+	return cfg
+}
+
+func TestSimilarityConfigSafeDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(p, []byte(`{"autoCapture":{"capture":{"mode":"photo"},"schedule":{"enabled":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []Config{DefaultConfig(), legacy} {
+		if got := cfg.AutoCapture.Similarity; got.Mode != SimilarityOff || got.RecyclePhotoOriginals || got.ThresholdPercent != 2 {
+			t.Fatal(got)
+		}
+	}
+	cfg := similarityConfig(t)
+	cfg.AutoCapture.Similarity.RecyclePhotoOriginals = true
+	cfg.AutoCapture.Similarity.ThresholdPercent = 0
+	if err := SaveConfig(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadConfig(p)
+	if err != nil || saved.AutoCapture.Similarity != cfg.AutoCapture.Similarity {
+		t.Fatalf("roundtrip: %v", err)
+	}
+	for _, s := range []SimilarityConfig{{"bad", 2, true}, {SimilarityDiscord, 2, true}, {SimilarityAll, 120, true}} {
+		s.normalize("photo")
+		if s.RecyclePhotoOriginals {
+			t.Fatal(s)
+		}
+	}
+	cfg.AutoCapture.Capture.Mode = "stream"
+	cfg.Normalize()
+	if cfg.AutoCapture.Similarity.RecyclePhotoOriginals {
+		t.Fatal("recycle persisted outside Photo")
+	}
+}
+
+func TestSimilarityReferenceScope(t *testing.T) {
+	cfg := similarityConfig(t)
+	f := (&CaptureComparison{}).ForBatch(cfg)
+	img := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	compare := func(id string) captureDecision { return f.compare(cfg, id, img, nil, "") }
+	p := filepath.Join(t.TempDir(), "last.png")
+	writeTestPNG(t, p, 100, 100)
+	first := compare("front")
+	if first.skipSave || first.skipPost {
+		t.Fatal("first capture skipped")
+	}
+	first.finish(Result{OutputPath: p})
+	if !compare("front").skipSave || compare("side").skipSave {
+		t.Fatal("view references mixed up")
+	}
+	cfg.AutoCapture.Schedule.CaptureIntervalSec++
+	cfg.AutoCapture.PlayerLocal.BasisPose.Position.Y++
+	f.ForBatch(cfg)
+	if !compare("front").skipSave {
+		t.Fatal("interval or tracking reset reference")
+	}
+	cfg.AutoCapture.Views[0].Pose.Position.X++
+	f.ForBatch(cfg)
+	if compare("front").skipSave {
+		t.Fatal("edited view inherited reference")
+	}
+	compare("front").finish(Result{OutputPath: p})
+	f.ObserveWorld(AutoCaptureVRChatMetadata{WorldID: "second"})
+	if compare("front").skipSave {
+		t.Fatal("new world inherited reference")
+	}
+	compare("front").finish(Result{OutputPath: p})
+	if err := os.Rename(p, p+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if compare("front").skipSave {
+		t.Fatal("only remaining copy would be lost")
+	}
+	cfg.AutoCapture.Schedule.Enabled = false
+	if f.ForBatch(cfg) != nil {
+		t.Fatal("manual run inherited timer filter")
+	}
+}
+
+func TestSimilarityDiscordRetryAndSuppression(t *testing.T) {
+	// Intercept every request in this test. No network or live credentials.
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	calls := 0
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		status := 200
+		if calls == 1 {
+			status = 500
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"id":"test","attachments":[{"url":"https://cdn.discordapp.com/attachments/1/2/test.png"}]}`))}, nil
+	})
+	cfg := similarityConfig(t)
+	cfg.AutoCapture.Discord.Enabled = true
+	cfg.AutoCapture.Discord.WebhookURL = "https://discord.com/api/webhooks/" + "test/unused"
+	cfg.AutoCapture.Similarity.Mode = SimilarityDiscord
+	session := &CaptureComparison{}
+	run := func(id string) Result {
+		path := filepath.Join(cfg.AutoPhoto.PhotoDirectory, id+".png")
+		writeTestPNG(t, path, 128, 64)
+		r := AutoCaptureRunner{Config: cfg, Comparison: session.ForBatch(cfg)}
+		return r.finalizeAutoCaptureImage(path, "batch", id, cfg.AutoCapture.Views[0], nil, nil, "", AutoCaptureVRChatMetadata{}, SpoutCaptureResult{})
+	}
+	if got := run("first"); got.Error == "" || calls != 1 {
+		t.Fatal("expected simulated failure")
+	}
+	if got := run("retry"); got.Error != "" || calls != 2 || got.URL == "" {
+		t.Fatalf("retry failed: %v", got.Error)
+	}
+	if got := run("same"); got.Error != "" || calls != 2 || got.URL != "" || got.OutputPath == "" || !got.SkippedPost || !ResultHasUserVisibleWork(got) {
+		t.Fatal("local-only result missing")
+	}
+	cfg.AutoCapture.Similarity.Mode = SimilarityAll
+	if got := run("reset"); got.URL == "" || calls != 3 {
+		t.Fatal("first after settings change skipped")
+	}
+	if got := run("skip"); !got.SkippedSave || !got.SkippedPost || calls != 3 || ResultHasUserVisibleWork(got) {
+		t.Fatal("duplicate not skipped")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.AutoPhoto.PhotoDirectory, "skip.png.json")); !os.IsNotExist(err) {
+		t.Fatal("unexpected sidecar")
+	}
+	cfg.AutoCapture.Discord.WebhookURL += "2"
+	if got := run("other"); got.URL == "" || calls != 4 {
+		t.Fatal("new destination inherited prior posting")
+	}
+}
+
+func TestSimilarityStreamStageAndSequentialComposition(t *testing.T) {
+	for _, format := range []string{"png", "jpg"} {
+		t.Run(format, func(t *testing.T) {
+			preserveBatchTestHooks(t)
+			cfg := retentionConfig(t)
+			cfg.AutoCapture.Similarity = SimilarityConfig{Mode: SimilarityAll, ThresholdPercent: 2}
+			cfg.AutoCapture.Output.ImageFormat = format
+			cfg.AutoCapture.Views = []CameraViewConfig{
+				{ID: "a", Name: "a", CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1},
+				{ID: "b", Name: "b", CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1},
+			}
+			layout := testLayout()
+			cfg.ScheduledCollage = &layout
+			s := &CaptureComparison{}
+			autoCaptureListSpoutSenders = func(context.Context, AutoCaptureStreamConfig, string) (SpoutListResult, error) {
+				return SpoutListResult{OK: true, Senders: []SpoutSenderInfo{{Name: "mock"}}}, nil
+			}
+			var changed bool
+			autoCaptureStartSpoutSession = func(_ context.Context, _ AutoCaptureStreamConfig, dir, _ string) (autoCaptureSpoutSession, error) {
+				index := 0
+				return &retentionSession{&batchTestSession{
+					abort: func() {},
+					capture: func() (spoutCaptureSessionResponse, error) {
+						index++
+						return spoutCaptureSessionResponse{Index: index, SpoutCaptureResult: SpoutCaptureResult{OK: true}}, nil
+					},
+					finish: func() (map[int]SpoutCaptureResult, error) {
+						m := map[int]SpoutCaptureResult{}
+						for i := 1; i <= index; i++ {
+							path := filepath.Join(dir, fmt.Sprintf("frame-%04d.png", i))
+							writeVariedPNG(t, path)
+							if changed && i == 2 {
+								writeTestPNG(t, path, 64, 64)
+							}
+							m[i] = SpoutCaptureResult{OK: true, OutputPath: path}
+						}
+						return m, nil
+					},
+				}}, nil
+			}
+			run := func(n int) []Result {
+				cfg.AutoCapture.Output.FilenameTemplate = fmt.Sprintf("%d_{view_id}.{ext}", n)
+				r := AutoCaptureRunner{Config: cfg, Comparison: s}
+				res, err := RunCollageBatch(t.Context(), r, AutoCaptureRunner.RunOnce)
+				if err != nil || len(res) != 3 {
+					t.Fatalf("batch %d: %v, %d results", n, err, len(res))
+				}
+				for _, x := range res {
+					if x.Error != "" {
+						t.Fatal(x.Error)
+					}
+				}
+				return res
+			}
+			for i, v := range run(1) {
+				if v.OutputPath == "" || v.SkippedSave {
+					t.Fatal("missing output", i)
+				}
+			}
+			files, _ := os.ReadDir(cfg.AutoCapture.Output.Directory)
+			for i, v := range run(2) {
+				if !v.SkippedSave || v.SourcePath != "" || ResultHasUserVisibleWork(v) {
+					t.Fatal("repeat appeared", i)
+				}
+			}
+			after, _ := os.ReadDir(cfg.AutoCapture.Output.Directory)
+			if len(files) != len(after) {
+				t.Fatalf("repeat left files: %d -> %d", len(files), len(after))
+			}
+			changed = true
+			mixed := run(3)
+			if !mixed[0].SkippedSave || mixed[1].SkippedSave || mixed[2].OutputPath == "" {
+				t.Fatal("partial change lost the current composite")
+			}
+		})
+	}
+}

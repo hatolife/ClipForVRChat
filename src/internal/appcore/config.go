@@ -98,6 +98,7 @@ type AutoCaptureConfig struct {
 	OSC         AutoCaptureOSCConfig         `json:"osc"`
 	PlayerLocal AutoCapturePlayerLocalConfig `json:"playerLocal"`
 	Schedule    AutoCaptureScheduleConfig    `json:"schedule"`
+	Similarity  SimilarityConfig             `json:"similarity"`
 	Capture     AutoCaptureCaptureConfig     `json:"capture"`
 	Stream      AutoCaptureStreamConfig      `json:"stream"`
 	Restore     AutoCaptureRestoreConfig     `json:"restore"`
@@ -382,6 +383,7 @@ func DefaultConfig() Config {
 
 func DefaultAutoCaptureConfig() AutoCaptureConfig {
 	return AutoCaptureConfig{
+		Similarity: SimilarityConfig{Mode: SimilarityOff, ThresholdPercent: 2},
 		OSC: AutoCaptureOSCConfig{
 			Host:             "127.0.0.1",
 			SendPort:         9000,
@@ -595,6 +597,7 @@ func (c *AutoCaptureConfig) Normalize() {
 	default:
 		c.Capture.Mode = "stream"
 	}
+	c.Similarity.normalize(c.Capture.Mode)
 	switch c.Capture.ConcurrentMode {
 	case "sequential", "multi":
 	default:

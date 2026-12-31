@@ -185,7 +185,7 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		item.view, item.outputConfig = view, r.Config.AutoCapture
 		waitElapsed := time.Since(waitStarted)
 		diagAutoCapture(logPath, "shot wait end: batch_id=%q shot_id=%q view_id=%q duration_ms=%d", batchID, shotID, view.ID, waitElapsed.Milliseconds())
-		item.outputPath, err = autoCaptureOutputPath(cfg, batchID, shotID, i+1, view)
+		item.outputPath, err = r.streamOutputPath(batchID, shotID, i+1, view)
 		if err != nil {
 			item.captureErr = err
 			pending = append(pending, item)
@@ -288,7 +288,9 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		}
 		results = append(results, result)
 		diagAutoCapture(logPath, "shot output end: batch_id=%q shot_id=%q view_id=%q duration_ms=%d source_path=%q error=%q", batchID, item.shotID, item.view.ID, time.Since(imageStarted).Milliseconds(), result.SourcePath, result.Error)
-		r.emit(AutoCaptureEvent{BatchID: batchID, ShotID: item.shotID, Path: result.SourcePath, Error: result.Error, Message: result.Name})
+		if !result.SkippedSave {
+			r.emit(AutoCaptureEvent{BatchID: batchID, ShotID: item.shotID, Path: result.SourcePath, Error: result.Error, Message: result.Name})
+		}
 	}
 	if finishErr != nil {
 		diagAutoCapture(logPath, "spout session finish warning: err=%v", finishErr)

@@ -1,0 +1,176 @@
+package appcore
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"image"
+	"os"
+	"path/filepath"
+
+	"github.com/hatolife/ClipForVRChat/internal/collage"
+)
+
+const (
+	SimilarityOff     = "off"
+	SimilarityDiscord = "discord"
+	SimilarityAll     = "all"
+)
+
+type SimilarityConfig struct {
+	Mode                  string  `json:"mode"`
+	ThresholdPercent      float64 `json:"thresholdPercent"` // 0 = identical pixels only
+	RecyclePhotoOriginals bool    `json:"recyclePhotoOriginals"`
+}
+
+func (s *SimilarityConfig) normalize(captureMode string) {
+	if s.Mode != SimilarityDiscord && s.Mode != SimilarityAll {
+		s.Mode = SimilarityOff
+	}
+	if !(s.ThresholdPercent >= 0 && s.ThresholdPercent <= 10) {
+		s.ThresholdPercent = 2
+		s.RecyclePhotoOriginals = false
+	}
+	if s.Mode != SimilarityAll || captureMode != "photo" {
+		s.RecyclePhotoOriginals = false
+	}
+}
+
+// CaptureComparison belongs to a single, synchronous timer. Neither a manual
+// run nor a new timer inherits the references of a previous timer.
+type CaptureComparison struct {
+	scope           [32]byte
+	world, instance string
+	last            map[string]*captureReference
+}
+
+type captureReference struct {
+	saved, posted collage.ImageSample
+	path          string
+	file          os.FileInfo
+	caption       [32]byte
+}
+
+// ForBatch clears references on changes to framing, inputs or destinations.
+// Interval changes and live player tracking must not reset them.
+func (s *CaptureComparison) ForBatch(cfg Config) *CaptureComparison {
+	if s == nil {
+		return nil
+	}
+	ac := cfg.AutoCapture
+	mode := ac.Similarity.Mode
+	if !ac.Schedule.Enabled || (mode != SimilarityAll && (mode != SimilarityDiscord || !ac.Discord.Enabled)) {
+		*s = CaptureComparison{}
+		return nil
+	}
+	data, err := json.Marshal([]any{
+		ac.Similarity, ac.Capture.Mode, ac.Capture.PreplacedLocalAnchorEnabled(), ac.Views,
+		cfg.ScheduledCollage, cfg.ScheduledSpout, ac.Stream.SpoutSenderName, ac.Stream.SpoutAutoSelect,
+		cfg.AutoPhoto.PhotoDirectory, ac.Output.Directory, ac.Output.ImageFormat, cfg.Automation.AutoCapture,
+		ac.Discord, cfg.Discord.WebhookURL, ac.Presence.WatchOutputLog,
+	})
+	if err != nil {
+		*s = CaptureComparison{}
+		return nil
+	}
+	key := sha256.Sum256(data)
+	if key != s.scope || s.last == nil {
+		*s = CaptureComparison{scope: key, last: map[string]*captureReference{}}
+	}
+	return s
+}
+
+func (s *CaptureComparison) ObserveWorld(world AutoCaptureVRChatMetadata) {
+	if s == nil || s.world == world.WorldID && s.instance == world.InstanceID {
+		return
+	}
+	s.world, s.instance = world.WorldID, world.InstanceID
+	clear(s.last)
+}
+
+type captureDecision struct {
+	ref                *captureReference
+	sample             collage.ImageSample
+	caption            [32]byte
+	skipSave, skipPost bool
+}
+
+func (s *CaptureComparison) compare(cfg Config, key string, img image.Image, plan *collage.Plan, caption string) captureDecision {
+	if s == nil || s.last == nil || img == nil || (cfg.AutoCapture.Similarity.Mode == SimilarityDiscord && !cfg.AutoCapture.Discord.Enabled) {
+		return captureDecision{}
+	}
+	ac := cfg.AutoCapture
+	// Never suppress text-only notifications or a newly visible QR link.
+	if (plan == nil && ac.Discord.Enabled && !ac.Discord.IncludeImages) ||
+		(cfg.Automation.AutoCapture != nil && cfg.Automation.AutoCapture.DetectQR && len(DetectQRCodeURLsWithDiagnostics(img).URLs) > 0) {
+		delete(s.last, key)
+		return captureDecision{}
+	}
+	ref := s.last[key]
+	if ref == nil {
+		ref = &captureReference{}
+		s.last[key] = ref
+	}
+	threshold := ac.Similarity.ThresholdPercent
+	d := captureDecision{ref: ref, sample: collage.Sample(img, plan, threshold == 0), caption: sha256.Sum256([]byte(caption))}
+	upload := ac.Discord.Enabled && ac.Discord.IncludeImages
+	d.skipPost = upload && d.caption == ref.caption && d.sample.Similar(ref.posted, threshold)
+	// Preserve this shot if we still need to send it or the earlier local
+	// copy disappeared (including a file replaced at the same path).
+	if ac.Similarity.Mode == SimilarityAll && (!upload || d.skipPost) && d.sample.Similar(ref.saved, threshold) {
+		d.skipSave = ref.savedFileExists()
+	}
+	return d
+}
+
+func (ref *captureReference) savedFileExists() bool {
+	if ref == nil || ref.file == nil {
+		return false
+	}
+	current, err := os.Lstat(ref.path)
+	return err == nil && sameFileVersion(ref.file, current)
+}
+
+func sameFileVersion(a, b os.FileInfo) bool {
+	return a.Mode().IsRegular() && b.Mode().IsRegular() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && os.SameFile(a, b)
+}
+
+func (d captureDecision) skipped(path, name string) Result {
+	return Result{SourcePath: path, Name: name, Kind: SourceAutoCapture, SkippedSave: true, SkippedPost: d.skipPost}
+}
+
+func (d captureDecision) finish(result Result) Result {
+	if d.ref == nil {
+		return result
+	}
+	result.SkippedPost = d.skipPost
+	if result.OutputPath != "" {
+		d.ref.path = cleanAbsPath(result.OutputPath)
+		// Stat the open handle so Windows records the file ID now, even
+		// if a different file later appears at the original path.
+		d.ref.file = nil
+		if f, err := os.Open(d.ref.path); err == nil {
+			d.ref.file, _ = f.Stat()
+			f.Close()
+		}
+		d.ref.saved = d.sample
+	}
+	if result.Error == "" && result.URL != "" {
+		d.ref.posted, d.ref.caption = d.sample, d.caption
+	}
+	return result
+}
+
+// Only Stream output created in our private staging folder can be installed.
+// Skipped frames stay there until the current collage has consumed them.
+func (r AutoCaptureRunner) installStagedShot(path string) (string, error) {
+	dir := r.Config.AutoCapture.Output.Directory
+	if err := os.MkdirAll(dir, privateDirMode); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(dir, filepath.Base(path))
+	return dest, writeNewAutoCaptureFile(dest, data)
+}
