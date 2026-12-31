@@ -72,9 +72,10 @@ export const ConnectionScreen = {
     for (const stop of this.unsubscribe) stop()
   },
   methods: {
-    async recheck() {
+    async recheck(manual = false) {
       this.checking = true
       try {
+        if (manual && !hasPlayerBasis(this.status.beacon)) await api?.RecheckAvatarBeacon?.()
         await Promise.all([this.app.refreshConnection(), this.app.refreshOSCLogEntries()])
         if (this.evidence.stream) await this.app.refreshSpoutSenders()
       } finally {
@@ -99,7 +100,7 @@ export const ConnectionScreen = {
       <header class="page-heading">
         <h2>接続</h2>
         <span class="status-label" :class="advice.level"><i class="dot" :class="advice.level"></i>{{ advice.label }}</span>
-        <button type="button" class="with-icon" @click="recheck" :disabled="checking"><app-icon name="refresh" />{{ checking ? '確認しています' : 'もう一度確認する' }}</button>
+        <button type="button" class="with-icon" @click="recheck(true)" :disabled="checking"><app-icon name="refresh" />{{ checking ? '確認しています' : 'もう一度確認する' }}</button>
       </header>
       <div class="chain">
         <div class="node">

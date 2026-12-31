@@ -140,19 +140,29 @@ func (l *Link) avatarBasisFromSamplesLocked(cfg appcore.Config, now time.Time) P
 		snapshot.AgeMS = now.Sub(l.avatarOSCContextAt).Milliseconds()
 		snapshot.AutoFallback = now.Sub(l.avatarOSCContextAt) >= avatarBeaconAutoFallbackAfter(cfg)
 	}
-	if err == nil {
-		snapshot.Error = "avatar OSC parameterをまだ受信していません。VRChatのOSCを有効にし、AvatarBeacon導入済みアバターで avatar_beacon/coord/* / avatar_beacon/forward/* が送信されるか確認してください"
-		return snapshot
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(msg, "partial"):
+			snapshot.Status = "partial"
+		case strings.Contains(msg, "missing"):
+			snapshot.Status = "missing"
+		default:
+			snapshot.Status = "invalid"
+			snapshot.Error = err.Error()
+			return snapshot
+		}
 	}
-	switch msg := strings.ToLower(err.Error()); {
-	case strings.Contains(msg, "partial"):
-		snapshot.Status = "partial"
-	case strings.Contains(msg, "missing"):
-		snapshot.Status = "missing"
+	// A manual basis never initiates a query. Keep the parameter names for
+	// users inspecting the separate AvatarBeacon diagnostic in this mode.
+	switch {
+	case normalizePlayerLocalBasisSource(cfg.AutoCapture.PlayerLocal.BasisSource) == "manual":
+		snapshot.Error = "AvatarBeaconの位置と向きがまだそろっていません。VRChatのOSCを有効にし、avatar OSC parameter の avatar_beacon/coord/* / avatar_beacon/forward/* を確認してください。"
+	case snapshot.Status == "partial":
+		snapshot.Error = "AvatarBeaconの位置と向きがまだそろっていません。少し動くか、接続画面で「もう一度確認する」を押してください。"
 	default:
-		snapshot.Status = "invalid"
+		snapshot.Error = "AvatarBeaconの位置が届いていません。VRChatでOSCをオンにして、接続画面で「もう一度確認する」を押してください。"
 	}
-	snapshot.Error = err.Error()
 	return snapshot
 }
 
