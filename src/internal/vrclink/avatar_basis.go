@@ -140,19 +140,22 @@ func (l *Link) avatarBasisFromSamplesLocked(cfg appcore.Config, now time.Time) P
 		snapshot.AgeMS = now.Sub(l.avatarOSCContextAt).Milliseconds()
 		snapshot.AutoFallback = now.Sub(l.avatarOSCContextAt) >= avatarBeaconAutoFallbackAfter(cfg)
 	}
+	const missingPosition = "AvatarBeaconの位置が届いていません。VRChatでOSCをオンにして、接続画面で「もう一度確認する」を押してください。"
 	if err == nil {
-		snapshot.Error = "avatar OSC parameterをまだ受信していません。VRChatのOSCを有効にし、AvatarBeacon導入済みアバターで avatar_beacon/coord/* / avatar_beacon/forward/* が送信されるか確認してください"
+		snapshot.Error = missingPosition
 		return snapshot
 	}
 	switch msg := strings.ToLower(err.Error()); {
 	case strings.Contains(msg, "partial"):
 		snapshot.Status = "partial"
+		snapshot.Error = "AvatarBeaconの位置と向きがまだそろっていません。少し動くか、接続画面で「もう一度確認する」を押してください。"
 	case strings.Contains(msg, "missing"):
 		snapshot.Status = "missing"
+		snapshot.Error = missingPosition
 	default:
 		snapshot.Status = "invalid"
+		snapshot.Error = err.Error()
 	}
-	snapshot.Error = err.Error()
 	return snapshot
 }
 

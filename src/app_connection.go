@@ -73,6 +73,14 @@ func (a *App) SendDebugOSC(line string) (appcore.DebugOSCSendResult, error) {
 // noteSpoutFrame は実際の受信に成功した場合だけ呼ぶ。送信元の列挙や保存画像の再描画では更新しない。
 func (a *App) noteSpoutFrame() { a.lastSpoutFrameMS.Store(time.Now().UnixMilli()) }
 
+// RecheckAvatarBeacon runs only for the connection screen's manual check.
+func (a *App) RecheckAvatarBeacon() {
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	a.link.RecheckAvatarBeacon(ctx)
+}
+
 func (a *App) GetConnectionStatus() ConnectionStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()

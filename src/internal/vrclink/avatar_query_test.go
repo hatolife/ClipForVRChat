@@ -236,3 +236,30 @@ func TestAvatarQueryNeverFollowsRedirect(t *testing.T) {
 		t.Fatal("followed an OSCQuery redirect")
 	}
 }
+
+func TestAvatarQueryManualRecheckAfterMissingCoordinate(t *testing.T) {
+	l, calls := queryFixture(t, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l.cancel = cancel
+	l.RecheckAvatarBeacon(ctx)
+	if calls.Load() != 0 {
+		t.Fatal("silent receiver initiated a query")
+	}
+	l.HandlePacket(buildOSCFloatPacketForIntegration("/avatar/parameters/Upright", .3), time.Now())
+	before := l.PlayerBasis(l.cfg, time.Now())
+	if before.Status != "partial" || !strings.Contains(before.Error, "もう一度確認する") {
+		t.Fatal(before)
+	}
+	if _, err := before.capturePose(); err == nil || err.Error() != before.Error {
+		t.Fatal("different feedback when shooting", err)
+	}
+	l.RecheckAvatarBeacon(ctx)
+	if !l.PlayerBasis(l.cfg, time.Now()).Fresh || calls.Load() != 2 {
+		t.Fatal("manual check did not fill the missing axes")
+	}
+	l.RecheckAvatarBeacon(ctx)
+	if calls.Load() != 2 {
+		t.Fatal("queried again despite a valid pose")
+	}
+}

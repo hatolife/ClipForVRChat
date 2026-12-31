@@ -26,6 +26,21 @@ func (l *Link) seedAvatarOnStartup(ctx context.Context, seq uint64) {
 	}
 }
 
+// RecheckAvatarBeacon is for an explicit connection check, not the UI poll.
+// A stopped or silent receiver cannot identify an active local OSC session.
+func (l *Link) RecheckAvatarBeacon(ctx context.Context) {
+	l.mu.Lock()
+	seq, listening := l.receiverSeq, l.cancel != nil
+	l.mu.Unlock()
+	if !listening || ctx == nil {
+		return
+	}
+	if age := time.Since(l.LastReceivedAt()); age < 0 || age >= ConnectionFreshness {
+		return
+	}
+	l.tryAvatarQuery(ctx, seq)
+}
+
 type avatarQueryTarget struct {
 	name    string
 	port    int
@@ -97,7 +112,7 @@ func (l *Link) tryAvatarQuery(ctx context.Context, seq uint64) bool {
 	}
 	logPath := appcore.DiagnosticLogPath(l.configPath)
 	l.rebuildAvatarOSCBasisLocked(cfg, time.Now(), logPath)
-	appcore.AppendDiagnosticLog(logPath, "avatar osc startup: source=OSCQuery axes=6")
+	appcore.AppendDiagnosticLog(logPath, "avatar osc basis acquired: source=OSCQuery axes=6")
 	return false
 }
 
