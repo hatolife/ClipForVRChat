@@ -48,6 +48,7 @@ type App struct {
 	autoCaptureLiveConfig *appcore.Config
 	autoCaptureProgress   appcore.AutoCaptureProgress
 	autoCaptureLastError  string
+	unchangedViews        bool
 	settingsDraftDirty    bool
 	allowClose            bool
 	mu                    sync.Mutex

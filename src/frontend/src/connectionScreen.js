@@ -153,6 +153,7 @@ export const ConnectionScreen = {
             <h3>いま必要なこと</h3>
             <p class="advice-title" :class="advice.level"><i class="dot" :class="advice.level"></i>{{ advice.title }}</p>
             <p>{{ advice.detail }}</p>
+            <button v-if="advice.reviewPhotos" type="button" class="secondary" @click="app.navigateTo('main')">写真を見比べる</button>
           </section>
           <section>
             <h3>困ったとき</h3>

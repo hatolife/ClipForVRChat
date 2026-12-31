@@ -45,7 +45,7 @@ export function connectionContext(status, config, spout, now = Date.now()) {
   }
 }
 
-export function connectionAdvice(status, { fallback = false, manualBasis = false, stream = false, camera = cameraReading(status, stream) } = {}) {
+export function connectionAdvice(status, { fallback = false, manualBasis = false, stream = false, camera = cameraReading(status, stream) } = {}, captureStatus) {
   if (!status) return { level: 'off', label: '確認中', title: '接続を確認しています', detail: '少しお待ちください。' }
   if (!status.listening) {
     return { level: 'warn', label: '受信できません', title: `受信ポート ${status.listenPort} を使えません`, detail: '別のアプリが同じポートを使っている可能性があります。そのアプリを閉じるか、設定で受信ポートを変えてください。' }
@@ -58,6 +58,13 @@ export function connectionAdvice(status, { fallback = false, manualBasis = false
   }
   if (!fallback && !manualBasis && !hasPlayerBasis(status.beacon)) {
     return { level: 'warn', label: '自分の位置が不明', title: 'AvatarBeaconの位置が届いていません', detail: 'AvatarBeaconを入れたアバターに着替えて少し歩いてください。導入しない場合は、カメラを固定したまま撮るフォールバックモードを使えます。' }
+  }
+  if (stream && !fallback && captureStatus?.enabled && captureStatus.unchangedViews && !captureStatus.lastError) {
+    return {
+      level: 'warn', label: '前回の構図を確認', title: '各構図の映像がほぼ同じです',
+      detail: '前回の定期撮影で、VRChatからカメラ位置の応答がありませんでした。写真を見比べてください。定期撮影は継続中です。',
+      reviewPhotos: true
+    }
   }
   if (!fallback && !manualBasis && isLastKnownBasis(status.beacon)) {
     return { level: 'ok', label: '前回の位置を使用', title: '最後に受信した位置と向きを使います', detail: '移動した場合は構図がずれることがあります。AvatarBeaconを再受信すると自動で更新します。' }

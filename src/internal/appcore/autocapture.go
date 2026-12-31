@@ -120,6 +120,7 @@ type AutoCaptureRunner struct {
 	Handler                 func(AutoCaptureEvent)
 	OnCameraReleased        func()
 	OnSpoutFrame            func()
+	OnUnchangedViews        func()
 	RequireSession          bool
 	KeepStreaming           bool
 	CollageParkingPose      func() *CameraPoseConfig
