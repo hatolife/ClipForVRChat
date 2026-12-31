@@ -294,3 +294,4 @@
 | 330 | [CIの脆弱性監査エラーを解消する](unreleased/330-update-audited-frontend-dependencies.md) | 完了 | 未定 | `npm audit` と `govulncheck` の失敗を、依存とGoのパッチ更新で解消。 |
 | 331 | [GUIの実装とそれ以外の実装を分離する](unreleased/331-separate-gui-from-core-logic.md) | 完了 | 未定 | `App` からOSC処理、自動撮影の時間管理、Wails呼び出しを切り離し、役割別に分割。 |
 | 342 | [自動撮影で似た画像の保存・Discord投稿を省けるか調べる](investigation-only/342-auto-capture-similarity.md) | 完了 | 未定 | 通常のカメラとマルチカメラの判定箇所を特定し、枠別比較と投稿のみの見送りを検証。 |
+| 343 | [定期撮影で似た写真の出力を省き、Photo原本の削除を任意にする](unreleased/343-similar-captures.md) | 完了 | 未定 | 構図・枠別の類似判定と、見送ったPhoto原本をWindowsのごみ箱へ移す設定を追加。両方とも初期値はオフ。 |
