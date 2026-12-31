@@ -1,4 +1,4 @@
-import { collagePhotoPaths, photoLayout, scheduleViews } from './collageModel.js'
+import { centeredPanel, collagePhotoPaths, hasCustomCenter, photoLayout, scheduleViews } from './collageModel.js'
 import { panelRegions } from './collageGeometry.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -27,6 +27,42 @@ test('all collage presets support recursive splitting and sibling promotion with
     }
     assert.equal(l.panels.length, 2)
   }
+})
+
+test('レイアウトを作り直すと位置指定・旧形式の切り抜きだけが解除される', () => {
+  const old = preset('4列')
+  old.panels.forEach((p, i) => Object.assign(p, {
+    file: i + '.png', view: 'v' + i, sender: 'sender' + i, zoom: 2.5,
+    target: { x: 0.8, y: 0.1 }, x: -0.4, y: 0.2, focusX: 0.3, focusY: -0.15,
+    safeCenter: true, areaCenter: true
+  }))
+  const before = structuredClone(old)
+  for (const name of presets) {
+    preset(name, old).panels.forEach((p, i) => {
+      assert.equal(hasCustomCenter(p), false)
+      assert.equal(p.file, i + '.png')
+      assert.equal(p.view, 'v' + i)
+      assert.equal(p.sender, 'sender' + i)
+      assert.equal(p.zoom, 2.5)
+    })
+  }
+  assert.deepEqual(old, before)
+  for (const key of ['target', 'x', 'y', 'focusX', 'focusY', 'safeCenter', 'areaCenter']) {
+    assert.ok(hasCustomCenter({ [key]: old.panels[0][key] }))
+  }
+})
+
+test('分割した2枠と削除で広がった枠だけを自動中央に戻す', () => {
+  const layout = preset('メイン＋2')
+  layout.panels.forEach((p, i) => Object.assign(p, { view: 'v' + i, target: { x: .3, y: .2 }, zoom: 2 }))
+  const before = structuredClone(layout.panels)
+  split(layout, 1, false, .5, .65)
+  assert.deepEqual(layout.panels, [before[0], centeredPanel(before[1], '100'), centeredPanel(before[1], '101'), before[2]])
+  layout.panels[1].x = -0.7
+  layout.panels[2].target = { x: .9, y: .8 }
+  remove(layout, 3)
+  assert.deepEqual(layout.panels, [before[0], centeredPanel(before[1], '10'), centeredPanel(before[1], '11')])
+  check(layout)
 })
 
 test('schedule snapshots are independent and never carry local photos or sender names', () => {

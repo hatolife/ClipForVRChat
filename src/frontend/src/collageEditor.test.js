@@ -49,6 +49,96 @@ function fixture(t) {
   return { app, calls, enter, events, leave }
 }
 
+test('初回は有効な構図を割り当て、撮影・設定保存なしで映像確認と単発撮影を選べる', async t => {
+  const { app, enter, calls } = fixture(t)
+  app.autoCaptureViews.unshift({ id: 'disabled', enabled: false })
+  app.autoCaptureViews.push({ id: 'side', enabled: true })
+  const screen = await enter()
+  assert.equal(screen.activePreset, 'メイン＋2')
+  assert.deepEqual(screen.layout.panels.map(p => p.view), ['front', 'back', 'side'])
+  assert.ok(screen.temporary && screen.backupEnabled && screen.canInspect && screen.validSenders)
+  assert.equal(screen.timerProblem, '')
+  assert.equal(screen.timingExpanded, false)
+  assert.equal(screen.customCenters, false)
+  assert.equal(screen.opening, false)
+  assert.deepEqual(calls, [])
+})
+
+test('初回の設定を閉じても、撮影タイミングと単発・定期それぞれの投稿先が分かる', async t => {
+  const { app, enter } = fixture(t)
+  const config = app.state.config
+  config.output = { saveLocal: true, uploadDiscord: true }
+  config.discord = { webhookUrl: 'https://example.invalid/secret' }
+  config.autoCapture.discord = { enabled: true, includeImages: true, webhookUrl: 'https://example.invalid/secret-two' }
+  const screen = await enter()
+  assert.match(screen.outputHint, /Discordに投稿（ふだんの投稿先）/)
+  assert.match(screen.timerHint, /Discordに投稿（自動撮影用）/)
+  assert.doesNotMatch(screen.timerHint + screen.outputHint, /secret/)
+  assert.equal(screen.firstShot, '開始時にも撮影。')
+  screen.timing.initialDelaySec = 15
+  assert.equal(screen.firstShot, '初回は15秒後。')
+  screen.timing.captureOnStart = false
+  assert.equal(screen.firstShot, '初回は315秒後。')
+  screen.mode = '順次撮影'
+  assert.match(screen.timerHint, /合成画像のみをDiscordに投稿（自動撮影用）/)
+  config.autoCapture.discord.webhookUrl = ''
+  config.discord.webhookUrl = ''
+  screen.layout.onlyComposite = false
+  assert.match(screen.timerHint, /Discordの投稿先が未設定/)
+})
+
+test('有効な構図がない場合は無断で有効にせず、次の操作を表示する', async t => {
+  const { app, enter } = fixture(t)
+  app.autoCaptureViews.forEach(view => { view.enabled = false })
+  const screen = await enter()
+  assert.equal(screen.canInspect, false)
+  assert.match(screen.previewHint, /構図と送信元/)
+  assert.ok(screen.layout.panels.every(p => !p.view))
+  assert.ok(app.autoCaptureViews.every(v => !v.enabled))
+})
+
+test('全枠の中心を一度に戻し、取り消し・やり直し・明示した保存配置の読込ができる', async t => {
+  const { enter } = fixture(t)
+  const screen = await enter()
+  screen.title = '位置付き'
+  const [a, b, c] = screen.layout.panels
+  Object.assign(a, { target: { x: .18, y: .7 }, zoom: 3 })
+  Object.assign(b, { x: .5, y: -.3 })
+  c.focusY = -.25
+  screen.save()
+  const before = JSON.stringify(screen.layout.panels)
+  screen.picking = true
+  screen.resetCenters()
+  assert.equal(screen.customCenters, false)
+  assert.equal(screen.picking, false)
+  assert.equal(screen.panel.zoom, 3)
+  screen.resetCenters()
+  assert.equal(screen.undoStack.length, 1)
+  screen.travel(true)
+  assert.equal(JSON.stringify(screen.layout.panels), before)
+  screen.travel(false)
+  assert.equal(screen.customCenters, false)
+  screen.load({ target: { value: screen.title } })
+  assert.equal(JSON.stringify(screen.layout.panels), before)
+  screen.use('斜め分割')
+  assert.equal(screen.activePreset, '斜め分割')
+  assert.equal(screen.customCenters, false)
+  screen.travel(true)
+  assert.equal(JSON.stringify(screen.layout.panels), before)
+  screen.picking = true
+  screen.divide(true)
+  assert.equal(screen.picking, false)
+  assert.equal(screen.activePreset, undefined)
+  assert.equal(screen.panel.target, null)
+  assert.equal(screen.layout.panels[1].target, null)
+  assert.equal(screen.layout.panels[2].x, .5)
+  screen.travel(true)
+  assert.equal(JSON.stringify(screen.layout.panels), before)
+  screen.resetCenter()
+  assert.equal(screen.panel.zoom, 1)
+  assert.equal(screen.customCenters, true)
+})
+
 test('構図の編集中にタブを往復してもプレビューと操作履歴を復元し、別画面での変更を保護する', async t => {
   const { app, enter, leave } = fixture(t)
   const screen = await enter()

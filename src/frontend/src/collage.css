@@ -55,17 +55,25 @@
 .collage .cl-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .collage .cl-presets button { width: 100%; font-size: 12px; gap: 4px; padding: 6px 2px; }
 .collage .cl-presets svg { color: var(--text-2); width: 18px; height: 18px; }
+.collage .cl-presets .picked svg { color: inherit; }
+.collage .cl-centering { justify-content: space-between; margin-bottom: 0; }
+.collage .cl-centering button { font-size: 12px; padding-inline: 4px; }
+.collage .cl-centering button:not(:disabled) { color: var(--accent-text); }
+.collage .cl-row.cl-section { margin: 8px 0 10px; padding-top: 12px; }
 .collage .cl-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 32px; gap: 4px; margin: 8px 0 12px; }
 .collage .cl-split button { padding-inline: 0; width: 100%; font-size: 12px; }
 .collage .cl-row.cl-panels { margin-block: 0 8px; gap: 6px; }
 .collage .cl-panels button { flex: 1; max-width: 32px; padding: 4px; }
-.collage .cl-controls .cl-edit { width: 100%; }
+.collage .cl-controls .cl-edit { flex: none; }
 .collage .cl-controls label.cl-slider { display: grid; grid-template-columns: 44px minmax(0, 1fr) 46px; }
 .collage .cl-slider input[type=range] { grid-column: auto; }
 .collage .cl-slider span:last-child { text-align: right; color: var(--text-2); }
 .collage .cl-actions { margin-block: 12px 8px; }
 .collage .cl-actions button { padding: 6px 12px; }
-.collage .cl-guides { padding-top: 8px; border-top: 1px solid var(--line); }
+.collage .cl-guides { padding: 8px; border-radius: 6px; background: var(--accent-soft); }
+.collage .cl-guides small { flex: 1 1 200px; }
+.collage .cl-actions small { flex: 1 1 112px; text-align: right; }
+.collage .cl-backup { margin-block: 10px; }
 .collage .cl-row > label { margin: 0; }
 .collage .cl-toolbar select { flex: none; width: auto; }
 .collage :disabled:not(fieldset) { opacity: .55; cursor: default; }
@@ -74,7 +82,7 @@
 .collage input[type=color] { width: 48px; height: 30px; padding: 1px; }
 .collage p, .collage small, .collage output { display: block; font-size: 12px; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
 .collage .failure { color: var(--danger); }
-.collage .cl-dolly { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); }
+.collage .cl-dolly { padding-block: 0 8px; }
 .collage .cl-map { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1.25fr) auto; gap: 8px; margin-top: 8px; align-items: center; }
 .collage .cl-dolly p { margin-top: 6px; }
 .collage .cl-dolly output { font-weight: 600; color: var(--accent-text); }
@@ -99,11 +107,25 @@
   font: 600 12px/19px system-ui; box-shadow: 0 1px 3px #0006;
 }
 .collage .cl-canvas button.cl-badge:is(.picked,:hover) { background: #066bc1; border-color: white; }
-.collage .cl-quick { gap: 12px; margin-top: 16px; padding: 12px; border-radius: 8px; background: var(--side); }
+.collage .cl-quick { gap: 12px; margin-block: 8px; padding: 12px; border-radius: 8px; background: var(--side); }
 .collage .cl-quick button { padding: 6px 12px; }
 .collage .cl-quick small { flex: 1 1 200px; text-wrap: pretty; }
-.collage .cl-options { margin: 8px 0; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
-.collage .cl-options summary { cursor: pointer; font-weight: 600; }
+.collage .cl-options { border-top: 1px solid var(--line); font-size: 13px; }
+.collage .cl-options > summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 38px;
+  font-weight: 600; list-style: none;
+}
+.collage .cl-options > summary span { font-size: 12px; font-weight: 400; color: var(--text-2); }
+.collage .cl-options > summary::after {
+  content: ""; flex: none; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg); margin: -3px 5px 0 auto; color: var(--text-2);
+}
+.collage .cl-options[open] > summary::after { transform: rotate(-135deg); margin-top: 3px; }
+.collage .cl-options > summary:is(:hover, :focus-visible),
+.collage .cl-options[open] > summary { color: var(--accent-text); }
+.collage .cl-position > button { width: 100%; }
+.collage .cl-controls > .cl-options:last-child { margin-bottom: -6px; }
+.collage .cl-shooting[open] { padding-bottom: 12px; }
 .collage .cl-canvas polygon.picking { cursor: crosshair; }
 .collage .cl-center {
   position: absolute; width: 20px; height: 20px; pointer-events: none;
@@ -133,6 +155,7 @@
 .collage .cl-timer .capture-progress:not(.running) span { display: none; }
 .collage .cl-timing, .collage .cl-timer button { flex: none; white-space: nowrap; }
 .collage .cl-timing label { gap: 6px; }
+.collage .cl-timer .cl-initial { justify-content: end; flex-wrap: wrap; padding-block: 4px; }
 .collage .cl-timing input[type=number] { width: 80px; padding: 4px 6px; font-variant-numeric: tabular-nums; }
 .collage .cl-timer-main > button { min-height: 36px; padding-inline: 16px; }
 .collage button.danger-button { color: var(--danger); }
@@ -152,7 +175,7 @@
   .collage .cl-timer-main { flex-wrap: wrap; gap: 8px 12px; }
   .collage .cl-timer .capture-time { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 8px; }
   .collage .cl-timer .capture-time strong { font-size: 24px; }
-  .collage .cl-timing { order: 1; flex: 1 0 100%; flex-wrap: wrap; gap: 8px 16px; }
+  .collage .cl-timing { flex-wrap: wrap; gap: 8px; }
 }
 @container workspace (max-width: 760px) {
   .collage .cl-toolbar h2 { display: none; }
@@ -161,26 +184,29 @@
   .collage .cl-presets { gap: 4px; }
   .collage .cl-stage { height: min(32vh, 29cqw); }
   .collage .cl-actions button { padding: 4px 8px; }
-  .collage .cl-timing { gap: 8px; }
+  .collage .cl-timer-main .capture-progress { padding-left: 8px; }
+  .collage .cl-timer-main .capture-time span { display: none; }
+  .collage .cl-timer-main > button { padding-inline: 8px; }
+  .collage .cl-timing input[type=number] { width: 70px; }
 }
 @container workspace (max-width: 619px) {
   .collage .cl-body { display: block; overflow: auto; }
   .collage .cl-preview, .collage fieldset.cl-controls, .collage .cl-editor { overflow: visible; }
   .collage fieldset.cl-controls, .collage .cl-editor { margin-left: var(--gutter); padding: 12px; }
   .collage .cl-stage { height: min(36vh, 53cqw); }
-  .collage .cl-timer-main .capture-time span { display: none; }
+  .collage .cl-timer-main > .cl-timing { order: 1; flex: 1 0 100%; }
   .collage .cl-timer-info { flex-wrap: wrap; }
+  .collage .cl-timer .cl-initial { justify-content: start; }
   .collage .cl-timer-info small { flex: 1 0 100%; max-height: 3.1em; overflow: auto; }
 }
 @container workspace (max-width: 485px) {
   .collage .cl-toolbar { flex-wrap: wrap; gap: 4px 8px; }
   .collage .cl-toolbar small { order: 1; flex-basis: 100%; }
+  .collage .cl-toolbar small:not(.notice, .failure) { display: none; }
   .collage .cl-toolbar select { flex: 1; padding-inline: 4px; }
   .collage .cl-modes { gap: 0; }
   .collage .cl-modes button { padding-inline: 6px; }
   .collage .cl-timer-main { gap: 8px; }
-  .collage .cl-timer-main .capture-progress { padding-left: 8px; }
-  .collage .cl-timer-main > button { padding-inline: 8px; }
   .collage .cl-timer .capture-time strong { font-size: 18px; }
 }
 @media (max-height: 700px) {
