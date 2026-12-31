@@ -1,6 +1,7 @@
 import { scheduleInputs } from './collageSchedule.js'
 import { createApp } from 'vue/dist/vue.esm-bundler.js'
 import './style.css'
+import './navigation.css'
 import './collage.css'
 import { resumeAfterAutoPostConfirmation } from './settingsConfirmationFlow.js'
 import { modeAfterAutoCaptureResult } from './autoCaptureUiFlow.js'
@@ -13,6 +14,7 @@ import { CameraPreview } from './cameraPreview.js'
 import { CameraScreen } from './cameraScreen.js'
 import { CaptureProgress } from './captureProgress.js'
 import { ConnectionScreen } from './connectionScreen.js'
+import { AppNavigation } from './appNavigation.js'
 import { AppIcon } from './icons.js'
 import { MiniWindow } from './miniWindow.js'
 import { MultiCameraScreen } from './collageEditor.js'
@@ -91,7 +93,7 @@ const vueApp = createApp({
       autoCaptureListScrollTop: 0,
       pendingAutoPostConfirmation: null,
       pendingSensitiveSettingsConfirmation: null,
-      autoCaptureHelpExpanded: false,
+      autoCaptureHelpExpanded: null,
       pendingDropPaths: [],
       diagnosticGenerating: false,
       autoCaptureTestResults: {},
@@ -157,7 +159,7 @@ const vueApp = createApp({
       return Boolean(this.autoCaptureSettings.capture?.preplacedLocalAnchor)
     },
     shouldShowAutoCaptureHelpDetails() {
-      return this.autoCaptureHelpExpanded || !this.autoCaptureAvatarBeaconOK
+      return this.autoCaptureHelpExpanded ?? !this.autoCaptureAvatarBeaconOK
     },
     hasUnsavedSettings() {
       if (!this.isSettings || !this.state.config || !this.settingsBaseline) return false
@@ -186,14 +188,6 @@ const vueApp = createApp({
     },
     settingsTabs() {
       return settingsNavigation.filter((tab) => tab.id !== 'automation' || this.includeAutomationSettings)
-    },
-    modes() {
-      return [
-        { id: 'main', label: '写真', title: '処理した画像と撮った写真を見る' },
-        { id: 'camera', label: 'カメラ', title: '構図を決めて自動で撮影する' },
-        { id: 'multiCamera', label: 'マルチカメラ', title: '複数の構図や写真を1枚にまとめる' },
-        { id: 'automation', label: '自動化', title: '届いた画像をどう扱うか決める' }
-      ]
     },
     dialogOpen() {
       return Boolean(this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
@@ -235,6 +229,8 @@ const vueApp = createApp({
     }
   },
   watch: {
+    // 受信状態が変わったら案内を開くかどうかを改めて判断する。
+    autoCaptureAvatarBeaconOK() { this.autoCaptureHelpExpanded = null },
     'state.config': {
       handler() {
         this.scheduleSettingsDraftSync()
@@ -369,6 +365,7 @@ const vueApp = createApp({
     rememberSettingsBaseline(options = {}) {
       this.settingsBaseline = serializeSettings(this.state.settingsBaselineConfig || this.state.config)
       if (options.resetView === false) return
+      this.autoCaptureHelpExpanded = null
       this.settingsTab = this.includeAutomationSettings ? 'automation' : 'autoCapture'
       this.autoCaptureDetailView = ''
     },
@@ -1412,7 +1409,7 @@ const vueApp = createApp({
     }
   },
   template: `
-    <main class="shell">
+    <main class="shell" :class="{ 'is-mini': mini }">
       <div v-if="startupLoading || startupError" class="startup-backdrop" :class="{ 'startup-backdrop-error': startupError }" role="status" aria-live="polite">
         <div class="busy-dialog startup-dialog">
           <h2>{{ startupError ? '起動中にエラーが発生しました' : '起動中' }}</h2>
@@ -1422,28 +1419,19 @@ const vueApp = createApp({
       </div>
       <mini-window v-if="mini" />
       <template v-else>
-      <header class="topbar">
-        <h1>{{ info.name }}</h1>
-        <nav class="modes" aria-label="画面">
-          <button v-for="mode in modes" :key="mode.id" type="button" :class="{ active: screen === mode.id }" :aria-current="screen === mode.id ? 'page' : null" :title="mode.title" :disabled="multiCameraBusy || (processing && mode.id === 'multiCamera')" @click="navigateTo(mode.id)">{{ mode.label }}</button>
-        </nav>
-        <button type="button" class="connection-state" :disabled="multiCameraBusy" :class="{ active: screen === 'connection' }" :aria-current="screen === 'connection' ? 'page' : null" :title="advice.title + '。接続画面を開く'" @click="navigateTo('connection')"><i class="dot" :class="advice.level"></i><span>{{ advice.label }}</span></button>
-        <button type="button" class="secondary clipboard-button" @click="processClipboard" :disabled="processing || multiCameraBusy" title="クリップボードの画像を処理する">クリップボードから追加</button>
-        <button type="button" class="plain-icon" title="小さな窓に切り替える" aria-label="小さな窓に切り替える" @click="setMini(true)" :disabled="isSettings || multiCameraBusy"><app-icon name="mini" /></button>
-        <button type="button" class="plain-icon" :class="{ active: ['settings', 'help', 'about', 'licenses'].includes(screen) }" title="設定、使い方、情報" aria-label="設定、使い方、情報" :disabled="multiCameraBusy" @click="navigateTo('settings')"><app-icon name="settings" /></button>
-      </header>
-
+      <app-navigation />
+      <div class="workspace">
       <div v-if="shouldShowUpdateBanner || shouldShowDiscordWebhookWarning" class="banner-stack">
         <div v-if="shouldShowDiscordWebhookWarning" class="update-banner warning-banner">
           <span>{{ webhookMissingSources.map((source) => source.label).join('、') }}をDiscordへ投稿する設定ですが、投稿先がありません。</span>
           <div class="update-actions">
-            <button @click="openDiscordWebhookSettings" :disabled="multiCameraBusy" title="Discord投稿設定を開く">設定する</button>
+            <button class="secondary" @click="openDiscordWebhookSettings" :disabled="multiCameraBusy" title="Discord投稿設定を開く">設定する</button>
           </div>
         </div>
         <div v-if="shouldShowUpdateBanner" class="update-banner">
           <span>新しいバージョン {{ updateInfo.latestVersion }} があります。</span>
           <div class="update-actions">
-            <button @click="openURL(updateInfo.url || latestReleaseUrl)" title="最新Releaseを開く">GitHub Releases</button>
+            <button class="secondary" @click="openURL(updateInfo.url || latestReleaseUrl)" title="最新Releaseを開く">GitHub Releases</button>
             <button class="secondary" @click="openURL(boothUrl)" title="BOOTHを開く">BOOTH</button>
             <button class="icon-button" @click="dismissUpdateBanner" aria-label="更新通知を閉じる" title="更新通知を閉じる">×</button>
           </div>
@@ -1460,10 +1448,14 @@ const vueApp = createApp({
       <connection-screen v-else-if="screen === 'connection' && state.config" />
       <div v-else class="reference">
       <nav class="rail" aria-label="設定と案内">
-        <button v-for="tab in settingsTabs" :key="tab.id" type="button" :class="{ active: isSettings && settingsTab === tab.id, 'unsaved-setting-tab': isSettings && settingTabChanged(tab.id) }" :aria-current="isSettings && settingsTab === tab.id ? 'page' : null" :title="tab.label + (isSettings && settingTabChanged(tab.id) ? '（保存していない変更があります）' : '')" @click="isSettings ? selectSettingsTab(tab.id) : openSettingsTab(tab.id)">{{ tab.label }}</button>
+        <h3>設定</h3>
+        <button v-for="tab in settingsTabs" :key="tab.id" type="button" :class="{ 'unsaved-setting-tab': isSettings && settingTabChanged(tab.id) }" :aria-current="isSettings && settingsTab === tab.id ? 'page' : null" :title="tab.label + (isSettings && settingTabChanged(tab.id) ? '（保存していない変更があります）' : '')" @click="isSettings ? selectSettingsTab(tab.id) : openSettingsTab(tab.id)">
+          <app-icon :name="{ automation: 'photos', autoCapture: 'camera', osc: 'activity', other: 'settings' }[tab.id]" />
+          {{ tab.label }}
+        </button>
         <hr />
-        <button type="button" :class="{ active: screen === 'help' }" @click="navigateTo('help')">使い方</button>
-        <button type="button" :class="{ active: screen === 'about' || screen === 'licenses' }" @click="navigateTo('about')">情報</button>
+        <button type="button" :aria-current="screen === 'help' ? 'page' : null" @click="navigateTo('help')"><app-icon name="help" />使い方</button>
+        <button type="button" :aria-current="screen === 'about' || screen === 'licenses' ? 'page' : null" @click="navigateTo('about')"><app-icon name="info" />情報</button>
         <span class="rail-version">{{ info.version }}</span>
       </nav>
       <section v-if="view === 'help'" class="panel help">
@@ -1498,14 +1490,15 @@ const vueApp = createApp({
               </li>
               <li>
                 <strong>写真や接続を確認する</strong>
-                <p>「写真」で処理した画像を探して整理できます。Discordに投稿した画像も削除できます。右上の接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
+                <p>「写真」でCtrl+Fを押すと検索欄に移ります。写真を選ぶと、保存先の確認、URLのコピー、Discordからの削除ができます。</p>
+                <p>ナビゲーションの接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
               </li>
             </ol>
           </section>
 
           <section class="help-section">
             <h3>1. 画像縮小</h3>
-            <p>「写真」で処理したい画像ファイルをウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、右上の「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
+            <p>「写真」で処理したい画像ファイルをウィンドウへドラッグ&ドロップします。クリップボードに入っている画像を使う場合は、「クリップボードから追加」で処理できます。複数の画像をまとめて処理することもできます。</p>
             <p>既定では、大きい画像は最大2048x2048に収まるよう縮小されます。それ以下の場合は縮小しません。画像形式、品質、ファイル名の末尾などは「自動化」で変更できます。</p>
           </section>
 
@@ -1545,7 +1538,7 @@ const vueApp = createApp({
               <p>AvatarBeaconの導入は、Unityでアバターを編集できる環境で行います。VRCSDKとModular Avatarを導入済みのアバタープロジェクトを開き、<code>AvatarBeacon_v0.0.1.unitypackage</code> をimportしてください。importできると、Projectに <code>Assets/PoppoWorks/AvatarBeacon</code> が追加されます。</p>
               <p>この中にある <code>Assets/PoppoWorks/AvatarBeacon/Prefabs/AvatarBeacon_main.prefab</code> を使用します。Hierarchy上で、使いたいアバターのroot直下に <code>AvatarBeacon_main.prefab</code> を配置してください。</p>
               <p>設定できたらアバターをアップロードし、VRChatでそのアバターに切り替えます。VRChatのAction Menuで <code>Options &gt; OSC &gt; Enabled</code> をONにしてください。</p>
-              <p>AvatarBeaconのOSCが届かない場合は、ゲーム内で位置を移動すると反応する場合があります。それでもダメな場合、<code>Options &gt; OSC &gt; Reset OSC Config</code> を実行し、アバターを読み込み直してください。ClipForVRChat側では、右上の接続状態を開き、自分の位置と向きが更新されることを確認します。</p>
+              <p>AvatarBeaconのOSCが届かない場合は、ゲーム内で位置を移動すると反応する場合があります。それでもダメな場合、<code>Options &gt; OSC &gt; Reset OSC Config</code> を実行し、アバターを読み込み直してください。ClipForVRChat側では、ナビゲーションの接続状態を開き、自分の位置と向きが更新されることを確認します。</p>
             </div>
 
             <p>また、フォールバックモードでも通常モードでも、ゲーム内でカメラを手動で起動しておく必要があります。これは、2026年7月時点のVRChatでは、Camera UIを閉じるとOSCによるカメラ制御が効かない不具合があるためです。そのため、自動撮影を使うときはゲーム内でカメラを手動で起動しておく必要があります。</p>
@@ -1556,7 +1549,7 @@ const vueApp = createApp({
             <h3>4. 写真の整理と接続の確認</h3>
             <p>「写真」では、これまで処理した画像をワールド名、一緒にいた人、日付で探せます。ワールドと一緒にいた人は、VRChatのログから分かった場合だけ記録します。</p>
             <p>「削除」では、Discordの投稿、PCに保存したファイル、一覧のどこから消すかを選べます。ピン留めした写真は削除されません。</p>
-            <p>右上の接続状態を開くと、VRChatから受信したOSCやClipForVRChatから送信したOSCを確認できます。他のOSCアプリも同時に使いたい場合は、VRChatから届いたOSCを別ポートへ転送できます。</p>
+            <p>ナビゲーションの接続状態を開くと、VRChatから受信したOSCやClipForVRChatから送信したOSCを確認できます。他のOSCアプリも同時に使いたい場合は、VRChatから届いたOSCを別ポートへ転送できます。</p>
             <p>不具合報告が必要なときは、接続画面か情報画面から不具合報告用データを生成できます。</p>
           </section>
         </article>
@@ -1716,7 +1709,7 @@ const vueApp = createApp({
           <div class="settings-actions">
             <span v-if="saved" class="saved" role="status">保存しました</span>
             <button type="button" class="secondary" @click="closeSettings" title="設定画面を閉じる">閉じる</button>
-            <button v-if="state.config" type="button" @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'">{{ saving ? '保存中' : '保存' }}</button>
+            <button v-if="state.config" type="button" class="with-icon" @click="saveSettings()" :disabled="saving" :title="saving ? '保存中です' : '設定を保存する'"><app-icon name="check" />{{ saving ? '保存中' : '保存' }}</button>
           </div>
         </div>
         <p v-if="state.message" class="message settings-message" :class="{ warning: isError }">{{ state.message }}</p>
@@ -1733,8 +1726,8 @@ const vueApp = createApp({
             <div v-if="!autoCaptureDetailView" class="settings-explainer">
               <strong>自動撮影は、VRChatのカメラをOSCで操作し、自動で定期的に撮影する機能です。</strong>
               <p :class="['setting-note', autoCaptureAvatarBeaconOK ? 'ok' : 'warning']">{{ autoCaptureAvatarBeaconStatusLine }}</p>
-              <div v-if="autoCaptureAvatarBeaconOK" class="settings-explainer-actions">
-                <button type="button" class="secondary" @click="autoCaptureHelpExpanded = !autoCaptureHelpExpanded" :title="shouldShowAutoCaptureHelpDetails ? '自動撮影の詳細情報を閉じる' : '自動撮影の詳細情報を開く'">{{ shouldShowAutoCaptureHelpDetails ? '詳細情報を閉じる' : '詳細情報' }}</button>
+              <div class="settings-explainer-actions">
+                <button type="button" class="secondary" :aria-expanded="shouldShowAutoCaptureHelpDetails" @click="autoCaptureHelpExpanded = !shouldShowAutoCaptureHelpDetails" :title="shouldShowAutoCaptureHelpDetails ? '自動撮影の詳細情報を閉じる' : '自動撮影の詳細情報を開く'">{{ shouldShowAutoCaptureHelpDetails ? '詳細情報を閉じる' : '詳細情報' }}</button>
               </div>
               <div v-if="shouldShowAutoCaptureHelpDetails" class="settings-explainer-detail">
                 <p>自動撮影を有効にするには2つの作業が必要です。</p>
@@ -1742,15 +1735,19 @@ const vueApp = createApp({
                   <li>アバターギミックを設定</li>
                   <li>ゲーム内でカメラを起動する</li>
                 </ol>
-                <h4>1. アバターギミックについて</h4>
-                <p>自動撮影では、アバターの正面、背面、斜めなど、アバター基準でカメラ位置を自動配置する機能を用意しています。</p>
-                <p>ワールド座標系でアバターの正面位置を計算するにはアバターの位置情報が必要ですが、公式の方法ではワールド内のアバター位置を取得できません。そのため、公式機能だけではアバター基準の自動配置を実現できません。</p>
-                <p>ClipForVRChatでは、ワールド内のプレイヤー位置をOSCで送信するアバターギミック AvatarBeacon を用意しています。AvatarBeaconをアバターに導入すると、Headの座標と向きをOSCで送信できます。</p>
-                <p>ClipForVRChatはAvatarBeaconから受信した位置と向きを使ってカメラ位置を計算し、アバター基準の自動撮影を実現します。</p>
-                <h4>2. ゲーム内カメラについて</h4>
-                <p>本来は公式機能によりOSCでカメラの表示/非表示を切り替えられますが、現在はCamera UIを閉じるとCamera OSCが効かない不具合が報告されています。</p>
-                <p>公式で対応されるまでは、ゲーム内でカメラを手動で起動しておく必要があります。対応され次第、自動でカメラをON/OFFする機能を有効化する予定です。</p>
-                <button type="button" class="link-button inline" @click="openURL('https://feedback.vrchat.com/bug-reports/p/camera-osc-does-not-work-unless-camera-ui-is-open')" title="VRChat FeedbackのCamera OSC不具合報告を開く">VRChat Feedback: Camera OSC does not work unless Camera UI is open</button>
+                <section>
+                  <h4>1. アバターギミックについて</h4>
+                  <p>自動撮影では、アバターの正面、背面、斜めなど、アバター基準でカメラ位置を自動配置する機能を用意しています。</p>
+                  <p>ワールド座標系でアバターの正面位置を計算するにはアバターの位置情報が必要ですが、公式の方法ではワールド内のアバター位置を取得できません。そのため、公式機能だけではアバター基準の自動配置を実現できません。</p>
+                  <p>ClipForVRChatでは、ワールド内のプレイヤー位置をOSCで送信するアバターギミック AvatarBeacon を用意しています。AvatarBeaconをアバターに導入すると、Headの座標と向きをOSCで送信できます。</p>
+                  <p>ClipForVRChatはAvatarBeaconから受信した位置と向きを使ってカメラ位置を計算し、アバター基準の自動撮影を実現します。</p>
+                </section>
+                <section>
+                  <h4>2. ゲーム内カメラについて</h4>
+                  <p>本来は公式機能によりOSCでカメラの表示/非表示を切り替えられますが、現在はCamera UIを閉じるとCamera OSCが効かない不具合が報告されています。</p>
+                  <p>公式で対応されるまでは、ゲーム内でカメラを手動で起動しておく必要があります。対応され次第、自動でカメラをON/OFFする機能を有効化する予定です。</p>
+                  <button type="button" class="link-button inline" @click="openURL('https://feedback.vrchat.com/bug-reports/p/camera-osc-does-not-work-unless-camera-ui-is-open')" title="VRChat FeedbackのCamera OSC不具合報告を開く">VRChat Feedback: Camera OSC does not work unless Camera UI is open</button>
+                </section>
               </div>
             </div>
             <div v-if="autoCaptureDetailView" class="settings-detail-view">
@@ -2219,6 +2216,7 @@ const vueApp = createApp({
       </section>
 
       </div>
+      </div>
       </template>
 
       <div v-if="dragging" class="drop-overlay">
@@ -2329,12 +2327,12 @@ const vueApp = createApp({
           <div class="indeterminate-progress"><span></span></div>
         </div>
       </div>
-      <div v-if="toast && (mini || screen !== 'multiCamera')" class="toast">{{ toast }}</div>
+      <div v-if="toast && (mini || screen !== 'multiCamera')" class="toast" role="status">{{ toast }}</div>
     </main>
   `
 })
 
-for (const component of [AppIcon, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, MultiCameraScreen, PhotoScreen]) {
+for (const component of [AppIcon, AppNavigation, AutomationPanel, CameraPreview, CameraScreen, CaptureProgress, ConnectionScreen, MiniWindow, MultiCameraScreen, PhotoScreen]) {
   vueApp.component(component.name, component)
 }
 

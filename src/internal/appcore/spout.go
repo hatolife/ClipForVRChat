@@ -357,6 +357,15 @@ func checkSpoutHelperVersion(ctx context.Context, helper string, logPath string)
 	return result.Version, nil
 }
 
+// 一覧、単発、セッションで明示した名前を同じ条件で渡す。
+// 一覧から消えた送信元も、共有テクスチャが有効なら直接受信できる。
+func withSpoutSender(args []string, cfg AutoCaptureStreamConfig) []string {
+	if cfg.SpoutAutoSelect || strings.TrimSpace(cfg.SpoutSenderName) == "" {
+		return args
+	}
+	return append(args, "--sender", cfg.SpoutSenderName)
+}
+
 func ListSpoutSenders(ctx context.Context, cfg AutoCaptureStreamConfig, logPath string) (SpoutListResult, error) {
 	helper, err := ResolveSpoutHelperPath(cfg.SpoutHelperPath)
 	if err != nil {
@@ -372,7 +381,8 @@ func ListSpoutSenders(ctx context.Context, cfg AutoCaptureStreamConfig, logPath 
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	diagAutoCapture(logPath, "spout list begin: helper=%q timeout_ms=%d", helper, timeout.Milliseconds())
-	cmd := exec.CommandContext(commandCtx, helper, "--list-senders") // #nosec G204 -- local helper path from config or release folder.
+	args := withSpoutSender([]string{"--list-senders"}, cfg)
+	cmd := exec.CommandContext(commandCtx, helper, args...) // #nosec G204 -- local helper path from config or release folder.
 	hideSpoutHelperWindow(cmd)
 	output, err := cmd.CombinedOutput()
 	trimmed := trimCommandOutput(output)
@@ -479,9 +489,7 @@ func captureStreamFrameWithSpout(ctx context.Context, cfg AutoCaptureStreamConfi
 
 func spoutCaptureArgs(cfg AutoCaptureStreamConfig, outputPath string, timeout time.Duration) []string {
 	args := []string{"--capture", "--output", outputPath, "--timeout-ms", fmt.Sprintf("%d", timeout.Milliseconds())}
-	if strings.TrimSpace(cfg.SpoutSenderName) != "" && !cfg.SpoutAutoSelect {
-		args = append(args, "--sender", cfg.SpoutSenderName)
-	}
+	args = withSpoutSender(args, cfg)
 	debugDir := strings.TrimSpace(cfg.DebugRecordingDirectory)
 	if debugDir != "" {
 		frames := cfg.DebugFrameCount
@@ -574,9 +582,7 @@ func startSpoutCaptureSession(ctx context.Context, cfg AutoCaptureStreamConfig, 
 
 func spoutCaptureSessionArgs(cfg AutoCaptureStreamConfig, outputDir string, timeout time.Duration) []string {
 	args := []string{"--capture-session", "--output-dir", outputDir, "--timeout-ms", fmt.Sprintf("%d", timeout.Milliseconds())}
-	if strings.TrimSpace(cfg.SpoutSenderName) != "" && !cfg.SpoutAutoSelect {
-		args = append(args, "--sender", cfg.SpoutSenderName)
-	}
+	args = withSpoutSender(args, cfg)
 	debugDir := strings.TrimSpace(cfg.DebugRecordingDirectory)
 	if debugDir != "" {
 		frames := cfg.DebugFrameCount

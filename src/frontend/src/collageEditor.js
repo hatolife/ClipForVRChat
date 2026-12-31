@@ -55,7 +55,8 @@ export const MultiCameraScreen = {
       editing: resume?.editing || null, editBase: resume?.editBase || '', editError: '', savingView: false,
       mapping: [], missing: [], picking: false, guides: resume?.guides ?? false, opening: false,
       autoOpen: recent.autoOpen === true, undoStack: resume?.undoStack || [], redoStack: resume?.redoStack || [], showNumbers: resume?.showNumbers ?? true, fast: recent.fastOptIn === true, lastSenders: [],
-      presets, oppositeID, layout: initial, manual, autoPrepare: recent.autoPrepare === true,
+      presets, presetIcons: { '2列': 'cols2', '3列': 'cols3', '4列': 'cols4', '田の字': 'quad', 'メイン＋2': 'grid', '斜め分割': 'tilt' },
+      oppositeID, layout: initial, manual, autoPrepare: recent.autoPrepare === true,
       follow: recent.follow !== false, followStatus: '', pending: false, preparedKey: '',
       mode, active: !files.length && initial.panels[recent.active] ? recent.active : 0,
       divider: initial.cuts[recent.divider] ? recent.divider : 0, preview: '', message: '', error: '',
@@ -853,6 +854,7 @@ export const MultiCameraScreen = {
   template: `
     <section class="collage" aria-label="マルチカメラ">
     <header class="cl-toolbar">
+      <h2>マルチカメラ</h2>
       <fieldset :disabled="busy || live" class="cl-modes" aria-label="合成する素材">
         <button v-for="m in ['Spout','順次撮影','画像']" :key="m" :aria-pressed="m===mode" :class="{picked:m===mode}" @click="mode=m">{{m==='順次撮影'?'順次撮影（1台）':m}}</button>
       </fieldset>
@@ -877,12 +879,19 @@ export const MultiCameraScreen = {
               </svg>
               <template v-for="(r,i) in regions">
                 <button v-if="r && showNumbers && !picking" class="cl-badge" :class="{picked:i===active}" :disabled="busy" :aria-label="'枠'+(i+1)+'を選択'"
-                  :style="{left:r.x*100+'%',top:r.y*100+'%'}" @click="active=i">{{i+1}}</button>
+                  :style="{'--badge-x':r.x*100+'%','--badge-y':r.y*100+'%'}" @click="active=i">{{i+1}}</button>
               </template>
             </template>
           </div>
         </div>
-        <div v-if="!live" class="cl-row">
+        <div class="cl-row cl-actions">
+          <button v-if="mode==='Spout'" class="with-icon" :disabled="busy || live || pending || !canInspect" @click="inspect"><app-icon name="screen" />映像確認</button>
+          <button class="with-icon" :class="{ 'cl-primary': mode==='画像' }" :disabled="busy || live || (sequential ? !viewsReady : mode==='Spout' && (pending || !validSenders))" @click="exportImage"><app-icon :name="mode==='画像' ? 'photos' : 'camera'" />{{editing?'構図を編集中':busy && !savingSchedule?'処理中…':mode==='画像'?'合成して出力':sequential?'1台で順次撮影して出力':paired?'2回撮影して出力':'1組撮影して出力'}}</button>
+          <button v-if="mode==='Spout' && !paired && !temporary" :disabled="busy || (!live && (pending || !validSenders))" :class="{ 'danger-button': live }" @click="live ? stop() : stream()">{{live?'配信停止':'Spout配信開始'}}</button>
+        </div>
+        <p>{{outputHint}}</p>
+        <output aria-live="polite" :class="{failure:error}">{{error || message}}</output>
+        <div v-if="!live" class="cl-row cl-guides">
           <button :disabled="busy || !mapping.length" :class="{picked:picking}" @click="picking=!picking">{{picking?'位置指定をキャンセル':'画像の中心を置く位置を指定'}}</button>
           <label><input type="checkbox" v-model="guides">中心ガイド</label>
           <small>{{picking?'画像の中心を置きたい場所を枠内でクリックしてください。':metrics}}</small>
@@ -895,16 +904,9 @@ export const MultiCameraScreen = {
           <label><input type="checkbox" :disabled="busy" v-model="layout.onlyComposite">合成画像のみ投稿</label>
         </template>
         <p v-if="mode==='画像'">画像をドロップすると選択枠から順に配置します。同じ画像を複数の枠に指定できます。</p>
-        <p>{{outputHint}}</p>
-        <div class="cl-row cl-actions">
-          <button v-if="mode==='Spout'" :disabled="busy || live || pending || !canInspect" @click="inspect">映像確認</button>
-          <button class="picked" :disabled="busy || live || (sequential ? !viewsReady : mode==='Spout' && (pending || !validSenders))" @click="exportImage">{{busy && !savingSchedule?'処理中…':mode==='画像'?'合成して出力':sequential?'1台で順次撮影して出力':paired?'2回撮影して出力':'1組撮影して出力'}}</button>
-          <button v-if="mode==='Spout' && !paired && !temporary" :disabled="busy || (!live && (pending || !validSenders))" @click="live ? stop() : stream()">{{live?'配信停止':'Spout配信開始'}}</button>
-        </div>
-        <output aria-live="polite" :class="{failure:error}">{{error || message}}</output>
         <template v-if="mode==='Spout'">
           <div class="cl-row cl-quick">
-            <button class="picked" :disabled="busy || live || searching || !views.some(v=>v.enabled)" @click="autoSetup">おまかせ設定・映像確認</button>
+            <button class="with-icon" :disabled="busy || live || searching || !views.some(v=>v.enabled)" @click="autoSetup"><app-icon name="settings" />おまかせ設定・映像確認</button>
             <small>有効な構図を順に配置し、Dollyを再起動してSenderを割り当てます。保存・投稿なし。</small>
           </div>
           <div class="cl-row">
@@ -977,7 +979,7 @@ export const MultiCameraScreen = {
             <label><input type="checkbox" v-model="autoLoop" :disabled="monitoring">自動ループ（約60秒の終了通知で再生）</label>
             <small>VRChatの「繰り返す」も利用できます。確実に停止するには「Dolly停止」を押してください。</small>
             <div class="cl-row">
-              <button class="picked" :disabled="!dollyReady || searching" @click="prepareDolly(true, false, true)">撮影準備</button>
+              <button :disabled="!dollyReady || searching" @click="prepareDolly(true, false, true)">撮影準備</button>
               <button v-if="viewCount<=4" :disabled="!dollyReady || monitoring" @click="prepareDolly(false)">JSON保存</button>
               <button @click="stopDolly">Dolly停止</button>
             </div>
@@ -998,29 +1000,38 @@ export const MultiCameraScreen = {
         <output v-if="editError" class="failure">{{editError}}</output>
         <div class="cl-row">
           <button :disabled="savingView" @click="closeView">キャンセル</button>
-          <button class="picked" :disabled="savingView" @click="saveView">構図を保存</button>
+          <button class="cl-primary" :disabled="savingView" @click="saveView">構図を保存</button>
         </div>
       </aside>
       <fieldset v-else class="cl-controls" :disabled="busy || live" @input.capture="beginAdjustment" @change.capture="endAdjustment" @focusout="endAdjustment">
         <div class="cl-row">
-          <h3>レイアウト<span class="cl-count">{{layout.panels.length}} / 7枠</span></h3>
-          <button title="Ctrl+Z" :disabled="!undoStack.length" @click="travel(true)">元に戻す</button>
-          <button title="Ctrl+Y / Ctrl+Shift+Z" :disabled="!redoStack.length" @click="travel(false)">やり直す</button>
+          <h3>レイアウト<span class="count-label">{{layout.panels.length}} / 7枠</span></h3>
+          <button title="元に戻す（Ctrl+Z）" aria-label="元に戻す" class="plain-icon" :disabled="!undoStack.length" @click="travel(true)"><app-icon name="undo" /></button>
+          <button title="やり直す（Ctrl+Y / Ctrl+Shift+Z）" aria-label="やり直す" class="plain-icon" :disabled="!redoStack.length" @click="travel(false)"><app-icon name="redo" /></button>
         </div>
-        <div class="cl-row"><button v-for="p in presets" @click="use(p)">{{p}}</button></div>
+        <div class="cl-presets">
+          <button v-for="p in presets" :key="p" class="with-icon" @click="use(p)"><app-icon :name="presetIcons[p]" />{{p}}</button>
+        </div>
         <div class="cl-row"><input aria-label="レイアウト名" placeholder="レイアウト名" v-model="title" maxlength="48"><button @click="save" :disabled="!title.trim()">保存</button>
         <select aria-label="読込" @change="load"><option value="">読込</option><option v-for="(_,name) in saved">{{name}}</option></select></div>
-        <div class="cl-row"><h3>枠を選択</h3><label><input type="checkbox" v-model="showNumbers">枠番号を表示</label></div>
-        <button v-if="mode!=='画像'" :disabled="!views.length" @click="editView(active)">枠{{active+1}}の構図を編集</button>
-        <div class="cl-row"><button v-for="(p,i) in layout.panels" :class="{picked:i===active}" @click="active=i">{{i+1}}</button></div>
-        <div class="cl-row"><button :disabled="layout.panels.length>=7" @click="divide(false)">左右に分割</button><button :disabled="layout.panels.length>=7" @click="divide(true)">上下に分割</button><button :disabled="layout.panels.length>=7" @click="divide(false,0.65)">斜めに分割</button><button :disabled="layout.panels.length<=2" @click="drop">削除</button></div>
+        <div class="cl-row cl-section"><h3>枠を選択</h3><label><input type="checkbox" v-model="showNumbers">枠番号を表示</label></div>
+        <div class="cl-row cl-panels">
+          <button v-for="(p,i) in layout.panels" :key="p.path" :class="{picked:i===active}" :aria-pressed="i===active" :aria-label="'枠'+(i+1)" @click="active=i">{{i+1}}</button>
+        </div>
+        <button v-if="mode!=='画像'" class="with-icon cl-edit" :disabled="!views.length" @click="editView(active)"><app-icon name="camera" />枠{{active+1}}の構図を編集</button>
+        <div class="cl-split">
+          <button :disabled="layout.panels.length>=7" @click="divide(false)">左右に分割</button>
+          <button :disabled="layout.panels.length>=7" @click="divide(true)">上下に分割</button>
+          <button :disabled="layout.panels.length>=7" @click="divide(false,0.65)">斜めに分割</button>
+          <button class="plain-icon danger-button" title="枠を削除" aria-label="枠を削除" :disabled="layout.panels.length<=2" @click="drop"><app-icon name="trash" /></button>
+        </div>
         <template v-if="mode==='画像'">
           <div class="cl-row"><button @click="choose">画像を選択</button><select aria-label="履歴" @change.capture="checkpoint" @change="panel.file=$event.target.value;$event.target.value=''"><option value="" disabled selected>履歴から</option><option v-for="path in history" :value="path">{{path}}</option></select></div>
           <small>{{panel.file || '未選択'}}</small>
         </template>
         <label v-else-if="mode==='順次撮影'">構図<select @change.capture="checkpoint" v-model="panel.view"><option value="">選択</option><option v-for="v in views" :value="v.id">{{v.name || v.id}}</option></select></label>
 
-        <label>拡大率<input type="range" min="1" max="6" step=".01" v-model.number="panel.zoom">{{panel.zoom}}×</label>
+        <label class="cl-slider"><span>拡大率</span><input type="range" min="1" max="6" step=".01" v-model.number="panel.zoom"><span>{{panel.zoom}}×</span></label>
         <label v-if="layout.cuts.some(c=>c.tilt)">枠の中心
           <select :value="panel.target?'manual':panel.safeCenter?'safe':panel.areaCenter?'area':'auto'" @change="setCenterMode">
             <option v-if="panel.target" value="manual" disabled>位置指定</option>
@@ -1029,8 +1040,8 @@ export const MultiCameraScreen = {
             <option value="area">面積重心</option>
           </select>
         </label>
-        <label v-for="k in ['x','y']">{{k==='x'?'配置 X':'配置 Y'}}<input type="range" min="0" max="100" step=".1" :value="placement[k]*100" @input="setPlacement(k,$event)">{{Math.round(placement[k]*1000)/10}}%</label>
-        <button @click="resetCenter">この枠の配置を初期化</button>
+        <label v-for="k in ['x','y']" :key="k" class="cl-slider"><span>{{k==='x'?'配置 X':'配置 Y'}}</span><input type="range" min="0" max="100" step=".1" :value="placement[k]*100" @input="setPlacement(k,$event)"><span>{{Math.round(placement[k]*1000)/10}}%</span></label>
+        <button class="quiet" @click="resetCenter">この枠の配置を初期化</button>
         <details class="cl-options"><summary>切り抜き位置（従来）</summary>
           <label v-for="k in ['x','y']">{{k==='x'?'左右':'上下'}}<input type="range" min="-1" max="1" step=".01" v-model.number="panel[k]">{{panel[k]}}</label>
         </details>
@@ -1051,8 +1062,8 @@ export const MultiCameraScreen = {
           <label>初回待機<input type="number" aria-label="最初の待ち時間（秒）" min="0" step="1" v-model.number="timing.initialDelaySec">秒</label>
           <label><input type="checkbox" v-model="timing.captureOnStart">開始時にも撮影</label>
         </fieldset>
-        <button v-if="timerRunning" class="cl-stop-timer" :disabled="savingSchedule" @click="stopTimer">定期撮影を停止</button>
-        <button v-else class="picked" :disabled="busy || live || savingSchedule || pending || !!timerProblem" @click="schedule(true,true)">定期撮影を開始</button>
+        <button v-if="timerRunning" class="with-icon danger-button cl-stop-timer" :disabled="savingSchedule" @click="stopTimer"><app-icon name="stop" />定期撮影を停止</button>
+        <button v-else class="with-icon" :class="{ 'cl-primary': !editing }" :disabled="busy || live || savingSchedule || pending || !!timerProblem" @click="schedule(true,true)"><app-icon name="timer" />定期撮影を開始</button>
       </div>
       <div class="cl-timer-info">
         <small :class="{failure:timerProblem}">{{timerProblem || timerHint}}</small>

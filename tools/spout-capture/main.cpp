@@ -121,7 +121,7 @@ std::string helper_version() {
 void print_help() {
   std::cout << "spout-capture --help\n"
             << "spout-capture --version\n"
-            << "spout-capture --list-senders\n"
+            << "spout-capture --list-senders [--sender name]\n"
             << "spout-capture --capture [--sender name] --output file.png --timeout-ms 10000\n"
             << "              [--debug-dir directory] [--debug-frames 8]\n"
             << "spout-capture --capture-session [--sender name] --output-dir directory --timeout-ms 10000\n"
@@ -687,11 +687,11 @@ bool usable_sender(SPOUTHANDLE spout, const std::string &name) {
          handle && validate_sender_dimensions(width, height, &pixels, &bytes, &error);
 }
 
-std::vector<SenderInfo> sorted_senders(SPOUTHANDLE spout) {
+std::vector<SenderInfo> sorted_senders(SPOUTHANDLE spout, const std::string &requested) {
   auto sender_names = spout->GetSenderList();
-  spout_capture::include_vrchat_senders(sender_names, [spout](const std::string &name) {
-    return usable_sender(spout, name);
-  });
+  const auto available = [spout](const std::string &name) { return usable_sender(spout, name); };
+  spout_capture::include_vrchat_senders(sender_names, available);
+  spout_capture::include_requested_sender(sender_names, requested, kCollageOutput, available);
   std::sort(sender_names.begin(), sender_names.end());
   std::vector<SenderInfo> senders;
   senders.reserve(sender_names.size());
@@ -723,20 +723,13 @@ struct SenderSelection {
 
 SenderSelection choose_sender(SPOUTHANDLE spout, const std::string &requested) {
   SenderSelection selection;
-  selection.senders = sorted_senders(spout);
+  selection.senders = sorted_senders(spout, requested);
   if (!requested.empty()) {
     for (const auto &sender : selection.senders) {
       if (sender_matches_requested(sender.name, requested)) {
         selection.name = sender.name;
         return selection;
       }
-    }
-    // The shared texture may still be live while the global list is
-    // incomplete. The receiver also verifies the connected name per frame.
-    if (spout_capture::direct_sender_candidate(requested, kCollageOutput) &&
-        usable_sender(spout, requested)) {
-      selection.name = requested;
-      return selection;
     }
     selection.code = "sender_not_found";
     selection.message = "指定されたSpout senderが見つかりません。候補一覧を確認してください。";
@@ -796,8 +789,8 @@ SenderSelection wait_for_sender(SPOUTHANDLE spout, const std::string &requested,
   return selection;
 }
 
-int list_senders(SPOUTHANDLE spout) {
-  auto senders = sorted_senders(spout);
+int list_senders(SPOUTHANDLE spout, const std::string &requested) {
+  auto senders = sorted_senders(spout, requested);
   std::cout << "{\"ok\":true,\"senders\":";
   write_senders_json(std::cout, senders);
   std::cout << "}\n";
@@ -1568,7 +1561,7 @@ int main(int argc, char **argv) {
   }
   int rc = 0;
   if (options.list_senders) {
-    rc = list_senders(spout);
+    rc = list_senders(spout, options.sender);
   } else if (options.diagnose) {
     rc = diagnose(spout, options);
   } else if (options.capture_session) {
