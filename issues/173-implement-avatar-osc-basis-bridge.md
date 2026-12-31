@@ -1,6 +1,21 @@
 # 専用アバターギミックOSCでHead/avatar基準Poseを自動取得する
 
+## 指示
+
+> アバターピコンが受信できなくなった場合、最も新しい過去の最後の受信の座標値を使用するようにしてほしい
+
+## 文脈
+
+[接続画面の誤表示](329-implement-adopted-ui-redesign.md)の調査中に、マルチカメラで映像確認できても、AvatarBeaconの受信が途切れると開始時撮影が見送られる事例が報告された。
+
+## 解釈
+
+- 最新の正常な座標と向きを保持し、受信が途切れた間はその組を使用する。新しい正常値が届くと自動で切り替える。
+- 新しい受信と最後の値の使用を区別する。初回未受信や、移動前の別ワールドの値の扱いにも注意する。
+
 ## 問題
+
+旧仕様では受信した位置情報が古くなるたび、直近まで正常に受信できていても撮影できなくなる。
 
 `player_local` は現在、手動保存した基準Poseを使うため、プレイヤー移動や回転に自動追従できない。
 標準VRChat OSCだけではローカルプレイヤーroot位置/Yawを直接取得できないが、YL-ATGの調査により、Avatar Dynamics Contact/Constraintを使った専用アバターギミックからworld座標相当をOSC Avatar Parametersとして外部へ送れる可能性がある。
@@ -10,12 +25,18 @@
 専用アバターギミックを導入したユーザーは、ClipForVRChatがVRChatから送られるOSC Avatar Parametersを受信し、Headまたは任意avatar transform由来のworld position/forwardを `player_local` のbasisとして自動更新できる。
 通常の標準OSC利用者には影響せず、専用ギミック未導入時は従来の手動基準Poseまたはworld構図へ安全にフォールバックできる。
 
+最後に正常に受信した位置を、受信の中断中も自動撮影やマルチカメラで使用できる。
+
 ## 受け入れ条件
+
+- [ ] 正常な位置を受信後、途切れたときは最後の正常値を使い、不完全な更新で上書きしない。
+- [ ] 復帰後は最新の位置を使う。接続や設定の表示では最後の値を使用していることが分かる。
+- [ ] 未受信、ワールド移動、手動基準、開始時と定期撮影、マルチカメラに対する動作を確認する。
 
 - [x] 自動撮影設定に、player basis sourceとして `manual` / `avatar_osc` を選べる設定を追加する。
 - [x] `avatar_osc` 有効時、VRChat OSC送信ポートから `/avatar/parameters/...` のbasis用parameterを受信できる。
 - [x] 受信したpositionとforward/yawを、既存の `AutoCapture.PlayerLocal.BasisPose` 相当へ変換できる。
-- [x] basis値には鮮度を持たせ、古い値では撮影せず、理由をUI/診断ログ/テスト撮影結果へ表示する。
+- [x] basis値の鮮度を判定する。旧仕様では古い値での撮影を止めていたが、上記の追加指示により受信途絶時の扱いを変更する。
 - [x] 専用アバターギミック未導入、OSC無効、parameter不足、値欠落、鮮度切れ、異常値を区別して診断できる。
 - [x] `player_local` 構図は `avatar_osc` basisが新鮮な場合にプレイヤー移動/回転へ追従して撮影できる。
 - [x] 受信basisとresolved world poseをsidecar/埋め込みmetadataへ区別して記録できる。
