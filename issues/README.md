@@ -48,7 +48,7 @@
 | 324 | [設定画面を縦ナビゲーションとカテゴリ別ペインへ再設計する](324-redesign-settings-with-vertical-navigation.md) | 要確認 | `v0.1.8-rc6` | 横タブを左の縦ナビゲーションへ変え、縮小・投稿・撮影と補助設定を整理する。 |
 | 325 | [v0.1.8-rc6を公開して実機確認可能にする](325-release-v0.1.8-rc6.md) | 要対応 | `v0.1.8-rc6` | Release Notesと対象Issueを更新し、prereleaseと3種類の配布Assetを作成・確認する。 |
 | 327 | [GUIをシンプルでモダンなデザインへ刷新する](327-refresh-gui-design.md) | 要確認 | 未定 | 左サイドバー、余白の少ないレイアウト、統一配色、ライト/ダーク追従、既定ウィンドウ拡大へ刷新する。Windows実機確認待ち。 |
-| 329 | [採用したUI再設計案を実アプリへ実装する](329-implement-adopted-ui-redesign.md) | 要対応 | 未定 | Unslop Dashboard を参考に、マルチカメラを含む画面の配置を見直してWindowsで確認する。 |
+| 329 | [採用したUI再設計案を実アプリへ実装する](329-implement-adopted-ui-redesign.md) | 要確認 | 未定 | マルチカメラを含む配置を見直し、Windowsで主要操作と画面復元を検証済み。VRChat連携中の接続や履歴の表示を確認する。 |
 | 341 | [マルチカメラを写真・カメラと並ぶ独立タブにする](341-collage-camera.md) | 要確認 | 未定 | 送信元を明示した順次撮影と定期撮影をWindowsで検証済み。固定Dolly退避後の本体やマーカーの見え方をVRChatで確認する。 |
 
 ## 状態の意味
