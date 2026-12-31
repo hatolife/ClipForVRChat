@@ -89,23 +89,28 @@ export const ConnectionScreen = {
   },
   template: `
     <section class="connection">
+      <header class="page-heading">
+        <h2>接続</h2>
+        <span class="status-label" :class="advice.level"><i class="dot" :class="advice.level"></i>{{ advice.label }}</span>
+        <button type="button" class="with-icon" @click="recheck" :disabled="checking"><app-icon name="refresh" />{{ checking ? '確認しています' : 'もう一度確認する' }}</button>
+      </header>
       <div class="chain">
         <div class="node">
-          <h3>VRChat</h3>
+          <h3><app-icon name="screen" />VRChat</h3>
           <p><i class="dot" :class="status.receiving ? 'ok' : 'off'"></i>{{ status.receiving ? 'OSC オン' : 'OSC 未受信' }}</p>
           <p><i class="dot" :class="status.beacon?.fresh ? 'ok' : 'off'"></i>{{ status.beacon?.fresh ? 'AvatarBeacon 受信中' : 'AvatarBeacon 未受信' }}</p>
           <p><i class="dot" :class="cameraRow.level"></i>{{ cameraRow.text }}</p>
         </div>
         <div class="wire"><span>受信 {{ status.listenPort }}</span><i :class="{ live: status.receiving }"></i><i class="live"></i><span>送信 {{ status.sendPort }}</span></div>
         <div class="node me">
-          <h3>ClipForVRChat</h3>
+          <h3><app-icon name="photos" />ClipForVRChat</h3>
           <p>{{ beaconText }}</p>
           <p v-if="beaconDetail">{{ beaconDetail }}</p>
           <p>{{ videoText }}</p>
         </div>
         <div class="wire"><span>転送 {{ forward.targets.map((target) => target.port).join('、') || '先なし' }}</span><i :class="{ live: forward.enabled }"></i><span>{{ forward.enabled ? '転送中' : '停止中' }}</span></div>
         <div class="node">
-          <h3>他のOSCアプリ</h3>
+          <h3><app-icon name="share" />他のOSCアプリ</h3>
           <p v-for="(target, index) in forward.targets" :key="index"><i class="dot" :class="forward.enabled ? 'ok' : 'off'"></i>{{ target.host }}:{{ target.port }}</p>
           <p class="subtle">同じ信号を使うアプリへ、ここから分けて送ります。</p>
           <div class="button-row"><button type="button" class="secondary" @click="toggleForward">{{ forward.enabled ? '転送を止める' : forward.targets.length ? '転送を始める' : '転送先を決める' }}</button></div>
@@ -116,29 +121,37 @@ export const ConnectionScreen = {
         <section class="connection-log">
           <header>
             <h3>やりとりの記録</h3>
-            <input v-model="app.oscLogFilter" aria-label="記録の絞り込み（正規表現）" placeholder="絞り込み。例: usercamera|Grounded" />
+            <span class="count-label">{{ entries.length }}件</span>
+          </header>
+          <div class="log-tools">
+            <label class="search-field">
+              <app-icon name="search" />
+              <input type="search" v-model="app.oscLogFilter" aria-label="記録の絞り込み（正規表現）" placeholder="絞り込み。例: usercamera|Grounded" />
+            </label>
             <button type="button" class="secondary toggle" :class="{ on: hidePosition }" :aria-pressed="hidePosition" @click="hidePosition = !hidePosition">位置情報を隠す</button>
             <button type="button" class="secondary toggle" :class="{ on: paused }" :aria-pressed="Boolean(paused)" @click="paused = paused ? null : [...merged]">{{ paused ? '再開' : '一時停止' }}</button>
-            <button type="button" class="secondary" :disabled="!entries.length" @click="copyLog">コピー</button>
-          </header>
+            <button type="button" class="secondary with-icon" :disabled="!entries.length" @click="copyLog"><app-icon name="copy" />コピー</button>
+          </div>
           <p v-if="app.oscLogFilterError" class="setting-note warning">絞り込みの書き方が正しくありません: {{ app.oscLogFilterError }}</p>
           <div class="log-table" role="log">
             <p v-for="entry in entries" :key="entry.key" :class="[entry.direction, { bad: entry.status === 'error' || entry.status === 'invalid' }]" :title="app.formatOSCLogLine(entry)"><span>{{ entry.time }}</span><span>{{ app.oscLogDirectionLabel(entry.direction) }}</span><span>{{ entry.address || entry.error }}</span><span>{{ entry.values }}</span></p>
-            <p v-if="!entries.length" class="log-empty">{{ status.receiving ? '表示できる記録がありません。' : 'VRChatから信号が届くと、ここに並びます。' }}</p>
+            <p v-if="!entries.length" class="log-empty"><app-icon name="activity" />{{ status.receiving ? '表示できる記録がありません。' : 'VRChatから信号が届くと、ここに並びます。' }}</p>
           </div>
-          <form class="osc-send" @submit.prevent="app.sendDebugOSC"><input v-model="app.debugOSCInput" aria-label="手動で送るOSC" placeholder="/chatbox/input test" /><button type="submit" class="secondary" :disabled="app.debugOSCSending || !String(app.debugOSCInput || '').trim()">OSCを送る</button></form>
+          <form class="osc-send" @submit.prevent="app.sendDebugOSC"><input v-model="app.debugOSCInput" aria-label="手動で送るOSC" placeholder="/chatbox/input test" /><button type="submit" class="secondary with-icon" :disabled="app.debugOSCSending || !String(app.debugOSCInput || '').trim()"><app-icon name="send" />OSCを送る</button></form>
           <p v-if="app.debugOSCResult" :class="['setting-note', app.debugOSCResult.ok ? 'ok' : 'warning']">{{ app.debugOSCResult.message }} {{ app.debugOSCResult.address }}</p>
         </section>
         <aside class="connection-side">
-          <h3>いま必要なこと</h3>
-          <p class="advice-title"><i class="dot" :class="advice.level"></i>{{ advice.title }}</p>
-          <p>{{ advice.detail }}</p>
-          <button type="button" @click="recheck" :disabled="checking">{{ checking ? '確認しています' : 'もう一度確認する' }}</button>
-          <hr />
-          <h3>困ったとき</h3>
-          <button type="button" class="secondary" @click="app.resetCameraOSC">カメラの状態を初期化</button>
-          <button type="button" class="secondary" @click="app.createDiagnosticPackage" :disabled="app.diagnosticGenerating">不具合報告用データを作る</button>
-          <button type="button" class="link-button" @click="app.openSettingsTab('osc')">ポートや転送先の設定</button>
+          <section>
+            <h3>いま必要なこと</h3>
+            <p class="advice-title" :class="advice.level"><i class="dot" :class="advice.level"></i>{{ advice.title }}</p>
+            <p>{{ advice.detail }}</p>
+          </section>
+          <section>
+            <h3>困ったとき</h3>
+            <button type="button" class="secondary" @click="app.resetCameraOSC">カメラの状態を初期化</button>
+            <button type="button" class="secondary" @click="app.createDiagnosticPackage" :disabled="app.diagnosticGenerating">不具合報告用データを作る</button>
+            <button type="button" class="link-button" @click="app.openSettingsTab('osc')">ポートや転送先の設定</button>
+          </section>
         </aside>
       </div>
     </section>
