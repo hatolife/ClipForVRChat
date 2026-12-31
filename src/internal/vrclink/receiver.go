@@ -117,6 +117,7 @@ func (l *Link) runReceiver(ctx context.Context, seq uint64, host string, port in
 	}()
 	buf := make([]byte, 2048)
 	summary := summaryLogTimes{}
+	queryStarted := false
 	for {
 		n, remoteAddr, err := conn.ReadFromUDP(buf)
 		if err != nil {
@@ -130,6 +131,10 @@ func (l *Link) runReceiver(ctx context.Context, seq uint64, host string, port in
 		packet := append([]byte(nil), buf[:n]...)
 		address, handled := l.handlePacket(packet, oscRemoteAddrString(remoteAddr), remoteAddr.IP.IsLoopback(), time.Now(), logPath, &summary)
 		forwarder.Forward(packet, address, handled)
+		if !queryStarted && remoteAddr.IP.IsLoopback() && strings.HasPrefix(address, "/avatar/parameters/") {
+			queryStarted = true
+			go l.seedAvatarOnStartup(ctx, seq)
+		}
 	}
 }
 
