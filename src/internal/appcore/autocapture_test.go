@@ -1703,7 +1703,15 @@ func TestVRChatWorldCacheTracksAppendRewriteAndRotation(t *testing.T) {
 	check("wrld_a", "02")
 	write(first, "Joining wrld_a:01\nJoining wrld_a:03", 1)
 	check("wrld_a", "03")
+	write(first, "Joining wrld_a:01\nJoining wrld_a:04", 1)
+	check("wrld_a", "04")
 	write("output_log_a.txt", "Joining wrld_b:22", 2)
 	write("unrelated.txt", "Joining wrld_c:33", 3)
 	check("wrld_b", "22")
+	prefix := strings.Repeat("unchanged line\n", worldLogTailSize)
+	for _, instance := range []string{"31", "32"} {
+		write("output_log_b.txt", prefix+"Joining wrld_d:"+instance, 4)
+		check("wrld_d", instance)
+		check("wrld_d", instance)
+	}
 }
