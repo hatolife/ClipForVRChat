@@ -105,7 +105,11 @@ func TestDollyWaitForFirstViewFromParking(t *testing.T) {
 		current := view.Pose
 		// After returning from 100 m below the camera reports intermediate
 		// positions, even with smooth movement off.
-		current.Position.Y -= 100 / float64(uint(1)<<min(samples, 16))
+		if samples == 12 {
+			current.Position.Y -= .2
+		} else {
+			current.Position.Y -= 100 / float64(uint(1)<<min(samples, 16))
+		}
 		return current, start, uint64(samples)
 	}
 	shot.Camera.Pose = feedback
@@ -115,13 +119,21 @@ func TestDollyWaitForFirstViewFromParking(t *testing.T) {
 	}
 	samples = 0
 	start = played.Add(time.Millisecond)
-	if err := shot.waitMain(t.Context(), view.ID, played, ""); err != nil || samples < 11 {
+	if err := shot.waitMain(t.Context(), view.ID, played, ""); err != nil || samples < 14 {
 		t.Fatal("first frame taken during return from parking", err, samples)
 	}
 	samples = 0
 	if err := shot.waitMain(t.Context(), view.ID, played.Add(-3*time.Second), ""); !errors.Is(err, ErrDollyMoved) {
 		t.Fatal("a known incorrect position must not be used", err)
 	}
+	// Keep the evidence from the original command while allowing the
+	// rewind time to bring the body back into place.
+	samples = 0
+	shot.AttemptStartedAt = played
+	if err := shot.waitMain(t.Context(), view.ID, played.Add(-3*time.Second), ""); err != nil || samples < 14 {
+		t.Fatal("new attempt inherited an expired deadline", err, samples)
+	}
+	shot.AttemptStartedAt = time.Time{}
 	shot.Views[0].CoordinateSpace = "player_local"
 	samples = 0
 	if err := shot.waitMain(t.Context(), view.ID, played, ""); err != nil || samples != 0 {

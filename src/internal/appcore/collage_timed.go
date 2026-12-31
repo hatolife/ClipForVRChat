@@ -130,30 +130,42 @@ func (s *DollyShot) waitMain(ctx context.Context, id string, played time.Time, l
 	for _, v := range s.Views {
 		if v.ID == id && v.CoordinateSpace == "world" {
 			move := cameraMove{pose: v.Pose, sent: played}
-			return s.Camera.waitDollyPosition(ctx, move, .05, log)
+			return s.Camera.waitDollyPosition(ctx, move, s.AttemptStartedAt, log)
 		}
 	}
 	return ctx.Err()
 }
 
-func (f CameraFeedback) waitDollyPosition(ctx context.Context, move cameraMove, tolerance float64, log string) error {
-	deadline := move.sent.Add(2200 * time.Millisecond)
-	waited := false
+func (f CameraFeedback) waitDollyPosition(ctx context.Context, move cameraMove, replayed time.Time, log string) error {
+	// A retry must not forget a known displacement on the first attempt.
+	// Start only its timeout over, not the window of acceptable evidence.
+	started := move.sent
+	if replayed.After(started) {
+		started = replayed
+	}
+	deadline := started.Add(2200 * time.Millisecond)
+	waited, settled := false, false
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if got, ok := f.positionAfter(move); ok {
 			gap := cameraDistance(got, move.pose.Position)
-			if gap <= tolerance {
-				if waited {
-					// Leave the renderer a frame after the first matching OSC reply.
-					if !sleepContext(ctx, 65*time.Millisecond) {
-						return ctx.Err()
-					}
-					diagAutoCapture(log, "collage arrival: error_m=%.3f elapsed_ms=%d", gap, time.Since(move.sent).Milliseconds())
+			if gap <= .05 {
+				if !waited {
+					return nil
 				}
-				return nil
+				if settled {
+					diagAutoCapture(log, "collage arrival: error_m=%.3f elapsed_ms=%d", gap, time.Since(started).Milliseconds())
+					return nil
+				}
+				// Recheck after the render delay. A single matching sample
+				// can be followed by another frame of motion.
+				if !sleepContext(ctx, 65*time.Millisecond) {
+					return ctx.Err()
+				}
+				settled = true
+				continue
 			}
 			if !waited {
 				diagAutoCapture(log, "collage moving: error_m=%.3f", gap)
@@ -162,6 +174,7 @@ func (f CameraFeedback) waitDollyPosition(ctx context.Context, move cameraMove, 
 		} else if !waited {
 			return nil
 		}
+		settled = false
 		left := time.Until(deadline)
 		if left <= 0 {
 			return ErrDollyMoved

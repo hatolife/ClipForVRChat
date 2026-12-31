@@ -425,7 +425,7 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 	if play == nil {
 		// The body can keep moving after the stationary path stops.
 		// A miss belongs in parking feedback, not a discarded photo.
-		_ = s.feedback.waitDollyPosition(context.Background(), start, .05, s.parkingLog)
+		_ = s.feedback.waitDollyPosition(context.Background(), start, time.Time{}, s.parkingLog)
 		s.feedback.logParkingResult(s.parkingLog, start)
 	}
 	return start, errors.Join(play, stop, restore)
