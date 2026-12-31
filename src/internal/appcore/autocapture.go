@@ -1780,11 +1780,13 @@ func SnapshotVRChatPresenceWithSource(logDir string) ([]PresenceUser, string, st
 // VRChatWorldCache は連続して届くAvatarBeaconの各軸に対して、変更のない
 // ログの再読込を省く。呼出側が受信単位で所有して直列に利用する。
 type VRChatWorldCache struct {
-	path     string
-	size     int64
-	modified time.Time
-	tail     [sha256.Size]byte
-	meta     AutoCaptureVRChatMetadata
+	oscQueryName string
+	oscQueryPort int
+	path         string
+	size         int64
+	modified     time.Time
+	tail         [sha256.Size]byte
+	meta         AutoCaptureVRChatMetadata
 }
 
 func SnapshotVRChatWorld(logDir string) AutoCaptureVRChatMetadata {
@@ -1830,14 +1832,17 @@ func (c *VRChatWorldCache) Snapshot(logDir string) AutoCaptureVRChatMetadata {
 		return AutoCaptureVRChatMetadata{}
 	}
 	meta := parseVRChatWorldMetadata(string(data))
-	// 追記中なら次の信号で再読込する。IDと比較用の情報だけを保持し、ログ本文への参照は残さない。
+	// 追記中なら次の信号で再読込する。識別情報とローカル接続先だけを保持し、ログ本文への参照は残さない。
 	if int64(len(data)) == info.Size() {
+		name, port := advertisedVRChatQuery(data)
 		*c = VRChatWorldCache{
-			path:     path,
-			size:     info.Size(),
-			modified: info.ModTime(),
-			tail:     sha256.Sum256(data[max(0, len(data)-worldLogTailSize):]),
-			meta:     meta,
+			oscQueryName: name,
+			oscQueryPort: port,
+			path:         path,
+			size:         info.Size(),
+			modified:     info.ModTime(),
+			tail:         sha256.Sum256(data[max(0, len(data)-worldLogTailSize):]),
+			meta:         meta,
 		}
 	}
 	return meta
