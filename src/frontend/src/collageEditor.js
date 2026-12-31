@@ -121,6 +121,10 @@ export const MultiCameraScreen = {
     viewsReady() {
       return this.layout.panels.every(p => this.views.some(v => v.id === p.view && p.view))
     },
+    canInspect() {
+      // 一覧に出ない保存済みの送信元も、名前を指定すれば受信できる場合がある。
+      return this.validSenders || (this.manual && !this.temporary && this.layout.panels.every(p => p.sender?.trim()))
+    },
     validSenders() {
       if (this.temporary) return this.viewsReady
       if (this.paired && (!this.monitoring || this.preparedKey !== this.shotKey)) return false
@@ -655,7 +659,9 @@ export const MultiCameraScreen = {
       this.error = this.message = this.metrics = ''
       this.session.revision++
       try {
+        const names = this.manual && !this.temporary ? this.layout.panels.map(p => p.sender) : []
         const frame = await this.captureSpout(true)
+        if (names.length) this.senders = [...new Set([...this.senders, ...names])]
         this.preview = frame.preview
         this.metrics = ['受信差 ' + frame.differenceMs + ' ms', frame.dollyFeedback].filter(Boolean).join(' ・ ')
         return true
@@ -891,7 +897,7 @@ export const MultiCameraScreen = {
         <p v-if="mode==='画像'">画像をドロップすると選択枠から順に配置します。同じ画像を複数の枠に指定できます。</p>
         <p>{{outputHint}}</p>
         <div class="cl-row cl-actions">
-          <button v-if="mode==='Spout'" :disabled="busy || live || pending || !validSenders" @click="inspect">映像確認</button>
+          <button v-if="mode==='Spout'" :disabled="busy || live || pending || !canInspect" @click="inspect">映像確認</button>
           <button class="picked" :disabled="busy || live || (sequential ? !viewsReady : mode==='Spout' && (pending || !validSenders))" @click="exportImage">{{busy && !savingSchedule?'処理中…':mode==='画像'?'合成して出力':sequential?'1台で順次撮影して出力':paired?'2回撮影して出力':'1組撮影して出力'}}</button>
           <button v-if="mode==='Spout' && !paired && !temporary" :disabled="busy || (!live && (pending || !validSenders))" @click="live ? stop() : stream()">{{live?'配信停止':'Spout配信開始'}}</button>
         </div>
@@ -943,7 +949,7 @@ export const MultiCameraScreen = {
             <small v-else-if="paired">{{passNumbers[i]}}回目 ・ {{p.sender || '検出待ち'}}</small>
             <select v-else :aria-label="'枠'+(i+1)+'の送信元'" @change.capture="checkpoint" v-model="p.sender" @change="manualSender">
               <option value="">送信元を選択</option>
-              <option v-if="p.sender && !senders.includes(p.sender)" :value="p.sender" disabled>{{p.sender}}（未検出）</option>
+              <option v-if="p.sender && !senders.includes(p.sender)" :value="p.sender" disabled>{{p.sender}}（一覧外）</option>
               <option v-for="name in senders">{{name}}</option>
             </select>
             <button :aria-label="'枠'+(i+1)+'の構図を編集'" :disabled="!views.length" @click="editView(i)">編集</button>

@@ -169,6 +169,41 @@ test('固定Dollyの間隔・配置・開始をまとめて確定し、撮影時
   assert.ok(!scheduled.autoOpen && !scheduled.autoPrepare)
 })
 
+test('一覧にない送信元も指定名で映像確認でき、全枠の受信成功時だけ出力できる', async t => {
+  const { app, enter } = fixture(t)
+  const layout = preset('2列')
+  layout.panels.forEach((p, i) => { p.view = ''; p.sender = 'Camera' + i })
+  Object.assign(app.state.config, { scheduledCollage: layout, scheduledSpout: { mode: 'senders' } })
+  const requested = []
+  api.ListSpoutSenders = async () => ({ senders: [{ name: 'Other' }] })
+  api.PreviewSpoutCollage = async layout => {
+    requested.push(layout.panels.map(p => p.sender))
+    if (requested.length === 1) throw Error('Camera1 の新しいフレームを受信できません')
+    return { preview: 'camera-preview', differenceMs: 12 }
+  }
+  t.after(() => { delete api.PreviewSpoutCollage; delete api.ListSpoutSenders })
+  const screen = await enter({ mode: '定期撮影' })
+  assert.equal(screen.canInspect, true)
+  assert.equal(screen.validSenders, false)
+  await screen.inspect()
+  assert.match(screen.error, /Camera1/)
+  assert.equal(screen.validSenders, false)
+  assert.deepEqual(screen.senders, ['Other'])
+  assert.equal(await screen.inspect(), true)
+  assert.equal(screen.validSenders, true)
+  assert.deepEqual(requested, [['Camera0', 'Camera1'], ['Camera0', 'Camera1']])
+  assert.deepEqual(screen.senders, ['Other', 'Camera0', 'Camera1'])
+  assert.equal(app.state.config.autoCapture.schedule.enabled, undefined)
+  screen.panel.sender = ''
+  assert.equal(screen.canInspect, false)
+  screen.panel.sender = 'Camera2'
+  screen.manual = false
+  assert.equal(screen.canInspect, false)
+  screen.manual = true
+  screen.temporary = true
+  assert.equal(screen.canInspect, false)
+})
+
 test('送信元指定では配信名だけを保持し、停止時はタイマーの設定と配置を残す', async t => {
   const { app, enter, leave } = fixture(t)
   const screen = await enter()
