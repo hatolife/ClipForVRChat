@@ -98,6 +98,8 @@ func TestLastKnownBasisKeepsValidPoseAndTimestampUntilRecovery(t *testing.T) {
 func TestLastKnownBasisKeepsPoseAcrossAvatarChangeOnly(t *testing.T) {
 	l := newBeaconLink(t)
 	dir := t.TempDir()
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
 	l.cfg.AutoCapture.Presence.WatchOutputLog = true
 	l.cfg.AutoCapture.Presence.OutputLogDirectory = dir
 	change := func(place, avatar string) {

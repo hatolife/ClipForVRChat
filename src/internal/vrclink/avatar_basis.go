@@ -178,7 +178,7 @@ func (l *Link) resetAvatarOSCSessionIfContextChangedLocked(cfg appcore.Config, n
 	prev.decoder = decoder
 	var avatarChanged bool
 	if cfg.AutoCapture.Presence.WatchOutputLog {
-		meta := appcore.SnapshotVRChatWorld(cfg.AutoCapture.Presence.OutputLogDirectory)
+		meta := l.avatarWorldLog.Snapshot(cfg.AutoCapture.Presence.OutputLogDirectory)
 		if meta.WorldID != "" {
 			if prev.worldID != "" && (meta.WorldID != prev.worldID || (meta.InstanceID != "" && prev.instanceID != "" && meta.InstanceID != prev.instanceID)) {
 				changed = true

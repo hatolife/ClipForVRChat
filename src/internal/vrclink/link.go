@@ -33,6 +33,7 @@ type Link struct {
 	latestAvatarOSCBasis  avatarOSCBasisState
 	avatarBeaconVersion   string
 	avatarOSCContext      avatarBasisContext
+	avatarWorldLog        appcore.VRChatWorldCache
 	avatarOSCContextAt    time.Time
 	avatarOSCBasisSamples map[string]avatarOSCBasisSample
 	traceCleanup          func()
