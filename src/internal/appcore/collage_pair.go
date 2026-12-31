@@ -23,6 +23,7 @@ type DollyPair struct {
 	check           dollyCheck
 	spare           *dollySpare
 	unconfirmedZoom bool
+	waitFirst       func() error
 	mainMoved       func() bool
 	First, Second   []string
 	ids             []string
@@ -135,6 +136,11 @@ func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass
 	if retry != nil && !sleepContext(ctx, 420*time.Millisecond) {
 		return nil, 0, ctx.Err()
 	}
+	if p.waitFirst != nil {
+		if err = p.waitFirst(); err != nil {
+			return nil, 0, err
+		}
+	}
 	images, begin, lastFirst, err := first.readFrames()
 	if err != nil {
 		return nil, 0, fmt.Errorf("1回目: %w", err)
@@ -244,6 +250,9 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		return nil, 0, err
 	}
 	p := shot.Plan.WithPreview(keep)
+	p.waitFirst = func() error {
+		return shot.waitMain(ctx, p.First[0], shot.FirstPlayedAt, cfg.DiagnosticLogPath)
+	}
 	if !l.KeepDollyPose {
 		warm := fast && len(p.Second) != 0
 		if warm && !p.SeparateInputs {
@@ -262,6 +271,9 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 			return nil, 0, err
 		}
 		defer stream.Close()
+		if err = p.waitFirst(); err != nil {
+			return nil, 0, err
+		}
 		return stream.frame(keep, p.check)
 	}
 	switchSecond := func(quick bool) error {
@@ -277,7 +289,11 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		if p.unconfirmedZoom {
 			AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage zoom: target=%.2f initial_reply=false resample=true", zoom.target)
 		}
-		return switchDollyPass(ctx, cfg, path, quick, zoom)
+		played, err := switchDollyPass(ctx, cfg, path, quick, zoom)
+		if err != nil {
+			return err
+		}
+		return shot.waitMain(ctx, p.Second[0], played, cfg.DiagnosticLogPath)
 	}
 	change := func() error {
 		shot.Switched = true
