@@ -31,7 +31,7 @@ func TestValidateCapturedImageRejectsBlankFrames(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "capture.png")
 			writeSolidPNG(t, path, tt.fill)
-			_, err := validateCapturedImage(path)
+			_, err := validateCapturedImage(path, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
@@ -58,7 +58,7 @@ func TestValidateCapturedImageAcceptsVariedFrame(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := validateCapturedImage(path); err != nil {
+	if _, err := validateCapturedImage(path, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -364,7 +364,7 @@ func TestInstallSpoutSessionFrame(t *testing.T) {
 	result, err := installSpoutSessionFrame(sessionDir, 1, SpoutCaptureResult{
 		OK:         true,
 		OutputPath: source,
-	}, destination)
+	}, destination, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestInstallSpoutSessionFrameRejectsUnexpectedReportedPath(t *testing.T) {
 	_, err := installSpoutSessionFrame(sessionDir, 1, SpoutCaptureResult{
 		OK:         true,
 		OutputPath: filepath.Join(t.TempDir(), "frame-0001.png"),
-	}, destination)
+	}, destination, nil)
 	if err == nil || !strings.Contains(err.Error(), "予期しない出力パス") {
 		t.Fatalf("err = %v", err)
 	}

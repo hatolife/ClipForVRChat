@@ -140,6 +140,8 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 	pending := make([]pendingSpoutSessionShot, 0, len(views))
 	tracking := cfg.Restore.Snapshot.LookAtMe != nil && *cfg.Restore.Snapshot.LookAtMe
 	var previous *SpoutFrameStats
+	var firstMove cameraMove
+	var separated bool
 	for i, view := range views {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -183,6 +185,11 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		}
 		// Keep the actual view and its post-correction basis for this shot.
 		item.view, item.outputConfig = view, r.Config.AutoCapture
+		if firstMove.sent.IsZero() {
+			firstMove = r.lastMove
+		} else if cameraDistance(firstMove.pose.Position, r.lastMove.pose.Position) >= .5 {
+			separated = true
+		}
 		waitElapsed := time.Since(waitStarted)
 		diagAutoCapture(logPath, "shot wait end: batch_id=%q shot_id=%q view_id=%q duration_ms=%d", batchID, shotID, view.ID, waitElapsed.Milliseconds())
 		item.outputPath, err = autoCaptureOutputPath(cfg, batchID, shotID, i+1, view)
@@ -225,6 +232,14 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// Sample the last position before restoration or another job can move
+	// the camera. Compare images during the existing output validation.
+	var comparison *streamViewComparison
+	if r.OnUnchangedViews != nil && session != nil && separated && r.Feedback.Pose != nil && !cfg.Capture.PreplacedLocalAnchorEnabled() {
+		if _, observed := r.Feedback.positionAfter(firstMove); !observed {
+			comparison = &streamViewComparison{}
+		}
 	}
 	windowElapsed := time.Since(windowStarted)
 	diagAutoCapture(logPath, "spout batch capture window complete: batch_id=%q mode=%q views=%d duration_ms=%d", batchID, mode, len(views), windowElapsed.Milliseconds())
@@ -270,7 +285,7 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 					}
 				} else {
 					var installErr error
-					installed, installErr = installSpoutSessionFrame(sessionDir, item.sessionIndex, writeInfo, item.capturePath)
+					installed, installErr = installSpoutSessionFrame(sessionDir, item.sessionIndex, writeInfo, item.capturePath, comparison)
 					if installErr != nil {
 						result.Error = installErr.Error()
 					}
@@ -292,6 +307,10 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		results = append(results, result)
 		diagAutoCapture(logPath, "shot output end: batch_id=%q shot_id=%q view_id=%q duration_ms=%d source_path=%q error=%q", batchID, item.shotID, item.view.ID, time.Since(imageStarted).Milliseconds(), result.SourcePath, result.Error)
 		r.emit(AutoCaptureEvent{BatchID: batchID, ShotID: item.shotID, Path: result.SourcePath, Error: result.Error, Message: result.Name})
+	}
+	if comparison.unchanged(len(views)) && finishErr == nil && ctx.Err() == nil {
+		diagAutoCapture(logPath, "stream views nearly unchanged: views=%d position_feedback=false", len(views))
+		r.OnUnchangedViews()
 	}
 	if finishErr != nil {
 		diagAutoCapture(logPath, "spout session finish warning: err=%v", finishErr)
