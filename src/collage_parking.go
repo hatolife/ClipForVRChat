@@ -12,7 +12,10 @@ import (
 
 // VRChat reports position and flight changes separately. A stationary camera
 // may send neither. Only use replies inside this park's camera reservation.
-const parkingReplyWindow = 100 * time.Millisecond
+const (
+	parkingSettleWindow = 100 * time.Millisecond
+	parkingReplyWindow  = 250 * time.Millisecond
+)
 
 func (a *App) setCollageParkingTarget(cfg appcore.Config, setup *appcore.DollySetup) {
 	setup.SetParkingTarget(func() *appcore.CameraPoseConfig {
@@ -86,12 +89,15 @@ func (a *App) reportCollageParking(setup appcore.DollySetup) {
 		listening := a.link.Listening()
 		remaining := time.Until(deadline)
 		// Flying=false can arrive before the last moving Pose. Keep the
-		// reservation until both have had their full observation window.
-		if !listening || remaining <= 0 {
-			message, _ := parkingFeedback(setup, pose, flight)
-			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(message, "\n", " ・ "))
-			a.emit("collage:parking", message)
-			return
+		// usual settling window, then allow for slow VR frame updates
+		// only if a reply is missing or the camera is still flying.
+		if !listening || remaining <= parkingReplyWindow-parkingSettleWindow {
+			message, complete := parkingFeedback(setup, pose, flight)
+			if !listening || remaining <= 0 || (complete && !flight.Bool) {
+				appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(message, "\n", " ・ "))
+				a.emit("collage:parking", message)
+				return
+			}
 		}
 		time.Sleep(min(10*time.Millisecond, remaining))
 	}
