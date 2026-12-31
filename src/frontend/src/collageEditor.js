@@ -530,6 +530,7 @@ export const MultiCameraScreen = {
     },
     async detect() {
       const status = await api.ListSpoutSenders()
+      this.app.rememberSpoutStatus(status)
       this.senders = spoutSources(status.senders)
       return status.message
     },
@@ -610,6 +611,7 @@ export const MultiCameraScreen = {
         ])
         if (this.session.closed || this.session.monitor !== session || this.searching || this.busy || this.pending) return
         this.loopStatus = loop
+        this.app.rememberSpoutStatus(status)
         this.senders = spoutSources(status.senders)
         const panels = this.layout.panels
         const names = session.manual ? panels.map(p => p.sender) : mapDollySenders(panels, this.senders)

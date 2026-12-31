@@ -1,6 +1,51 @@
-// 接続状態から、いま利用者がすべきことを1つ選ぶ。
+import { hasPlayerBasis, isLastKnownBasis } from './oscText.js'
 
-export function connectionAdvice(status, { fallback = false, manualBasis = false } = {}) {
+// 送信元の一覧は手動確認時の情報。過去の検出を現在の配信・受信と扱わない。
+function selectedSender(capture, schedule, panels, spout) {
+  const candidates = (spout.senders || []).filter(s => s.name && !/^ClipForVRChat Collage/i.test(s.name.trim()))
+  if (schedule?.mode === 'senders') return candidates.find(s => panels.some(p => p.sender === s.name))
+  const stream = capture.stream
+  if (!schedule && stream?.spoutAutoSelect === false && stream.spoutSenderName?.trim()) {
+    return candidates.find(s => s.name === stream.spoutSenderName.trim())
+  }
+  return candidates.find(s => /^VRC(?:hat)?[ _-]*Sender[ _-]*[1-4]$/i.test(s.name.trim()) ||
+    /^VRChat Stream Camera$/i.test(s.name.trim()) || /(?:^|[\\/])VRChat\.exe$/i.test(s.hostPath || ''))
+}
+
+function cameraReading(status, stream, sender) {
+  const mode = status?.receiving ? status.cameraMode : null
+  const streaming = status?.receiving ? status.cameraStreaming : null
+  // Modeは写真カメラの状態。Mode 0 でも配信や実際の映像受信が続く。
+  if (stream) {
+    if (Number.isFinite(status?.spoutFrameAgeMs)) return { level: 'ok', text: 'Spout映像を受信済み', kind: 'frame' }
+    if (streaming === true) return { level: 'ok', text: 'Spout配信オン', kind: 'streaming' }
+    if (sender) return { level: 'ok', text: 'Spout送信元を検出', kind: 'sender' }
+    if (streaming === false) return { level: 'off', text: 'Spout配信オフ', kind: 'idle' }
+    if (mode === 0) return { level: 'off', text: 'Spout映像は未確認', kind: 'unknown' }
+  }
+  if (mode === 0) return { level: 'warn', text: 'カメラが閉じています', kind: 'closed' }
+  if (mode > 0) return { level: 'ok', text: 'カメラが開いています', kind: 'open' }
+  return { level: 'off', text: 'カメラの状態は未確認', kind: 'unknown' }
+}
+
+// サイドバー・ミニウィンドウ・接続画面で撮影方式と受信根拠を共有する。
+export function connectionContext(status, config, spout, now = Date.now()) {
+  const capture = config?.autoCapture || {}
+  const panels = config?.scheduledCollage?.panels || []
+  const schedule = capture.schedule?.enabled && panels.length ? config.scheduledSpout : null
+  const stream = Boolean(schedule) || capture.capture?.mode === 'stream'
+  const checked = stream && spout?.checkedAt != null && now - spout.checkedAt < 30000
+  const sender = checked ? selectedSender(capture, schedule, panels, spout) : undefined
+  const usesPosition = !schedule || (schedule.mode === 'dolly' && !schedule.nativeLocal &&
+    [...(capture.views || []), schedule.opposite].some(v => v?.coordinateSpace === 'player_local' && panels.some(p => p.view === v.id)))
+  return {
+    stream, checked, sender, camera: cameraReading(status, stream, sender),
+    fallback: !schedule && Boolean(capture.capture?.preplacedLocalAnchor),
+    manualBasis: capture.playerLocal?.basisSource === 'manual' || !usesPosition
+  }
+}
+
+export function connectionAdvice(status, { fallback = false, manualBasis = false, stream = false, camera = cameraReading(status, stream) } = {}) {
   if (!status) return { level: 'off', label: '確認中', title: '接続を確認しています', detail: '少しお待ちください。' }
   if (!status.listening) {
     return { level: 'warn', label: '受信できません', title: `受信ポート ${status.listenPort} を使えません`, detail: '別のアプリが同じポートを使っている可能性があります。そのアプリを閉じるか、設定で受信ポートを変えてください。' }
@@ -8,13 +53,23 @@ export function connectionAdvice(status, { fallback = false, manualBasis = false
   if (!status.receiving) {
     return { level: 'off', label: 'VRChatを待っています', title: 'VRChatから信号が届いていません', detail: 'VRChatを起動し、Action Menuの Options > OSC > Enabled をオンにしてください。' }
   }
-  if (status.cameraMode === 0) {
-    return { level: 'warn', label: 'カメラが閉じています', title: 'VRChatでカメラを開いてください', detail: '閉じたままだと、次の自動撮影は失敗します。' }
+  if (camera.kind === 'closed') {
+    return { level: 'warn', label: camera.text, title: '写真カメラを開いてください', detail: 'Photo方式ではVRChatの写真カメラを使います。' }
   }
-  if (!fallback && !manualBasis && !status.beacon?.fresh) {
-    return { level: 'warn', label: '自分の位置が不明', title: 'AvatarBeaconの信号が届いていません', detail: 'AvatarBeaconを入れたアバターに着替えて少し歩いてください。導入しない場合は、カメラを固定したまま撮るフォールバックモードを使えます。' }
+  if (!fallback && !manualBasis && !hasPlayerBasis(status.beacon)) {
+    return { level: 'warn', label: '自分の位置が不明', title: 'AvatarBeaconの位置が届いていません', detail: 'AvatarBeaconを入れたアバターに着替えて少し歩いてください。導入しない場合は、カメラを固定したまま撮るフォールバックモードを使えます。' }
   }
-  return { level: 'ok', label: 'VRChatと接続中', title: '必要な準備はできています', detail: status.cameraMode === undefined || status.cameraMode === null ? 'カメラの状態はまだ届いていません。自動撮影の前に、VRChatでカメラを開いておいてください。' : 'このまま撮影できます。' }
+  if (!fallback && !manualBasis && isLastKnownBasis(status.beacon)) {
+    return { level: 'ok', label: '前回の位置を使用', title: '最後に受信した位置と向きを使います', detail: '移動した場合は構図がずれることがあります。AvatarBeaconを再受信すると自動で更新します。' }
+  }
+  const connected = { level: 'ok', label: 'VRChatと接続中' }
+  if (stream) {
+    if (camera.kind === 'frame') return { ...connected, title: 'Spout映像を受信しました', detail: 'このアプリで直近の映像を確認できました。' }
+    return { ...connected, title: camera.kind === 'sender' ? 'Spout送信元が見つかりました' : camera.text, detail: 'マルチカメラの「映像確認」で実際の映像を確認できます。' }
+  }
+  return camera.kind === 'open'
+    ? { ...connected, title: '写真カメラが開いています', detail: 'VRChatからカメラの信号が届いています。' }
+    : { ...connected, title: 'カメラの状態は未確認です', detail: '撮影前にVRChatの写真カメラを確認してください。' }
 }
 
 // isPositionLog は居場所が分かるOSCかを返す。

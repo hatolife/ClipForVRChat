@@ -1120,7 +1120,7 @@ const vueApp = createApp({
       this.error = ''
       this.spoutChecking = true
       try {
-        this.spoutStatus = await api.CheckSpoutHelper()
+        this.rememberSpoutStatus(await api.CheckSpoutHelper())
       } catch (err) {
         this.error = String(err)
       } finally {
@@ -1135,7 +1135,7 @@ const vueApp = createApp({
       this.error = ''
       this.spoutSendersLoading = true
       try {
-        this.spoutStatus = await api.ListSpoutSenders()
+        this.rememberSpoutStatus(await api.ListSpoutSenders())
       } catch (err) {
         this.error = String(err)
       } finally {
