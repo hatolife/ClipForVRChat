@@ -10,13 +10,14 @@ import (
 )
 
 type avatarOSCBasisState struct {
-	Source     string
-	Status     string
-	Pose       appcore.CameraPoseConfig
-	UpdatedAt  time.Time
-	UpdatedBy  string
-	LastError  string
-	ResolvedAt time.Time
+	Status    string
+	Pose      appcore.CameraPoseConfig
+	UpdatedAt time.Time
+}
+
+type avatarBasisContext struct {
+	worldID, instanceID, avatarID string
+	decoder                       appcore.AutoCapturePlayerLocalAvatarOSCConfig
 }
 
 // PlayerBasisSnapshot はプレイヤーの基準位置と、その取得状況を表す。
@@ -63,51 +64,41 @@ func (l *Link) latestPlayerLocalBasisLocked(cfg appcore.Config, now time.Time) P
 		}
 		return snapshot
 	}
-	snapshot := l.latestAvatarOSCBasisSnapshotLocked(cfg, now)
-	if snapshot.Source == "" {
-		snapshot.Source = "avatar_osc"
-	}
-	return snapshot
+	return l.latestAvatarOSCBasisSnapshotLocked(cfg, now)
 }
 
-func (l *Link) freshPlayerLocalBasisLocked(cfg appcore.Config) (appcore.CameraPoseConfig, error) {
-	snapshot := l.latestPlayerLocalBasisLocked(cfg, time.Now())
-	if snapshot.Source == "manual" {
-		if !snapshot.Configured {
-			return appcore.CameraPoseConfig{}, fmt.Errorf("プレイヤー基準位置が未設定のため、player_local構図を撮影できません。いまのカメラ位置をプレイヤー基準として保存してください")
-		}
-		return snapshot.Pose, nil
+// usable は現在値と、同じワールドで最後に正常に復元した値を撮影に使えるか返す。
+// Fresh は実際に受信した時刻から判定し、保持した値を受信中とはしない。
+func (s PlayerBasisSnapshot) usable() bool {
+	return (s.Status == "ready" && s.Fresh) || (s.Source == "avatar_osc" && s.Status == "last_known" && s.UpdatedAt != "")
+}
+
+func (s PlayerBasisSnapshot) capturePose() (appcore.CameraPoseConfig, error) {
+	if s.usable() {
+		return s.Pose, nil
 	}
-	if snapshot.Status != "ready" || !snapshot.Fresh {
-		if snapshot.Error != "" {
-			return appcore.CameraPoseConfig{}, fmt.Errorf("%s", snapshot.Error)
-		}
-		if snapshot.Status == "stale" {
-			return appcore.CameraPoseConfig{}, fmt.Errorf("avatar OSC basisが古いです。専用アバターギミックをVRChatで有効にして新しいOSC値を受信してから撮影してください")
-		}
-		return appcore.CameraPoseConfig{}, fmt.Errorf("avatar OSC basisがまだ受信されていません。専用アバターギミックを有効にしたアバターを使用し、/avatar/parameters 送信を確認してください")
+	if s.Source == "manual" {
+		return appcore.CameraPoseConfig{}, fmt.Errorf("プレイヤー基準位置が未設定のため、player_local構図を撮影できません。いまのカメラ位置をプレイヤー基準として保存してください")
 	}
-	return snapshot.Pose, nil
+	if s.Error != "" {
+		return appcore.CameraPoseConfig{}, fmt.Errorf("%s", s.Error)
+	}
+	return appcore.CameraPoseConfig{}, fmt.Errorf("AvatarBeaconの位置をまだ受信していません。VRChatのOSC送信とアバターを確認してください")
 }
 
 func (l *Link) latestAvatarOSCBasisSnapshotLocked(cfg appcore.Config, now time.Time) PlayerBasisSnapshot {
 	cfg.Normalize()
 	l.resetAvatarOSCSessionIfContextChangedLocked(cfg, now)
-	fallbackAfter := avatarBeaconAutoFallbackAfter(cfg)
-	parameterPrefix := canonicalAvatarOSCBasisAddress(cfg.AutoCapture.PlayerLocal.AvatarOSC.ParameterPrefix)
-	if parameterPrefix == "" {
-		parameterPrefix = "avatar_beacon"
-	}
+	return l.avatarBasisFromSamplesLocked(cfg, now)
+}
+
+func (l *Link) avatarBasisFromSamplesLocked(cfg appcore.Config, now time.Time) PlayerBasisSnapshot {
 	lastAddress, lastReceivedAt := latestAvatarOSCParameterSample(l.avatarOSCBasisSamples)
-	_, basisLastReceivedAt := l.latestAvatarOSCBasisParameterSampleLocked(cfg)
-	if l.avatarOSCContextAt.IsZero() {
-		l.avatarOSCContextAt = now
-	}
 	snapshot := PlayerBasisSnapshot{
-		Source:              "avatar_osc",
+		Source:              appcore.PlayerLocalBasisSourceAvatarOSC,
 		Configured:          true,
 		Status:              "missing",
-		ParameterPrefix:     parameterPrefix,
+		ParameterPrefix:     canonicalAvatarOSCBasisAddress(cfg.AutoCapture.PlayerLocal.AvatarOSC.ParameterPrefix),
 		RawSampleCount:      len(l.avatarOSCBasisSamples),
 		LastReceivedAddress: lastAddress,
 	}
@@ -115,92 +106,54 @@ func (l *Link) latestAvatarOSCBasisSnapshotLocked(cfg appcore.Config, now time.T
 		snapshot.LastReceivedAt = lastReceivedAt.Format(time.RFC3339Nano)
 	}
 	sample, scheme, ok, err := l.buildAvatarOSCBasisSampleLocked(cfg)
-	if !ok {
-		if !basisLastReceivedAt.IsZero() {
-			snapshot.AutoFallback = false
-		} else {
-			snapshot.AutoFallback = now.Sub(l.avatarOSCContextAt) >= fallbackAfter
-			snapshot.AgeMS = now.Sub(l.avatarOSCContextAt).Milliseconds()
+	last := &l.latestAvatarOSCBasis
+	if ok {
+		// 受信時点で値全体を検証する。画面の参照、別パラメーターの受信、
+		// エラーでは正常値の時刻を更新しない。
+		at := sample.ReceivedAt
+		if at.After(now) {
+			at = now
 		}
-	} else {
-		age := now.Sub(sample.ReceivedAt)
-		snapshot.AutoFallback = false
-		if sample.ReceivedAt.IsZero() {
-			snapshot.AutoFallback = now.Sub(l.avatarOSCContextAt) >= fallbackAfter
+		decoder := cfg.AutoCapture.PlayerLocal.AvatarOSC
+		var pose appcore.CameraPoseConfig
+		pose, err = appcore.RestoreAvatarOSCBasisPose(sample, decoder, at)
+		if err == nil && strings.HasSuffix(scheme, "_main") && !avatarPositionWithinRange(pose.Position, decoder.PositionScale) {
+			err = fmt.Errorf("AvatarBeaconの座標が送信範囲の端にあります。ワールドの読み込み後にもう一度お試しください")
 		}
-		if age > time.Duration(cfg.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec)*time.Second {
-			cfg.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec = int(age/time.Second) + 1
+		if err == nil && !sample.ReceivedAt.Before(last.UpdatedAt) {
+			last.Pose, last.UpdatedAt = pose, sample.ReceivedAt
 		}
 	}
-	if !ok {
-		if err != nil {
-			lower := strings.ToLower(err.Error())
-			switch {
-			case strings.Contains(lower, "partial"):
-				snapshot.Status = "partial"
-			case strings.Contains(lower, "missing"):
-				snapshot.Status = "missing"
-			default:
-				snapshot.Status = "invalid"
-			}
-			snapshot.Error = err.Error()
-		} else {
-			snapshot.Error = "avatar OSC parameterをまだ受信していません。VRChatのOSCを有効にし、AvatarBeacon導入済みアバターで avatar_beacon/coord/* / avatar_beacon/forward/* が送信されるか確認してください"
-		}
-		snapshot.Pose = l.latestAvatarOSCBasis.Pose
-		if !l.latestAvatarOSCBasis.UpdatedAt.IsZero() {
-			snapshot.UpdatedAt = l.latestAvatarOSCBasis.UpdatedAt.Format(time.RFC3339Nano)
-			snapshot.AgeMS = now.Sub(l.latestAvatarOSCBasis.UpdatedAt).Milliseconds()
+	if !last.UpdatedAt.IsZero() {
+		age := now.Sub(last.UpdatedAt)
+		snapshot.Pose = last.Pose
+		snapshot.UpdatedAt = last.UpdatedAt.Format(time.RFC3339Nano)
+		snapshot.AgeMS = age.Milliseconds()
+		snapshot.Status = "last_known"
+		if ok && err == nil && sample.ReceivedAt.Equal(last.UpdatedAt) && age <= time.Duration(cfg.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec)*time.Second {
+			snapshot.Status = "ready"
+			snapshot.Fresh = true
 		}
 		return snapshot
 	}
-	avatarOSCCfg := cfg.AutoCapture
-	avatarOSCCfg.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
-	pose, err := appcore.ResolvePlayerLocalBasisPose(avatarOSCCfg, sample, now)
-	// World transitions can reset all six main parameters to zero.
-	if err == nil && strings.HasSuffix(scheme, "_main") && !avatarPositionWithinRange(pose.Position, avatarOSCCfg.PlayerLocal.AvatarOSC.PositionScale) {
-		err = fmt.Errorf("AvatarBeaconの座標が送信範囲の端にあります。ワールドの読み込み後にもう一度お試しください")
+	if _, at := l.latestAvatarOSCBasisParameterSampleLocked(cfg); at.IsZero() {
+		snapshot.AgeMS = now.Sub(l.avatarOSCContextAt).Milliseconds()
+		snapshot.AutoFallback = now.Sub(l.avatarOSCContextAt) >= avatarBeaconAutoFallbackAfter(cfg)
 	}
-	snapshot.Pose = pose
-	snapshot.UpdatedAt = sample.ReceivedAt.Format(time.RFC3339Nano)
-	snapshot.AgeMS = now.Sub(sample.ReceivedAt).Milliseconds()
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "stale") {
-			snapshot.Status = "stale"
-			snapshot.Error = avatarOSCBasisStaleError(snapshot, cfg.AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec, avatarOSCBasisAddressAffectsBasis(snapshot.LastReceivedAddress, cfg))
-			return snapshot
-		} else if strings.Contains(strings.ToLower(err.Error()), "partial") {
-			snapshot.Status = "partial"
-		} else {
-			snapshot.Status = "invalid"
-		}
-		snapshot.Error = err.Error()
+	if err == nil {
+		snapshot.Error = "avatar OSC parameterをまだ受信していません。VRChatのOSCを有効にし、AvatarBeacon導入済みアバターで avatar_beacon/coord/* / avatar_beacon/forward/* が送信されるか確認してください"
 		return snapshot
 	}
-	snapshot.Status = "ready"
-	snapshot.Fresh = true
-	if scheme != "" {
-		snapshot.Error = ""
+	switch msg := strings.ToLower(err.Error()); {
+	case strings.Contains(msg, "partial"):
+		snapshot.Status = "partial"
+	case strings.Contains(msg, "missing"):
+		snapshot.Status = "missing"
+	default:
+		snapshot.Status = "invalid"
 	}
+	snapshot.Error = err.Error()
 	return snapshot
-}
-
-func avatarOSCBasisStaleError(snapshot PlayerBasisSnapshot, freshnessSec int, lastReceivedAffectsBasis bool) string {
-	age := "不明"
-	if snapshot.AgeMS > 0 {
-		age = fmt.Sprintf("%.1f秒", float64(snapshot.AgeMS)/1000)
-	}
-	if freshnessSec <= 0 {
-		freshnessSec = appcore.DefaultConfig().AutoCapture.PlayerLocal.AvatarOSC.FreshnessSec
-	}
-	message := fmt.Sprintf("AvatarBeaconの avatar_beacon/coord/* / avatar_beacon/forward/* が更新されていません。basis age=%s / freshness=%d秒です。AvatarBeacon導入アバターを選び直し、VRChatのOSC Reset Config後にアバターを再読み込みし、Avatar Dynamics Contact / Avatar Interactionsが有効か確認してください。", age, freshnessSec)
-	if snapshot.LastReceivedAddress == "" {
-		return message
-	}
-	if lastReceivedAffectsBasis {
-		return message + fmt.Sprintf(" 最後に受信したbasis parameter: %s", snapshot.LastReceivedAddress)
-	}
-	return message + fmt.Sprintf(" 最後に受信したAvatar Parameterは %s で、AvatarBeaconのbasis parameterではありません。VRChat OSC経路自体は動いていますが、専用ギミックの座標parameterが止まっている可能性があります。", snapshot.LastReceivedAddress)
 }
 
 func avatarBeaconAutoFallbackAfter(cfg appcore.Config) time.Duration {
@@ -212,85 +165,59 @@ func avatarBeaconAutoFallbackAfter(cfg appcore.Config) time.Duration {
 	return time.Duration(minutes) * time.Minute
 }
 
+// ワールドをまたいでワールド座標を流用しない。アバターだけが替わった場合は
+// 軸ごとの未完成データだけを捨て、次の座標がそろうまでは直前の位置と向きを使う。
 func (l *Link) resetAvatarOSCSessionIfContextChangedLocked(cfg appcore.Config, now time.Time) {
-	if !cfg.AutoCapture.Presence.WatchOutputLog {
-		if l.avatarOSCContextAt.IsZero() {
-			l.avatarOSCContextAt = now
+	if l.avatarOSCContextAt.IsZero() {
+		l.avatarOSCContextAt = now
+	}
+	decoder := cfg.AutoCapture.PlayerLocal.AvatarOSC
+	decoder.FreshnessSec = 0 // 受信中か判定する秒数の変更では座標の意味は変わらない。
+	prev := &l.avatarOSCContext
+	changed := prev.decoder.ParameterPrefix != "" && prev.decoder != decoder
+	prev.decoder = decoder
+	var avatarChanged bool
+	if cfg.AutoCapture.Presence.WatchOutputLog {
+		meta := appcore.SnapshotVRChatWorld(cfg.AutoCapture.Presence.OutputLogDirectory)
+		if meta.WorldID != "" {
+			if prev.worldID != "" && (meta.WorldID != prev.worldID || (meta.InstanceID != "" && prev.instanceID != "" && meta.InstanceID != prev.instanceID)) {
+				changed = true
+				prev.instanceID = ""
+			}
+			prev.worldID = meta.WorldID
+			if meta.InstanceID != "" {
+				prev.instanceID = meta.InstanceID
+			}
 		}
-		return
-	}
-	meta := appcore.SnapshotVRChatWorld(cfg.AutoCapture.Presence.OutputLogDirectory)
-	key := avatarOSCContextKey(meta)
-	if key == "" {
-		if l.avatarOSCContextAt.IsZero() {
-			l.avatarOSCContextAt = now
+		if meta.AvatarID != "" {
+			avatarChanged = prev.avatarID != "" && prev.avatarID != meta.AvatarID
+			prev.avatarID = meta.AvatarID
 		}
+	}
+	if !changed && !avatarChanged {
 		return
 	}
-	if l.avatarOSCContextKey == "" {
-		l.avatarOSCContextKey = key
-		if l.avatarOSCContextAt.IsZero() {
-			l.avatarOSCContextAt = now
-		}
-		return
-	}
-	if key == l.avatarOSCContextKey {
-		return
-	}
-	l.avatarOSCContextKey = key
 	l.avatarOSCContextAt = now
 	l.avatarOSCBasisSamples = nil
-	l.latestAvatarOSCBasis = avatarOSCBasisState{}
+	if changed {
+		l.latestAvatarOSCBasis = avatarOSCBasisState{}
+	}
 	l.avatarBeaconVersion = ""
-	logWorldID, logInstanceID := worldMetadataLogFields(meta)
-	appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(l.configPath), "avatar osc session reset: context_changed world_id=%q instance_id=%q avatar_id=%q", logWorldID, logInstanceID, meta.AvatarID)
-}
-
-func avatarOSCContextKey(meta appcore.AutoCaptureVRChatMetadata) string {
-	parts := []string{}
-	if meta.WorldID != "" || meta.InstanceID != "" {
-		parts = append(parts, "world="+meta.WorldID, "instance="+meta.InstanceID)
-	}
-	if meta.AvatarID != "" {
-		parts = append(parts, "avatar="+meta.AvatarID)
-	}
-	return strings.Join(parts, "|")
+	appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(l.configPath), "avatar osc session reset: context_changed avatar_changed=%t retained_pose=%t", avatarChanged, !l.latestAvatarOSCBasis.UpdatedAt.IsZero())
 }
 
 func (l *Link) rebuildAvatarOSCBasisLocked(cfg appcore.Config, now time.Time, logPath string) {
 	previousStatus := l.latestAvatarOSCBasis.Status
-	snapshot := l.latestAvatarOSCBasisSnapshotLocked(cfg, now)
-	l.latestAvatarOSCBasis.Source = snapshot.Source
+	snapshot := l.avatarBasisFromSamplesLocked(cfg, now)
 	l.latestAvatarOSCBasis.Status = snapshot.Status
-	l.latestAvatarOSCBasis.UpdatedBy = snapshot.Source
-	l.latestAvatarOSCBasis.LastError = snapshot.Error
-	if snapshot.Status == "ready" {
-		l.latestAvatarOSCBasis.Pose = snapshot.Pose
-		if snapshot.UpdatedAt != "" {
-			if parsed, parseErr := time.Parse(time.RFC3339Nano, snapshot.UpdatedAt); parseErr == nil {
-				l.latestAvatarOSCBasis.UpdatedAt = parsed
-				l.latestAvatarOSCBasis.ResolvedAt = parsed
-			}
-		} else {
-			l.latestAvatarOSCBasis.UpdatedAt = now
-			l.latestAvatarOSCBasis.ResolvedAt = now
-		}
-	}
-	if snapshot.UpdatedAt != "" && snapshot.Status != "ready" {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, snapshot.UpdatedAt); parseErr == nil {
-			l.latestAvatarOSCBasis.UpdatedAt = parsed
-			l.latestAvatarOSCBasis.ResolvedAt = parsed
-		}
-	}
-	if snapshot.Status != "ready" {
-		if previousStatus != snapshot.Status {
-			appcore.AppendDiagnosticLog(logPath, "avatar osc basis resolve status: status=%q err=%q", snapshot.Status, snapshot.Error)
-		}
+	if previousStatus == snapshot.Status {
 		return
 	}
-	if previousStatus != snapshot.Status {
-		appcore.AppendDiagnosticLog(logPath, "avatar osc basis resolved: source=%q updated_at=%q age_ms=%d pose=%+v", snapshot.Source, snapshot.UpdatedAt, snapshot.AgeMS, snapshot.Pose)
+	if !snapshot.usable() {
+		appcore.AppendDiagnosticLog(logPath, "avatar osc basis resolve status: status=%q err=%q", snapshot.Status, snapshot.Error)
+		return
 	}
+	appcore.AppendDiagnosticLog(logPath, "avatar osc basis resolved: source=%q status=%q updated_at=%q age_ms=%d", snapshot.Source, snapshot.Status, snapshot.UpdatedAt, snapshot.AgeMS)
 }
 
 func (l *Link) buildAvatarOSCBasisSampleLocked(cfg appcore.Config) (appcore.AvatarOSCBasisSample, string, bool, error) {
@@ -316,17 +243,16 @@ func (l *Link) buildAvatarOSCBasisSampleLocked(cfg appcore.Config) (appcore.Avat
 	if err != nil || !ok {
 		return appcore.AvatarOSCBasisSample{}, scheme, ok, err
 	}
-	if signedSix {
-		sample.ReceivedAt = latestAvatarOSCSampleTime(l.avatarOSCBasisSamples, positionRoot, forwardRoot)
-	} else {
-		sample.ReceivedAt = latestAvatarOSCSampleTime(l.avatarOSCBasisSamples, positionRoot, forwardRoot, signSuffix)
-	}
+	_, sample.ReceivedAt = l.latestAvatarOSCBasisParameterSampleLocked(cfg)
 	return sample, scheme, true, nil
 }
 
-func (l *Link) storeAvatarOSCBasisSampleLocked(address string, sample avatarOSCBasisSample, affectsBasis bool, cfg appcore.Config) {
+func (l *Link) storeAvatarOSCBasisSampleLocked(address string, sample avatarOSCBasisSample, cfg appcore.Config) {
 	if l.avatarOSCBasisSamples == nil {
 		l.avatarOSCBasisSamples = make(map[string]avatarOSCBasisSample)
+	}
+	if older, ok := l.avatarOSCBasisSamples[address]; ok && sample.ReceivedAt.Before(older.ReceivedAt) {
+		return
 	}
 	l.avatarOSCBasisSamples[address] = sample
 	if len(l.avatarOSCBasisSamples) <= maxAvatarOSCSamples {
@@ -335,7 +261,7 @@ func (l *Link) storeAvatarOSCBasisSampleLocked(address string, sample avatarOSCB
 	var oldestAddress string
 	var oldestTime time.Time
 	for candidate, existing := range l.avatarOSCBasisSamples {
-		if affectsBasis && avatarOSCBasisAddressAffectsBasis(candidate, cfg) {
+		if avatarOSCBasisAddressAffectsBasis(candidate, cfg) {
 			continue
 		}
 		if oldestAddress == "" || existing.ReceivedAt.Before(oldestTime) {
@@ -349,18 +275,15 @@ func (l *Link) storeAvatarOSCBasisSampleLocked(address string, sample avatarOSCB
 }
 
 func (l *Link) latestAvatarOSCBasisParameterSampleLocked(cfg appcore.Config) (string, time.Time) {
-	var latestAddress string
-	var latestTime time.Time
-	for address, sample := range l.avatarOSCBasisSamples {
-		if sample.ReceivedAt.IsZero() || !avatarOSCBasisAddressAffectsBasis(address, cfg) {
-			continue
-		}
-		if latestTime.IsZero() || sample.ReceivedAt.After(latestTime) {
-			latestTime = sample.ReceivedAt
-			latestAddress = address
+	var address string
+	var latest time.Time
+	for _, key := range avatarOSCBasisAddressKeys(cfg.AutoCapture.PlayerLocal.AvatarOSC.ParameterPrefix, true) {
+		if sample, ok := l.lookupAvatarOSCBasisRawSample(key); ok && sample.ReceivedAt.After(latest) {
+			address = key
+			latest = sample.ReceivedAt
 		}
 	}
-	return latestAddress, latestTime
+	return address, latest
 }
 
 func (l *Link) avatarOSCBasisHasAnySignSampleLocked(positionRoot string, forwardRoot string, signSuffix string) bool {

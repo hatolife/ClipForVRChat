@@ -138,8 +138,8 @@ func TestLinkAvatarOSCBasisStatusUsesLastReadyBasisWhenNotMoving(t *testing.T) {
 	}
 
 	got := link.latestAvatarOSCBasisSnapshotLocked(link.cfg, now)
-	if got.Status != "ready" || !got.Fresh {
-		t.Fatalf("snapshot = %+v, want ready from last basis", got)
+	if got.Status != "last_known" || got.Fresh || !got.usable() || got.AgeMS != 31000 {
+		t.Fatalf("snapshot = %+v, want last usable pose without refreshing age", got)
 	}
 	if got.AutoFallback {
 		t.Fatalf("autoFallback = true, want false after AvatarBeacon was received")
@@ -172,7 +172,7 @@ func TestLinkStoreAvatarOSCBasisSampleBoundsCache(t *testing.T) {
 	link := newTestLink(filepath.Join(t.TempDir(), "config.json"), appcore.DefaultConfig())
 	now := time.Date(2026, 7, 4, 4, 35, 50, 0, time.UTC)
 	for i := 0; i < maxAvatarOSCSamples+20; i++ {
-		link.storeAvatarOSCBasisSampleLocked(fmt.Sprintf("Junk/%03d", i), avatarOSCBasisSample{Float: float64(i), HasFloat: true, ReceivedAt: now.Add(time.Duration(i) * time.Millisecond)}, false, link.cfg)
+		link.storeAvatarOSCBasisSampleLocked(fmt.Sprintf("Junk/%03d", i), avatarOSCBasisSample{Float: float64(i), HasFloat: true, ReceivedAt: now.Add(time.Duration(i) * time.Millisecond)}, link.cfg)
 	}
 	if len(link.avatarOSCBasisSamples) != maxAvatarOSCSamples {
 		t.Fatalf("sample count = %d, want %d", len(link.avatarOSCBasisSamples), maxAvatarOSCSamples)
@@ -565,17 +565,19 @@ func TestLinkAvatarOSCBasisStatusMigratesLegacyCoordPrefixToAvatarBeacon(t *test
 	}
 }
 
-func TestLatestAvatarOSCSampleTimeUsesLatestBasisParameter(t *testing.T) {
+func TestLatestAvatarOSCBasisParameterIgnoresOtherParameters(t *testing.T) {
 	now := time.Date(2026, 7, 4, 6, 0, 0, 0, time.UTC)
-	got := latestAvatarOSCSampleTime(map[string]avatarOSCBasisSample{
+	l := newBeaconLink(t)
+	l.avatarOSCBasisSamples = map[string]avatarOSCBasisSample{
 		"avatar_beacon/coord/x":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-30 * time.Second)},
 		"avatar_beacon/coord/y":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-20 * time.Second)},
 		"avatar_beacon/coord/z":   {Float: 1, HasFloat: true, ReceivedAt: now.Add(-10 * time.Second)},
 		"avatar_beacon/forward/y": {Float: 1, HasFloat: true, ReceivedAt: now.Add(-time.Second)},
 		"Ahoge_Angle":             {Float: 1, HasFloat: true, ReceivedAt: now},
-	}, "avatar_beacon/coord", "avatar_beacon/forward", "Sign")
+	}
+	_, got := l.latestAvatarOSCBasisParameterSampleLocked(l.cfg)
 	if !got.Equal(now.Add(-time.Second)) {
-		t.Fatalf("latestAvatarOSCSampleTime = %s, want %s", got, now.Add(-time.Second))
+		t.Fatalf("latest basis timestamp = %s, want %s", got, now.Add(-time.Second))
 	}
 }
 

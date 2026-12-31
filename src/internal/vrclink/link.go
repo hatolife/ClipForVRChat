@@ -32,7 +32,7 @@ type Link struct {
 	dollyHandler          func(DollyEvent) bool
 	latestAvatarOSCBasis  avatarOSCBasisState
 	avatarBeaconVersion   string
-	avatarOSCContextKey   string
+	avatarOSCContext      avatarBasisContext
 	avatarOSCContextAt    time.Time
 	avatarOSCBasisSamples map[string]avatarOSCBasisSample
 	traceCleanup          func()
@@ -163,7 +163,7 @@ func (l *Link) AvatarBasis(cfg appcore.Config, now time.Time) PlayerBasisSnapsho
 func (l *Link) FreshPlayerBasis(cfg appcore.Config) (appcore.CameraPoseConfig, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.freshPlayerLocalBasisLocked(cfg)
+	return l.latestPlayerLocalBasisLocked(cfg, time.Now()).capturePose()
 }
 
 // BasisRefresher は撮影の途中で基準位置を取り直す関数を返す。
@@ -171,11 +171,11 @@ func (l *Link) BasisRefresher(cfg appcore.Config) func() (appcore.CameraPoseConf
 	return func() (appcore.CameraPoseConfig, string, error) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		pose, err := l.freshPlayerLocalBasisLocked(cfg)
+		snapshot := l.latestPlayerLocalBasisLocked(cfg, time.Now())
+		pose, err := snapshot.capturePose()
 		if err != nil {
 			return appcore.CameraPoseConfig{}, "", err
 		}
-		snapshot := l.latestPlayerLocalBasisLocked(cfg, time.Now())
 		return pose, snapshot.UpdatedAt, nil
 	}
 }

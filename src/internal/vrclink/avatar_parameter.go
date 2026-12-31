@@ -177,24 +177,6 @@ func formatAvatarOSCBasisSampleValue(sample avatarOSCBasisSample) string {
 	return value + "@" + sample.ReceivedAt.Format("15:04:05")
 }
 
-func latestAvatarOSCSampleTime(samples map[string]avatarOSCBasisSample, roots ...string) time.Time {
-	var latest time.Time
-	for address, sample := range samples {
-		canonicalAddress := canonicalAvatarOSCBasisAddress(address)
-		for _, root := range roots {
-			if strings.HasPrefix(canonicalAddress, canonicalAvatarOSCBasisAddress(root)) && !sample.ReceivedAt.IsZero() {
-				if latest.IsZero() || sample.ReceivedAt.After(latest) {
-					latest = sample.ReceivedAt
-				}
-			}
-		}
-	}
-	if latest.IsZero() {
-		return time.Now()
-	}
-	return latest
-}
-
 func latestAvatarOSCParameterSample(samples map[string]avatarOSCBasisSample) (string, time.Time) {
 	var latestAddress string
 	var latestTime time.Time
