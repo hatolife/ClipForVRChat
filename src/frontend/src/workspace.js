@@ -2,7 +2,7 @@ import { api } from './appApi.js'
 import { collagePhotoPaths, scheduleViews } from './collageModel.js'
 import { scheduleTarget } from './collageSchedule.js'
 import { missingWebhookSources, postingChanges } from './automationRules.js'
-import { connectionAdvice } from './connectionAdvice.js'
+import { connectionAdvice, connectionContext } from './connectionAdvice.js'
 
 const connectionPollMs = 3000
 
@@ -38,12 +38,11 @@ export const workspace = {
     screen() {
       return this.isSettings ? 'settings' : this.view
     },
+    connectionContext() {
+      return connectionContext(this.connection, this.state.config, this.spoutStatus)
+    },
     advice() {
-      const capture = this.state.config?.autoCapture || {}
-      return connectionAdvice(this.connection, {
-        fallback: Boolean(capture.capture?.preplacedLocalAnchor),
-        manualBasis: capture.playerLocal?.basisSource === 'manual'
-      })
+      return connectionAdvice(this.connection, this.connectionContext)
     },
     webhookMissingSources() {
       return this.state.config ? missingWebhookSources(this.state.config) : []
@@ -85,6 +84,9 @@ export const workspace = {
       this.toast = message
       window.clearTimeout(this.toastTimer)
       this.toastTimer = window.setTimeout(() => { this.toast = '' }, duration)
+    },
+    rememberSpoutStatus(status) {
+      this.spoutStatus = { ...status, checkedAt: Date.now() }
     },
     async refreshConnection() {
       if (!api?.GetConnectionStatus) return

@@ -1,3 +1,4 @@
+import { hasPlayerBasis, isLastKnownBasis } from './oscText.js'
 import { api } from './appApi.js'
 import { isPositionLog } from './connectionAdvice.js'
 
@@ -12,28 +13,34 @@ export const ConnectionScreen = {
     advice() { return this.app.advice },
     capture() { return this.app.autoCaptureSettings },
     forward() { return this.capture.osc.forward },
+    evidence() { return this.app.connectionContext },
+    beaconRow() {
+      const beacon = this.status.beacon
+      if (isLastKnownBasis(beacon)) return { level: 'ok', text: 'AvatarBeacon 前回の位置' }
+      return beacon?.fresh ? { level: 'ok', text: 'AvatarBeacon 受信中' } : { level: 'off', text: 'AvatarBeacon 未受信' }
+    },
     beaconText() {
-      const pose = this.status.beacon?.pose
-      if (!this.status.beacon?.fresh || !pose) return '自分の位置はまだ分かりません'
-      const value = (axis) => Number(pose.position?.[axis] || 0).toFixed(2)
-      return `自分の位置 x ${value('x')}、y ${value('y')}、z ${value('z')}`
+      const beacon = this.status.beacon
+      if (!hasPlayerBasis(beacon) || !beacon.pose) return '自分の位置はまだ分かりません'
+      const value = axis => Number(beacon.pose.position?.[axis] || 0).toFixed(2)
+      const label = isLastKnownBasis(beacon) ? '前回の位置' : '自分の位置'
+      return `${label} x ${value('x')}、y ${value('y')}、z ${value('z')}`
     },
     beaconDetail() {
       const beacon = this.status.beacon
-      if (!beacon?.fresh) return beacon?.error || ''
-      return `向き ${Number(beacon.pose?.rotation?.y || 0).toFixed(1)}°、${(Number(beacon.ageMs || 0) / 1000).toFixed(1)}秒前`
+      if (!hasPlayerBasis(beacon)) return beacon?.error || ''
+      const seconds = Math.max(0, Number(beacon.ageMs || 0) / 1000)
+      const age = seconds < 60 ? `${seconds.toFixed(1)}秒` : `${Math.floor(seconds / 60)}分`
+      return `向き ${Number(beacon.pose?.rotation?.y || 0).toFixed(1)}°、${age}前`
     },
-    cameraRow() {
-      const mode = this.status.cameraMode
-      if (!this.status.receiving || mode === undefined || mode === null) return { level: 'off', text: 'カメラの状態は未受信' }
-      return mode === 0 ? { level: 'warn', text: 'カメラが閉じています' } : { level: 'ok', text: 'カメラが開いています' }
-    },
+    cameraRow() { return this.evidence.camera },
     videoText() {
-      if (this.capture.capture.mode !== 'stream') return '映像 使いません（Photo方式）'
-      const sender = this.app.spoutStatus?.senders?.[0]
-      if (sender) return `映像 ${sender.name || '受信できます'}${sender.width ? `、${sender.width} × ${sender.height}` : ''}`
-      if (this.app.spoutSendersLoading) return '映像 確認中'
-      return this.app.spoutStatus ? '映像 届いていません' : '映像 未確認'
+      if (!this.evidence.stream) return '映像 使いません（Photo方式）'
+      const sender = this.evidence.sender
+      if (sender) return `送信元 ${sender.name}${sender.width && sender.height ? `、${sender.width} × ${sender.height}` : ''}`
+      if (this.cameraRow.kind === 'frame') return `映像 ${(this.status.spoutFrameAgeMs / 1000).toFixed(1)}秒前に受信`
+      if (this.app.spoutSendersLoading) return '送信元を確認中'
+      return this.evidence.checked ? '該当する送信元は未検出' : '送信元は未確認'
     },
     merged() {
       return [...(this.app.oscLogEntries || []).map((entry) => ({ ...entry, key: `in-${entry.seq}` })), ...(this.app.oscSendLogEntries || []).map((entry) => ({ ...entry, key: `out-${entry.seq}` }))]
@@ -69,7 +76,7 @@ export const ConnectionScreen = {
       this.checking = true
       try {
         await Promise.all([this.app.refreshConnection(), this.app.refreshOSCLogEntries()])
-        if (this.capture.capture.mode === 'stream') await this.app.refreshSpoutSenders()
+        if (this.evidence.stream) await this.app.refreshSpoutSenders()
       } finally {
         this.checking = false
       }
@@ -98,7 +105,7 @@ export const ConnectionScreen = {
         <div class="node">
           <h3><app-icon name="screen" />VRChat</h3>
           <p><i class="dot" :class="status.receiving ? 'ok' : 'off'"></i>{{ status.receiving ? 'OSC オン' : 'OSC 未受信' }}</p>
-          <p><i class="dot" :class="status.beacon?.fresh ? 'ok' : 'off'"></i>{{ status.beacon?.fresh ? 'AvatarBeacon 受信中' : 'AvatarBeacon 未受信' }}</p>
+          <p><i class="dot" :class="beaconRow.level"></i>{{ beaconRow.text }}</p>
           <p><i class="dot" :class="cameraRow.level"></i>{{ cameraRow.text }}</p>
         </div>
         <div class="wire"><span>受信 {{ status.listenPort }}</span><i :class="{ live: status.receiving }"></i><i class="live"></i><span>送信 {{ status.sendPort }}</span></div>

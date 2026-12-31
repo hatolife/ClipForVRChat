@@ -4,12 +4,22 @@ function panel(path) {
   return { path, file: '', sender: '', view: '', zoom: 1, x: 0, y: 0 }
 }
 
+// 位置指定と旧形式の切り抜きは元の枠に対する値。新しい枠では描画側が
+// 境界線を除いた領域から中心を求める。素材、構図、拡大率は引き継ぐ。
+export function centeredPanel(source, path = source.path) {
+  return { ...source, path, target: null, x: 0, y: 0, focusX: 0, focusY: 0, safeCenter: false, areaCenter: false }
+}
+
+export function hasCustomCenter(p) {
+  return Boolean(p.target || p.x || p.y || p.focusX || p.focusY || p.safeCenter || p.areaCenter)
+}
+
 export function split(layout, index, horizontal, position = 0.5, tilt = 0) {
   const source = layout.panels[index]
   if (!source || layout.panels.length >= 7) return
   const path = source.path
   layout.cuts.push({ path, horizontal, position, tilt, width: 6, color: '#ffffff' })
-  layout.panels.splice(index, 1, { ...source, path: path + '0' }, { ...source, path: path + '1' })
+  layout.panels.splice(index, 1, centeredPanel(source, path + '0'), centeredPanel(source, path + '1'))
 }
 
 // Promote the sibling subtree, retaining its internal splits and source assignments.
@@ -18,9 +28,11 @@ export function remove(layout, index) {
   const [leaf] = layout.panels.splice(index, 1)
   const parent = leaf.path.slice(0, -1)
   layout.cuts = layout.cuts.filter(c => c.path !== parent)
-  for (const entry of [...layout.cuts, ...layout.panels]) {
-    if (entry.path.startsWith(parent)) entry.path = parent + entry.path.slice(parent.length + 1)
+  const promote = path => parent + path.slice(parent.length + 1)
+  for (const cut of layout.cuts) {
+    if (cut.path.startsWith(parent)) cut.path = promote(cut.path)
   }
+  layout.panels = layout.panels.map(p => p.path.startsWith(parent) ? centeredPanel(p, promote(p.path)) : p)
 }
 
 export function preset(name, old) {
@@ -35,7 +47,7 @@ export function preset(name, old) {
       if (name === '田の字') split(layout, 0, true)
     }
   }
-  layout.panels = layout.panels.map((p, i) => ({ ...old?.panels[i] || p, path: p.path }))
+  layout.panels = layout.panels.map((p, i) => centeredPanel(old?.panels[i] || p, p.path))
   return layout
 }
 

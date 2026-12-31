@@ -119,6 +119,7 @@ type AutoCaptureRunner struct {
 	Config                  Config
 	Handler                 func(AutoCaptureEvent)
 	OnCameraReleased        func()
+	OnSpoutFrame            func()
 	RequireSession          bool
 	KeepStreaming           bool
 	CollageParkingPose      func() *CameraPoseConfig
@@ -1171,6 +1172,9 @@ func (r *AutoCaptureRunner) captureStreamShot(ctx context.Context, client oscCli
 		diagAutoCapture(logPath, "stream capture failed: view_id=%q output=%q capture_path=%q err=%v", view.ID, outputPath, capturePath, err)
 		return Result{Name: name, Error: err.Error()}
 	}
+	if r.OnSpoutFrame != nil {
+		r.OnSpoutFrame()
+	}
 	if capturePath != outputPath {
 		if err := convertAutoCaptureImage(capturePath, outputPath, cfg.Output.ImageFormat); err != nil {
 			diagAutoCapture(logPath, "stream convert failed: view_id=%q capture_path=%q output=%q err=%v", view.ID, capturePath, outputPath, err)
@@ -1773,16 +1777,45 @@ func SnapshotVRChatPresenceWithSource(logDir string) ([]PresenceUser, string, st
 	return out, "partial", path
 }
 
+// VRChatWorldCache は連続して届くAvatarBeaconの各軸に対して、変更のない
+// ログの再読込を省く。呼出側が受信単位で所有して直列に利用する。
+type VRChatWorldCache struct {
+	path     string
+	size     int64
+	modified time.Time
+	meta     AutoCaptureVRChatMetadata
+}
+
 func SnapshotVRChatWorld(logDir string) AutoCaptureVRChatMetadata {
+	var cache VRChatWorldCache
+	return cache.Snapshot(logDir)
+}
+
+func (c *VRChatWorldCache) Snapshot(logDir string) AutoCaptureVRChatMetadata {
 	path := latestVRChatOutputLog(logDir)
 	if path == "" {
+		*c = VRChatWorldCache{}
 		return AutoCaptureVRChatMetadata{}
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		*c = VRChatWorldCache{}
+		return AutoCaptureVRChatMetadata{}
+	}
+	if path == c.path && info.Size() == c.size && info.ModTime().Equal(c.modified) {
+		return c.meta
+	}
+	*c = VRChatWorldCache{}
 	data, err := os.ReadFile(path) // #nosec G304 -- VRChat output log path is user configured.
 	if err != nil {
 		return AutoCaptureVRChatMetadata{}
 	}
-	return parseVRChatWorldMetadata(string(data))
+	meta := parseVRChatWorldMetadata(string(data))
+	// 追記中なら次の信号で再読込する。保持するのはIDだけで、ログ本文は参照しない。
+	if int64(len(data)) == info.Size() {
+		*c = VRChatWorldCache{path: path, size: info.Size(), modified: info.ModTime(), meta: meta}
+	}
+	return meta
 }
 
 func parseVRChatWorldMetadata(logText string) AutoCaptureVRChatMetadata {
@@ -1792,12 +1825,12 @@ func parseVRChatWorldMetadata(logText string) AutoCaptureVRChatMetadata {
 	avatarMatches := avatarRe.FindAllString(logText, -1)
 	meta := AutoCaptureVRChatMetadata{}
 	if len(avatarMatches) > 0 {
-		meta.AvatarID = trimVRChatWorldToken(avatarMatches[len(avatarMatches)-1])
+		meta.AvatarID = strings.Clone(trimVRChatWorldToken(avatarMatches[len(avatarMatches)-1]))
 	}
 	if len(matches) == 0 {
 		return meta
 	}
-	last := trimVRChatWorldToken(matches[len(matches)-1])
+	last := strings.Clone(trimVRChatWorldToken(matches[len(matches)-1]))
 	parts := strings.SplitN(last, ":", 2)
 	meta.WorldID = parts[0]
 	if len(parts) == 2 {
@@ -1910,25 +1943,29 @@ func convertAutoCaptureImage(sourcePath string, outputPath string, outputFormat 
 }
 
 func latestVRChatOutputLog(dir string) string {
-	matches := make([]string, 0)
+	// 1件の新着ログを選ぶために、ソートの比較ごとに同じファイルを問い合わせない。
+	var latest string
+	var modified time.Time
 	for _, candidate := range vrchatLogDirectoryCandidates(dir) {
-		found, err := filepath.Glob(filepath.Join(candidate, "output_log_*.txt"))
-		if err == nil {
-			matches = append(matches, found...)
+		entries, err := os.ReadDir(candidate)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasPrefix(entry.Name(), "output_log_") || !strings.HasSuffix(entry.Name(), ".txt") {
+				continue
+			}
+			info, err := entry.Info()
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, err = os.Stat(filepath.Join(candidate, entry.Name()))
+			}
+			if err == nil && info.Mode().IsRegular() && (latest == "" || info.ModTime().After(modified)) {
+				latest = filepath.Join(candidate, entry.Name())
+				modified = info.ModTime()
+			}
 		}
 	}
-	if len(matches) == 0 {
-		return ""
-	}
-	sort.Slice(matches, func(i, j int) bool {
-		ii, _ := os.Stat(matches[i])
-		jj, _ := os.Stat(matches[j])
-		if ii == nil || jj == nil {
-			return matches[i] > matches[j]
-		}
-		return ii.ModTime().After(jj.ModTime())
-	})
-	return matches[0]
+	return latest
 }
 
 var (

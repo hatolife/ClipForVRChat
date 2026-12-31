@@ -176,6 +176,7 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 		Config:                  cfg,
 		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
 		OnCameraReleased:        release,
+		OnSpoutFrame:            a.noteSpoutFrame,
 		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || a.collageParked.Load(),
 		CollageParkingPose:      a.collageParkingForBatch(cfg),
 		Feedback:                a.link.CameraFeedback(cfg),

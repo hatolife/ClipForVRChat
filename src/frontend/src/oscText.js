@@ -29,6 +29,16 @@ export function formatOSCLogLine(entry) {
   return parts.join(' | ')
 }
 
+// 保持した値は構図と撮影に使える。新たに届いた信号として追尾を起動しない。
+export function isLastKnownBasis(status) {
+  return status?.source === 'avatar_osc' && status.status === 'last_known' &&
+    Boolean(status.updatedAt && status.pose?.position && status.pose?.rotation)
+}
+
+export function hasPlayerBasis(status) {
+  return Boolean(status?.fresh && (!status.status || status.status === 'ready')) || isLastKnownBasis(status)
+}
+
 export function normalizeAvatarOSCBasisStatus(status) {
   const pickNumber = (value) => (Number.isFinite(Number(value)) ? Number(value) : null)
   const position = status?.position || status?.basisPose?.position || status?.pose?.position || null
@@ -42,9 +52,9 @@ export function normalizeAvatarOSCBasisStatus(status) {
   const yaw = pickNumber(status?.yaw ?? status?.rotationYaw ?? status?.basisPose?.rotation?.y ?? status?.pose?.rotation?.y)
   const state = String(status?.state || status?.receiverState || status?.status || '').trim()
   return {
-    available: status?.available ?? status?.enabled ?? status?.receiving ?? status?.fresh ?? state === 'ready',
+    available: isLastKnownBasis(status) || (status?.available ?? status?.enabled ?? status?.receiving ?? status?.fresh ?? state === 'ready'),
     state,
-    lastReceivedAt: String(status?.lastReceivedAt || status?.lastReceived || status?.updatedAt || '').trim(),
+    lastReceivedAt: String(status?.updatedAt || status?.lastReceivedAt || status?.lastReceived || '').trim(),
     position: normalizedPosition,
     yaw,
     error: String(status?.error || status?.diagnostic || '').trim(),

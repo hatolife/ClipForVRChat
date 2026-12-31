@@ -214,6 +214,9 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		}
 
 		captureElapsed := time.Since(captureStarted)
+		if captureErr == nil && response.OK && r.OnSpoutFrame != nil {
+			r.OnSpoutFrame()
+		}
 		item.sessionIndex = response.Index
 		item.captureErr = captureErr
 		pending = append(pending, item)

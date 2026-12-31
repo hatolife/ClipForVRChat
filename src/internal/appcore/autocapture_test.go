@@ -1669,3 +1669,41 @@ func TestWaitCaptureDelayZero(t *testing.T) {
 		t.Fatal("waitCaptureDelay should succeed without waiting when delay is zero")
 	}
 }
+
+func TestVRChatWorldCacheTracksAppendRewriteAndRotation(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
+	var cache VRChatWorldCache
+	check := func(world, instance string) {
+		t.Helper()
+		got := cache.Snapshot(dir)
+		if got.WorldID != world || got.InstanceID != instance {
+			t.Fatalf("got %+v, want %s:%s", got, world, instance)
+		}
+	}
+	write := func(file, body string, offset int) {
+		t.Helper()
+		path := filepath.Join(dir, file)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(1700000000+int64(offset), 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("", "")
+	const first = "output_log_z.txt"
+	write(first, "Joining wrld_a:01", 0)
+	check("wrld_a", "01")
+	check("wrld_a", "01")
+	// 開いたまま追記されるログは時刻が同じでもサイズが変わる。
+	write(first, "Joining wrld_a:01\nJoining wrld_a:02", 0)
+	check("wrld_a", "02")
+	write(first, "Joining wrld_a:01\nJoining wrld_a:03", 1)
+	check("wrld_a", "03")
+	write("output_log_a.txt", "Joining wrld_b:22", 2)
+	write("unrelated.txt", "Joining wrld_c:33", 3)
+	check("wrld_b", "22")
+}

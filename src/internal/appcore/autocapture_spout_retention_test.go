@@ -171,7 +171,8 @@ func TestSpoutRetentionThroughBatch(t *testing.T) {
 				r.Config.AutoCapture.Schedule.Enabled = false
 				r.KeepStreaming = true
 			}
-			checks, captures := 0, 0
+			checks, captures, frames := 0, 0, 0
+			r.OnSpoutFrame = func() { frames++ }
 			autoCaptureListSpoutSenders = func(context.Context, AutoCaptureStreamConfig, string) (SpoutListResult, error) {
 				checks++
 				if stage == "missing" || stage == "recovery" && checks < 3 {
@@ -203,6 +204,9 @@ func TestSpoutRetentionThroughBatch(t *testing.T) {
 			}
 			results, err := r.RunOnce(ctx)
 			trace.assertReleased(t)
+			if frames != captures {
+				t.Errorf("expected one notification per received frame, got %d for %d", frames, captures)
+			}
 			switch stage {
 			case "missing":
 				if err == nil || captures != 0 || checks != 3 {

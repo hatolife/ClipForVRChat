@@ -323,11 +323,11 @@ button.photo-tile:hover img { filter: brightness(1.06); }
 .shot { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
 button.shot-image { position: relative; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: var(--press); overflow: hidden; aspect-ratio: 16 / 9; }
 button.shot-image:hover:not(:disabled) { background: var(--press); }
-.shot-image > img, .shot-image > svg { display: block; width: 100%; height: 100%; object-fit: cover; }
+.shot-image > img, .shot-image > .camera-preview { display: block; width: 100%; height: 100%; object-fit: cover; }
 .shot.on .shot-image { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shot-image:focus-visible { box-shadow: inset 0 0 0 2px var(--raised); }
 .shot-image:focus-visible::after { content: ""; position: absolute; inset: 2px; border: 2px solid var(--text); border-radius: 6px; }
-.shot.off .shot-image > img, .shot.off .shot-image > svg { opacity: 0.4; }
+.shot.off .shot-image > img, .shot.off .shot-image > .camera-preview { opacity: 0.4; }
 .shot-tag { position: absolute; left: 6px; bottom: 6px; }
 .shot-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .shot-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -360,22 +360,20 @@ button.shot-image:hover:not(:disabled) { background: var(--press); }
 .stage-camera .turn line { stroke: var(--accent); }
 .stage-camera .turn circle { fill: var(--raised); stroke: var(--accent); stroke-width: 0.02; }
 .stage-view { position: relative; }
-.stage-view svg { display: block; width: 100%; height: auto; border-radius: 8px; }
+.stage-view .camera-preview { display: block; width: 100%; height: auto; border-radius: 8px; }
 .stage-view .shot-tag { left: 4px; bottom: 4px; }
 
-.camera-preview { stroke: none; }
-.camera-preview .sky { fill: color-mix(in srgb, var(--accent) 13%, var(--stage)); }
-.camera-preview .floor { stroke: color-mix(in srgb, var(--accent) 34%, var(--stage)); stroke-width: 0.8; }
-.camera-preview .part { stroke-linecap: round; }
-.camera-preview .leg { stroke: #2f3350; }
-.camera-preview .arm { stroke: #5663cf; }
-.camera-preview .body { stroke: #4453c6; }
-.camera-preview .skin { stroke: #e9cbb8; }
-.camera-preview .head { stroke: #f3d9cb; }
-.camera-preview .hair { stroke: #cbc3e0; }
-.camera-preview .face { fill: #2b2d3d; stroke: none; }
-.camera-preview .face path { fill: none; stroke: #a5574f; }
+.camera-preview {
+  stroke: none;
+  background: radial-gradient(ellipse at 47% 37%, var(--stage), color-mix(in srgb, var(--accent) 23%, var(--stage)));
+}
 .camera-preview text { fill: var(--text-2); font-size: 14px; }
+@media (prefers-color-scheme: dark) {
+  canvas.camera-preview { background: radial-gradient(ellipse at 47% 37%, color-mix(in srgb, var(--accent-text) 59%, var(--stage)), var(--stage)); }
+}
+@container workspace (max-width: 760px) {
+  .shot-image .shot-tag, .stage-view .shot-tag { left: 2px; top: 2px; bottom: auto; padding: 0 3px; font-size: 10px; }
+}
 
 .camera-props { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; padding: var(--gutter) 16px; overflow: auto; scrollbar-width: thin; font-size: 13px; }
 .camera-head { display: grid; align-items: center; grid-template-columns: 44% minmax(0, 1fr); gap: 12px; }

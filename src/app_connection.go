@@ -10,13 +10,15 @@ import (
 
 // ConnectionStatus はVRChat、このアプリ、転送先のつながりを画面へ渡す。
 type ConnectionStatus struct {
-	Receiving      bool                        `json:"receiving"`
-	LastReceivedMS int64                       `json:"lastReceivedMs"`
-	ListenPort     int                         `json:"listenPort"`
-	Listening      bool                        `json:"listening"`
-	SendPort       int                         `json:"sendPort"`
-	CameraMode     *int                        `json:"cameraMode,omitempty"`
-	Beacon         vrclink.PlayerBasisSnapshot `json:"beacon"`
+	Receiving       bool                        `json:"receiving"`
+	LastReceivedMS  int64                       `json:"lastReceivedMs"`
+	ListenPort      int                         `json:"listenPort"`
+	Listening       bool                        `json:"listening"`
+	SendPort        int                         `json:"sendPort"`
+	CameraMode      *int                        `json:"cameraMode,omitempty"`
+	CameraStreaming *bool                       `json:"cameraStreaming,omitempty"`
+	SpoutFrameAgeMS *int64                      `json:"spoutFrameAgeMs,omitempty"`
+	Beacon          vrclink.PlayerBasisSnapshot `json:"beacon"`
 }
 
 func (a *App) GetAvatarBeaconOSCExcludeRegex() string {
@@ -68,6 +70,9 @@ func (a *App) SendDebugOSC(line string) (appcore.DebugOSCSendResult, error) {
 	return a.link.SendDebug(cfg, line)
 }
 
+// noteSpoutFrame は実際の受信に成功した場合だけ呼ぶ。送信元の列挙や保存画像の再描画では更新しない。
+func (a *App) noteSpoutFrame() { a.lastSpoutFrameMS.Store(time.Now().UnixMilli()) }
+
 func (a *App) GetConnectionStatus() ConnectionStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -79,12 +84,17 @@ func (a *App) GetConnectionStatus() ConnectionStatus {
 		ListenPort:     cfg.AutoCapture.OSC.ReceivePort,
 		Listening:      a.link.Listening(),
 		SendPort:       cfg.AutoCapture.OSC.SendPort,
-		CameraMode:     a.link.CameraMode(),
 		Beacon:         a.link.AvatarBasis(cfg, now),
+	}
+	status.CameraMode, status.CameraStreaming = a.link.CameraStatus(now)
+	if at := a.lastSpoutFrameMS.Load(); at > 0 {
+		if age := now.UnixMilli() - at; age >= 0 && age < vrclink.ConnectionFreshness.Milliseconds() {
+			status.SpoutFrameAgeMS = &age
+		}
 	}
 	if receivedAt := a.link.LastReceivedAt(); !receivedAt.IsZero() {
 		status.LastReceivedMS = now.Sub(receivedAt).Milliseconds()
-		status.Receiving = status.LastReceivedMS < 15000
+		status.Receiving = status.LastReceivedMS < vrclink.ConnectionFreshness.Milliseconds()
 	}
 	return status
 }
