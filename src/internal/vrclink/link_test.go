@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/collage"
 )
 
 // testLink は受信処理が参照する設定を差し替えられるLinkを表す。
@@ -885,4 +886,41 @@ func readOSCLogEntriesFile(t *testing.T, path string) []LogEntry {
 		entries = append(entries, entry)
 	}
 	return entries
+}
+
+func TestScheduledDollyOnlyWaitsForSelectedPlayerLocalViews(t *testing.T) {
+	link := newTestLink(filepath.Join(t.TempDir(), "config.json"), appcore.Config{})
+	cfg := appcore.DefaultConfig()
+	cfg.AutoCapture.Presence.WatchOutputLog = false
+	cfg.AutoCapture.PlayerLocal.BasisSource = appcore.PlayerLocalBasisSourceAvatarOSC
+	cfg.AutoCapture.Views = []appcore.CameraViewConfig{
+		{ID: "a", CoordinateSpace: "world"}, {ID: "b", CoordinateSpace: "world"}, {ID: "c", CoordinateSpace: "player_local"},
+	}
+	cfg.ScheduledCollage = &collage.Layout{Panels: []collage.Panel{{View: "a"}, {View: "b"}}}
+	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutDolly}
+	if err := link.WaitForCaptureReady(t.Context(), cfg, 50*time.Millisecond); err != nil {
+		t.Fatal("world-only layout", err)
+	}
+	cfg.ScheduledCollage.Panels[1].View = "c"
+	if err := link.WaitForCaptureReady(t.Context(), cfg, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "AvatarBeacon") {
+		t.Fatal("selected local view missing basis", err)
+	}
+	cfg.ScheduledSpout.NativeLocal = true
+	if err := link.WaitForCaptureReady(t.Context(), cfg, 50*time.Millisecond); err != nil {
+		t.Fatal("native Dolly coordinates", err)
+	}
+	cfg.ScheduledSpout.NativeLocal = false
+	cfg.ScheduledSpout.Opposite = &appcore.CameraViewConfig{ID: "collage-opposite-diagonal", CoordinateSpace: "player_local"}
+	cfg.ScheduledCollage.Panels[1].View = cfg.ScheduledSpout.Opposite.ID
+	if !needsAvatarBasis(cfg) {
+		t.Fatal("opposite diagonal must use the same basis as regular player-local views")
+	}
+	cfg.AutoCapture.PlayerLocal.BasisSource = "manual"
+	if err := link.WaitForCaptureReady(t.Context(), cfg, 50*time.Millisecond); err != nil {
+		t.Fatal("manual basis", err)
+	}
+	cfg.ScheduledSpout = nil
+	if err := link.WaitForCaptureReady(t.Context(), cfg, 50*time.Millisecond); err != nil {
+		t.Fatal("sequential manual basis", err)
+	}
 }

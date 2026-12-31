@@ -336,3 +336,37 @@ cat >/dev/null
 		t.Fatal("named inputs changed editor or Dolly state")
 	}
 }
+
+func TestShutdownWaitsForScheduledCameraRelease(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	ctx, cancel := context.WithCancel(a.ctx)
+	defer cancel()
+	a.autoCancel = cancel
+	release, done, err := a.reserveCameraJob(ctx, cameraScheduledStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	defer release()
+	stopped := make(chan struct{})
+	go func() {
+		a.stopScheduledCamera()
+		close(stopped)
+	}()
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("running timer was not cancelled")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("shutdown returned before parking completed")
+	case <-time.After(25 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("shutdown waited for saving after camera release")
+	}
+}
