@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -278,32 +280,44 @@ func TestScheduledSpoutNoFallback(t *testing.T) {
 	}
 }
 
-func TestScheduledSpoutNamedInputs(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("uses a shell helper")
+// Use the test binary as an isolated Spout input on Windows as well as Linux.
+// Only the child process started by the named-input test takes this path.
+func TestMain(m *testing.M) {
+	if os.Getenv("CLIP_TEST_SPOUT_INPUT") == "1" && len(os.Args) == 2 && os.Args[1] == "--collage-in" {
+		in := bufio.NewReader(os.Stdin)
+		name, err := in.ReadString('\n')
+		if err != nil {
+			os.Exit(1)
+		}
+		pixel := map[string][4]byte{"Left\n": {255, 0, 0, 255}, "Right\n": {0, 255, 0, 255}}
+		rgba, ok := pixel[name]
+		if frame, err := in.ReadByte(); err != nil || frame != 'F' || !ok {
+			os.Exit(2)
+		}
+		if binary.Write(os.Stdout, binary.LittleEndian, [4]uint32{1, 1, 1, 0}) != nil {
+			os.Exit(3)
+		}
+		if _, err := os.Stdout.Write(rgba[:]); err != nil {
+			os.Exit(4)
+		}
+		_, _ = io.Copy(io.Discard, in)
+		os.Exit(0)
 	}
+	os.Exit(m.Run())
+}
+
+func TestScheduledSpoutNamedInputs(t *testing.T) {
+	t.Setenv("CLIP_TEST_SPOUT_INPUT", "1")
 	a := newWorkspaceTestApp(t)
 	cfg := a.currentConfig()
 	cfg.AutoCapture.Output.ImageFormat = "png"
 	cfg.AutoCapture.Discord.Enabled = false
 	cfg.AutoCapture.Presence.WatchOutputLog = false
-	cfg.AutoCapture.Stream.SpoutHelperPath = filepath.Join(t.TempDir(), "spout")
-	const helper = `#!/bin/bash
-[ "$1" = "--collage-in" ] || exit 1
-read -r sender
-read -r -N1 request
-[ "$request" = "F" ] || exit 2
-printf '\001\000\000\000\001\000\000\000\001\000\000\000\000\000\000\000'
-case "$sender" in
- Left) printf '\377\000\000\377' ;;
- Right) printf '\000\377\000\377' ;;
- *) exit 3 ;;
-esac
-cat >/dev/null
-`
-	if err := os.WriteFile(cfg.AutoCapture.Stream.SpoutHelperPath, []byte(helper), 0700); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.AutoCapture.Stream.SpoutHelperPath = executable
 	cfg.ScheduledCollage = &collage.Layout{Width: 128, Height: 64,
 		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Missing", Zoom: 1}},
 		Cuts:   []collage.Cut{{Position: .5, Color: "#ffffff"}}}
