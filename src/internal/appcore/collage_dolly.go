@@ -86,7 +86,9 @@ type DollySetup struct {
 	FlyingOffBefore uint64            `json:"-"`
 	ParkingMiss     float64           `json:"-"`
 	AlternatePark   bool              `json:"-"`
-	DefaultPark     bool              `json:"-"`
+	DollyMove       bool              `json:"-"`
+	parkingPath     bool
+	DefaultPark     bool `json:"-"`
 	verticalDrop    float64
 	resolvePark     func() *CameraPoseConfig
 	feedback        CameraFeedback
@@ -326,7 +328,9 @@ const cameraPoseSettleBeforeFlyingOff = 150 * time.Millisecond
 func WriteParkingDolly(dir string) (DollySetup, error) {
 	v := CameraViewConfig{ID: "park", CoordinateSpace: "player_local"}
 	v.Pose.Position.Y = CollageParkingY
-	return WriteCollageDolly(dir, []CameraViewConfig{v}, []string{v.ID, v.ID})
+	park, err := WriteCollageDolly(dir, []CameraViewConfig{v}, []string{v.ID, v.ID})
+	park.parkingPath = err == nil
+	return park, err
 }
 
 func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *DollySetup, exports <-chan string) error {
@@ -335,6 +339,7 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 		return err
 	}
 	defer c.close()
+	stopping := time.Now()
 	if err = stopAndBackupDolly(ctx, c, setup, exports); err != nil {
 		return err
 	}
@@ -354,7 +359,7 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 	}
 	pose := parkingPoseOrDefault(setup.ParkingPose)
 	setup.DefaultPark = setup.resolvePark != nil && setup.ParkingPose == nil
-	setup.ParkingMiss, setup.AlternatePark = 0, false
+	setup.ParkingMiss, setup.AlternatePark, setup.DollyMove = 0, false, false
 	command := setup.feedback.beginMove(pose)
 	if setup.ParkingPose != nil {
 		command.verticalDrop = setup.verticalDrop
@@ -364,11 +369,66 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 	if move == nil {
 		var final cameraMove
 		final, setup.ParkingMiss, setup.AlternatePark, move = setup.feedback.correctParking(*c, command, setup.parkingLog)
+		if move == nil && load == nil && stationary == nil && hide == nil && setup.needDollyMove(stopping, final) {
+			final, move = setup.moveWithDolly(*c, final)
+		}
 		setup.ParkingSentAt, setup.ParkingBefore, setup.ParkingPose = final.sent, final.before, &final.pose
 	}
 	setup.FlyingOffSentAt, setup.FlyingOffBefore = setup.feedback.mark()
 	flyingOff := c.sendBool("/usercamera/Flying", false)
 	return errors.Join(hide, stationary, load, move, flyingOff)
+}
+
+// Some VRChat sessions continue streaming and replying to Flying while
+// ignoring Pose. Never start a path on a silent client, on an unverified
+// stop, or when there is no world-space destination to send.
+func (s *DollySetup) needDollyMove(stopping time.Time, move cameraMove) bool {
+	f := s.feedback
+	if !s.parkingPath || s.DefaultPark || s.ParkingPose == nil || f.Pose == nil || f.DollyStoppedSince == nil || !f.DollyStoppedSince(stopping) {
+		return false
+	}
+	if got, ok := f.positionAfter(move); ok {
+		return cameraDistance(got, move.pose.Position) > .5
+	}
+	// A stationary camera may have already reached the target and sent
+	// no new position. A recent matching sample is enough to avoid replay,
+	// but is not reported to the user as this operation's confirmation.
+	got, at, _ := f.Pose()
+	return at.IsZero() || time.Since(at) > 2*time.Second || cameraDistance(got.Position, move.pose.Position) > .5
+}
+
+// Use a separate stationary world-space route for the body. Always stop it
+// and reload the inactive local path before the caller releases flight.
+func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, error) {
+	v := CameraViewConfig{ID: "park-body", CoordinateSpace: "world", Pose: target.pose}
+	route, err := WriteCollageDolly(filepath.Dir(s.Path), []CameraViewConfig{v}, []string{v.ID, v.ID})
+	if err != nil {
+		return target, err
+	}
+	defer os.Remove(route.Path)
+	if err = c.sendString("/dolly/Import", route.Path); err != nil {
+		return target, err
+	}
+	time.Sleep(650 * time.Millisecond)
+	start := s.feedback.beginMove(target.pose)
+	play := c.sendBool("/dolly/Play", true)
+	if play == nil {
+		s.DollyMove = true
+		time.Sleep(260 * time.Millisecond)
+	}
+	stop := c.sendBool("/dolly/Play", false)
+	time.Sleep(200 * time.Millisecond)
+	restore := c.sendString("/dolly/Import", s.Path)
+	if restore == nil {
+		time.Sleep(650 * time.Millisecond)
+	}
+	if play == nil {
+		// The body can keep moving after the stationary path stops.
+		// A miss belongs in parking feedback, not a discarded photo.
+		_ = s.feedback.waitDollyPosition(context.Background(), start, .05, s.parkingLog)
+		s.feedback.logParkingResult(s.parkingLog, start)
+	}
+	return start, errors.Join(play, stop, restore)
 }
 
 // A pose in the same VRChat frame as LookAtMe=false can retain the old

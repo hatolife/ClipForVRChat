@@ -30,6 +30,7 @@ type Link struct {
 	userCameraSamples     map[string]CameraSample
 	cameraSequence        uint64
 	dollyHandler          func(DollyEvent) bool
+	lastDollyPlay         DollyEvent
 	latestAvatarOSCBasis  avatarOSCBasisState
 	avatarBeaconVersion   string
 	avatarOSCContext      avatarBasisContext

@@ -52,9 +52,12 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 	if setup.DefaultPark {
 		flying += fmt.Sprintf(" ・ 退避先を取得できず既定位置を指定（ワールドY %d m）", appcore.CollageParkingY)
 	}
+	if setup.DollyMove {
+		flying += " ・ Dollyで位置を再指定"
+	}
 	if setup.AlternatePark {
 		flying += fmt.Sprintf(" ・ 代替退避（初回の位置差 %.2f m）", setup.ParkingMiss)
-	} else if setup.ParkingMiss > 0.5 {
+	} else if setup.ParkingMiss > 0.5 && !setup.DollyMove {
 		flying += " ・ 位置を再指定"
 	}
 	return flying + "\n" + position, hasPosition && hasFlight
