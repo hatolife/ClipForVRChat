@@ -119,6 +119,7 @@ type AutoCaptureRunner struct {
 	Config                  Config
 	Handler                 func(AutoCaptureEvent)
 	OnCameraReleased        func()
+	OnSpoutFrame            func()
 	RequireSession          bool
 	KeepStreaming           bool
 	CollageParkingPose      func() *CameraPoseConfig
@@ -1170,6 +1171,9 @@ func (r *AutoCaptureRunner) captureStreamShot(ctx context.Context, client oscCli
 	if err != nil {
 		diagAutoCapture(logPath, "stream capture failed: view_id=%q output=%q capture_path=%q err=%v", view.ID, outputPath, capturePath, err)
 		return Result{Name: name, Error: err.Error()}
+	}
+	if r.OnSpoutFrame != nil {
+		r.OnSpoutFrame()
 	}
 	if capturePath != outputPath {
 		if err := convertAutoCaptureImage(capturePath, outputPath, cfg.Output.ImageFormat); err != nil {

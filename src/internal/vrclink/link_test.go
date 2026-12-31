@@ -926,3 +926,35 @@ func TestScheduledDollyOnlyWaitsForSelectedPlayerLocalViews(t *testing.T) {
 		t.Fatal("sequential manual basis", err)
 	}
 }
+
+func TestCameraStatusExpiresEachSignalIndependently(t *testing.T) {
+	l := newTestLink(filepath.Join(t.TempDir(), "config.json"), appcore.DefaultConfig())
+	now := time.Now()
+	if mode, stream := l.CameraStatus(now); mode != nil || stream != nil {
+		t.Fatal("unknown camera must not count as closed")
+	}
+	put := func(address, tags string, data []byte, at time.Time) {
+		t.Helper()
+		sample, ok := appcore.DecodeOSCUserCameraSample(address, tags, data)
+		if !ok {
+			t.Fatalf("cannot decode %s", address)
+		}
+		l.storeUserCameraSample(sample, at, appcore.DiagnosticLogPath(l.configPath), &summaryLogTimes{})
+	}
+	put("/usercamera/Mode", ",i", []byte{0, 0, 0, 0}, now)
+	put("/usercamera/Streaming", ",T", nil, now.Add(time.Second))
+	if mode, stream := l.CameraStatus(now.Add(time.Second)); mode == nil || *mode != 0 || stream == nil || !*stream {
+		t.Fatal("spout can remain on in mode 0")
+	}
+	if mode, stream := l.CameraStatus(now.Add(ConnectionFreshness)); mode != nil || stream == nil || !*stream {
+		t.Fatal("streaming must not renew mode")
+	}
+	put("/usercamera/Streaming", ",F", nil, now.Add(ConnectionFreshness))
+	if _, stream := l.CameraStatus(now.Add(ConnectionFreshness)); stream == nil || *stream {
+		t.Fatal("explicit off must be distinct from no signal")
+	}
+	put("/usercamera/Mode", ",i", []byte{0, 0, 0, 2}, now.Add(2*ConnectionFreshness))
+	if mode, stream := l.CameraStatus(now.Add(2 * ConnectionFreshness)); mode == nil || *mode != 2 || stream != nil {
+		t.Fatal("mode must not renew streaming")
+	}
+}

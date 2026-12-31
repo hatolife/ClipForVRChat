@@ -178,6 +178,7 @@ func (a *App) SpoutCollage(l collage.Layout, live bool) (CollageFrame, error) {
 		s.closeLocked()
 		return CollageFrame{}, err
 	}
+	a.noteSpoutFrame()
 	frame := CollageFrame{DifferenceMS: delta}
 	frame.Preview, err = collagePreview(img)
 	if err != nil {
@@ -341,6 +342,7 @@ func (a *App) PreviewSpoutCollage(l collage.Layout) (CollageFrame, error) {
 	if err != nil {
 		return CollageFrame{}, err
 	}
+	a.noteSpoutFrame()
 	preview, err := collagePreview(img)
 	return CollageFrame{Preview: preview, DifferenceMS: delta}, err
 }

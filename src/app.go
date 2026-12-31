@@ -26,6 +26,7 @@ type App struct {
 	dollyPath             string
 	dollyPair             preparedPair
 	collageParked         atomic.Bool
+	lastSpoutFrameMS      atomic.Int64
 	collageInputs         collageInputCache
 	stream                streamState
 	autoCaptureRunMu      sync.Mutex

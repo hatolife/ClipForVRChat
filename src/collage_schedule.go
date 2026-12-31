@@ -40,6 +40,7 @@ func (a *App) runScheduledSpout(ctx context.Context, cfg appcore.Config, release
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	a.noteSpoutFrame()
 	return []appcore.Result{appcore.ProcessScheduledCollage(cfg, img)}, nil
 }
 

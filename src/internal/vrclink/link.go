@@ -107,16 +107,21 @@ func (l *Link) SendDebug(cfg appcore.Config, line string) (appcore.DebugOSCSendR
 	return result, nil
 }
 
-// CameraMode は最後に受信したカメラの状態を返す。まだ受信していなければnilを返す。
-func (l *Link) CameraMode() *int {
+// ConnectionFreshness は接続画面で現在の信号として扱う期間。復元用の保存期間とは独立している。
+const ConnectionFreshness = 15 * time.Second
+
+// CameraStatus はVRChatのカメラモードと配信状態を個別に判定する。
+// /usercamera/Mode が0でも /usercamera/Streaming がオンのことがある。
+func (l *Link) CameraStatus(now time.Time) (mode *int, streaming *bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	sample, ok := l.userCameraSamples["/usercamera/Mode"]
-	if !ok || !sample.HasInt {
-		return nil
+	if s := l.userCameraSamples["/usercamera/Mode"]; s.HasInt && now.Sub(s.ReceivedAt) < ConnectionFreshness {
+		mode = &s.Int
 	}
-	mode := sample.Int
-	return &mode
+	if s := l.userCameraSamples["/usercamera/Streaming"]; s.HasBool && now.Sub(s.ReceivedAt) < ConnectionFreshness {
+		streaming = &s.Bool
+	}
+	return
 }
 
 // CameraPose は最後に受信したカメラの位置を返す。
