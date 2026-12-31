@@ -85,6 +85,7 @@ func collageCaptureConfig(cfg appcore.Config, l collage.Layout, views []appcore.
 		stream.SpoutSenderName = sender
 		stream.SpoutAutoSelect = false
 	}
+	cfg.ScheduledSpout = nil // この1回は定期撮影の方式にかかわらず順次撮影する。
 	cfg.ScheduledCollage = &l
 	return cfg
 }
@@ -345,10 +346,10 @@ func (a *App) PreviewSpoutCollage(l collage.Layout) (CollageFrame, error) {
 }
 
 func (a *App) startDolly(cfg appcore.Config, setup *appcore.DollySetup, alreadySaved bool) error {
-	return a.configureDolly(cfg, setup, alreadySaved, appcore.StartCollageDolly)
+	return a.configureDolly(a.captureContext(), cfg, setup, alreadySaved, appcore.StartCollageDolly)
 }
 
-func (a *App) configureDolly(cfg appcore.Config, setup *appcore.DollySetup, alreadySaved bool, action func(context.Context, appcore.AutoCaptureOSCConfig, *appcore.DollySetup, <-chan string) error) error {
+func (a *App) configureDolly(ctx context.Context, cfg appcore.Config, setup *appcore.DollySetup, alreadySaved bool, action func(context.Context, appcore.AutoCaptureOSCConfig, *appcore.DollySetup, <-chan string) error) error {
 	a.EndCollageLoop()
 	var exports chan string
 	if !alreadySaved {
@@ -358,5 +359,5 @@ func (a *App) configureDolly(cfg appcore.Config, setup *appcore.DollySetup, alre
 		a.dollyMu.Unlock()
 		defer func() { a.dollyMu.Lock(); a.dollyExports = nil; a.dollyMu.Unlock() }()
 	}
-	return action(a.captureContext(), cfg.AutoCapture.OSC, setup, exports)
+	return action(ctx, cfg.AutoCapture.OSC, setup, exports)
 }

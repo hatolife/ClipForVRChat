@@ -83,11 +83,47 @@ func (l *Link) PrepareCameraMove(cfg appcore.Config, view appcore.CameraViewConf
 	return cfg, nil
 }
 
+// 定期撮影で位置の変換が必要なのは、通常の基準でプレイヤー相対の構図を使うときだけ。
+func needsAvatarBasis(cfg appcore.Config) bool {
+	if cfg.ScheduledCollage == nil {
+		return true
+	}
+	if normalizePlayerLocalBasisSource(cfg.AutoCapture.PlayerLocal.BasisSource) != appcore.PlayerLocalBasisSourceAvatarOSC {
+		return false
+	}
+	opts := cfg.ScheduledSpout
+	if opts == nil {
+		return true // 順次撮影は PrepareCapture と同じ条件で待機する。
+	}
+	if opts.Mode != appcore.ScheduledSpoutDolly || opts.NativeLocal {
+		return false
+	}
+	for _, view := range cfg.ScheduledDollyViews() {
+		if view.CoordinateSpace == "player_local" {
+			for _, panel := range cfg.ScheduledCollage.Panels {
+				if panel.View == view.ID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // WaitForCaptureReady は基準位置とワールドの情報が揃うまで待つ。
 func (l *Link) WaitForCaptureReady(ctx context.Context, cfg appcore.Config, timeout time.Duration) error {
 	cfg.Normalize()
 	logPath := appcore.DiagnosticLogPath(l.configPath)
-	if cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
+	if opts := cfg.ScheduledSpout; opts != nil && opts.Mode == appcore.ScheduledSpoutSenders {
+		return ctx.Err() // 指定送信元の受信にはVRChatやOSCの準備は不要。
+	}
+	if !needsAvatarBasis(cfg) {
+		if !cfg.AutoCapture.Presence.WatchOutputLog {
+			return ctx.Err()
+		}
+		return waitForWorldStable(ctx, logPath, cfg, timeout, "multi_camera")
+	}
+	if cfg.ScheduledSpout == nil && cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
 		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler wait: avatar_osc skipped preplaced_local_anchor=true")
 		if !cfg.AutoCapture.Presence.WatchOutputLog {
 			appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler wait complete: preplaced_local_anchor=true world_metadata=disabled")

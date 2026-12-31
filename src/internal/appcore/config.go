@@ -37,6 +37,7 @@ const (
 
 type Config struct {
 	ScheduledCollage   *collage.Layout          `json:"scheduledCollage,omitempty"`
+	ScheduledSpout     *ScheduledSpoutConfig    `json:"scheduledSpout,omitempty"`
 	Image              ImageConfig              `json:"image"`
 	Output             OutputConfig             `json:"output"`
 	Discord            DiscordConfig            `json:"discord"`
@@ -500,6 +501,9 @@ func WritePrivateFile(path string, data []byte) error {
 }
 
 func (c *Config) Normalize() {
+	if c.ScheduledCollage == nil {
+		c.ScheduledSpout = nil
+	}
 	if c.Image.MaxWidth <= 0 {
 		c.Image.MaxWidth = 2048
 	}

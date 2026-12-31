@@ -227,6 +227,11 @@ esac
 // Cancel on the actual Play packet. Parking must not inherit the canceled
 // capture context, even on Windows where the shell-based tests are skipped.
 func TestCollageTemporaryCancelledAfterPlay(t *testing.T) {
+	t.Run("manual", func(t *testing.T) { testCancelAfterPlay(t, false) })
+	t.Run("timer", func(t *testing.T) { testCancelAfterPlay(t, true) })
+}
+
+func testCancelAfterPlay(t *testing.T, scheduled bool) {
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -284,13 +289,24 @@ func TestCollageTemporaryCancelledAfterPlay(t *testing.T) {
 	}, Cuts: []collage.Cut{{Position: .5, Color: "#ffffff"}}}
 	views := []appcore.CameraViewConfig{{ID: "a", CoordinateSpace: "world"}, {ID: "b", CoordinateSpace: "world"}}
 	app := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{})
-	app.ctx = ctx
-	var frame CollageFrame
-	img, _, err := app.temporaryDollyImage(cfg, l, views, true, true, true, &frame)
+	var produced bool
+	if scheduled {
+		app.ctx = t.Context() // 通常のアプリは終了せず、タイマーだけを停止する。
+		cfg.AutoCapture.Views = views
+		cfg.ScheduledCollage = &l
+		cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutDolly, NativeLocal: true, SkipBackup: true, Fast: true}
+		results, captureErr := app.runScheduledSpout(ctx, cfg, func() {})
+		err, produced = captureErr, len(results) != 0
+	} else {
+		app.ctx = ctx
+		var frame CollageFrame
+		img, _, captureErr := app.temporaryDollyImage(cfg, l, views, true, true, true, &frame)
+		err, produced = captureErr, img != nil
+	}
 	got := <-after
 	want := []string{"/dolly/Play,F", "/usercamera/DollyPathsStayVisible,F", "/usercamera/Lock,F",
 		"/usercamera/LookAtMe,F", "/usercamera/SmoothMovement,F", "/dolly/Import,s", "/usercamera/Pose,ffffff", "/usercamera/Flying,F"}
-	if !errors.Is(err, context.Canceled) || img != nil || !slices.Equal(got, want) {
+	if !errors.Is(err, context.Canceled) || produced || !slices.Equal(got, want) {
 		t.Fatal("canceled capture did not park cleanly", err, got)
 	}
 }

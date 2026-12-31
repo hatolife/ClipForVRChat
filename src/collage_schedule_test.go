@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -226,15 +229,110 @@ func TestCollageScheduleUsesDistinctViewsWithoutMovingNextCapture(t *testing.T) 
 	if err != nil || stored.ScheduledCollage == nil || len(stored.ScheduledCollage.Panels) != 2 {
 		t.Fatalf("layout not persisted: %v", err)
 	}
+	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
+	cfg.ScheduledCollage.Panels = []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Right", Zoom: 1}}
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != 2 || photoWatcherKey(cfg) != photoKey {
+		t.Fatalf("switching to Spout changed timer or watchers: %+v", got)
+	}
+	stored, err = appcore.LoadConfig(a.configPath)
+	if err != nil || stored.ScheduledSpout == nil || stored.ScheduledSpout.Mode != appcore.ScheduledSpoutSenders || stored.ScheduledCollage.Panels[1].Sender != "Right" {
+		t.Fatalf("sender settings were lost: %v", err)
+	}
 	cfg.ScheduledCollage = nil
 	if _, err := a.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != before.ViewCount {
+	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != before.ViewCount || a.currentConfig().ScheduledSpout != nil {
 		t.Fatalf("status after restoring regular capture = %+v", got)
 	}
 	cfg.AutoCapture.Schedule.Enabled = false
 	if _, err := a.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Missing sources and invalid modes must never switch to a regular camera or an unrelated sender.
+func TestScheduledSpoutNoFallback(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	cfg := a.currentConfig()
+	cfg.AutoCapture.Presence.WatchOutputLog = true
+	cfg.ScheduledCollage = &collage.Layout{
+		Width: 128, Height: 64, Panels: []collage.Panel{{Path: "0", Zoom: 1}, {Path: "1", Zoom: 1}},
+		Cuts: []collage.Cut{{Position: .5, Color: "#ffffff"}},
+	}
+	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := a.autoCaptureScheduler(ctx, cfg).Ready(ctx); err != nil {
+		t.Fatalf("named senders must not wait on AvatarBeacon or world information: %v", err)
+	}
+	for mode, reason := range map[string]string{appcore.ScheduledSpoutSenders: "入力", "invalid": "撮影方式"} {
+		cfg.ScheduledSpout.Mode = mode
+		a.runAutoCaptureBatch(t.Context(), cfg)
+		if got := a.GetAutoCaptureStatus().LastError; !strings.Contains(got, reason) || len(a.state.Results) != 0 || a.autoCapturePending != 0 || a.cameraReleased != nil {
+			t.Fatalf("unexpected fallback or leaked camera for %s: %q", mode, got)
+		}
+	}
+}
+
+func TestScheduledSpoutNamedInputs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses a shell helper")
+	}
+	a := newWorkspaceTestApp(t)
+	cfg := a.currentConfig()
+	cfg.AutoCapture.Output.ImageFormat = "png"
+	cfg.AutoCapture.Discord.Enabled = false
+	cfg.AutoCapture.Presence.WatchOutputLog = false
+	cfg.AutoCapture.Stream.SpoutHelperPath = filepath.Join(t.TempDir(), "spout")
+	const helper = `#!/bin/bash
+[ "$1" = "--collage-in" ] || exit 1
+read -r sender
+read -r -N1 request
+[ "$request" = "F" ] || exit 2
+printf '\001\000\000\000\001\000\000\000\001\000\000\000\000\000\000\000'
+case "$sender" in
+ Left) printf '\377\000\000\377' ;;
+ Right) printf '\000\377\000\377' ;;
+ *) exit 3 ;;
+esac
+cat >/dev/null
+`
+	if err := os.WriteFile(cfg.AutoCapture.Stream.SpoutHelperPath, []byte(helper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ScheduledCollage = &collage.Layout{Width: 128, Height: 64,
+		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Missing", Zoom: 1}},
+		Cuts:   []collage.Cut{{Position: .5, Color: "#ffffff"}}}
+	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
+	a.runAutoCaptureBatch(t.Context(), cfg)
+	if len(a.state.Results) != 0 || !strings.Contains(a.GetAutoCaptureStatus().LastError, "Missing") {
+		t.Fatal("incomplete composite was saved or failure not reported")
+	}
+	cfg.ScheduledCollage.Panels[1].Sender = "Right"
+	for i := 1; i <= 2; i++ {
+		a.runAutoCaptureBatch(t.Context(), cfg)
+		if got := a.GetAutoCaptureStatus(); got.LastError != "" || len(a.state.Results) != i || len(a.state.History) != i {
+			t.Fatalf("scheduled batch %d: %+v results=%d history=%d", i, got, len(a.state.Results), len(a.state.History))
+		}
+		result := a.state.Results[0]
+		if result.Kind != appcore.SourceAutoCapture || filepath.Dir(result.OutputPath) != cfg.AutoCapture.Output.Directory || result.Width != 128 || result.Height != 64 {
+			t.Fatalf("wrong scheduled output: %+v", result)
+		}
+		img, _, err := appcore.DecodeImageFile(result.OutputPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, g, _, _ := img.At(32, 32).RGBA()
+		r2, g2, _, _ := img.At(96, 32).RGBA()
+		if r <= g || r2 >= g2 {
+			t.Fatal("wrong input order")
+		}
+	}
+	if len(a.collageInputs.frames) != 0 || a.collageParked.Load() {
+		t.Fatal("named inputs changed editor or Dolly state")
 	}
 }

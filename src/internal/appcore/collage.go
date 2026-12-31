@@ -106,12 +106,16 @@ func RunCollageBatch(ctx context.Context, r AutoCaptureRunner, run func(AutoCapt
 	if err != nil {
 		return fail(err)
 	}
-	dir := cfg.AutoCapture.Output.Directory
 	if err := ctx.Err(); err != nil {
 		return results, err
 	}
+	return append(results, ProcessScheduledCollage(cfg, img)), nil
+}
+
+// ProcessScheduledCollage は順次撮影とSpoutの合成画像を同じ保存先・投稿設定で処理する。
+func ProcessScheduledCollage(cfg Config, img image.Image) Result {
 	cfg = cfg.ForSource(SourceAutoCapture)
-	cfg.Image.OutputDirectory = dir
+	cfg.Image.OutputDirectory = cfg.AutoCapture.Output.Directory
 	cfg.Image.OutputFormat = cfg.AutoCapture.Output.ImageFormat
 	discord := cfg.AutoCapture.Discord
 	cfg.Output.SaveLocal = true
@@ -119,6 +123,5 @@ func RunCollageBatch(ctx context.Context, r AutoCaptureRunner, run func(AutoCapt
 	if discord.WebhookURL != "" {
 		cfg.Discord.WebhookURL = discord.WebhookURL
 	}
-	result := Processor{Config: cfg}.ProcessCollage(img)
-	return append(results, result), nil
+	return Processor{Config: cfg}.ProcessCollage(img)
 }
