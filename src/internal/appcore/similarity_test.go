@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/draw"
 	"io"
 	"net/http"
 	"os"
@@ -95,6 +96,17 @@ func TestSimilarityReferenceScope(t *testing.T) {
 		t.Fatal("new world inherited reference")
 	}
 	compare("front").finish(Result{OutputPath: p})
+	f.observeSender("cameraB")
+	if compare("front").skipSave {
+		t.Fatal("auto-selected sender inherited previous image")
+	}
+	compare("front").finish(Result{OutputPath: p})
+	cfg.Image.MaxWidth++
+	f.ForBatch(cfg)
+	if compare("front").skipSave {
+		t.Fatal("resize settings did not reset reference")
+	}
+	compare("front").finish(Result{OutputPath: p})
 	if err := os.Rename(p, p+".old"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +122,59 @@ func TestSimilarityReferenceScope(t *testing.T) {
 	if f.ForBatch(cfg) != nil {
 		t.Fatal("duplicate view IDs shared a reference")
 	}
+}
+
+func TestSimilaritySlowChangesAndCaptions(t *testing.T) {
+	cfg := similarityConfig(t)
+	cfg.AutoCapture.Discord.Enabled = true
+	f := (&CaptureComparison{}).ForBatch(cfg)
+	img := image.NewRGBA(image.Rect(0, 0, 400, 200))
+	p := filepath.Join(t.TempDir(), "first.png")
+	writeTestPNG(t, p, 400, 200)
+	compare := func(caption string) captureDecision { return f.compare(cfg, "view:a", img, nil, caption) }
+	compare("a").finish(Result{OutputPath: p, URL: "mock"})
+	if d := compare("b"); d.skipPost || d.skipSave {
+		t.Fatal("changed caption was suppressed")
+	}
+	for n := 1; n <= 4; n++ {
+		draw.Draw(img, image.Rect(0, 0, 20*n, 20), image.White, image.Point{}, draw.Src)
+		d := compare("a")
+		if d.skipPost != (n < 4) || d.skipSave != (n < 4) {
+			t.Fatalf("step %d should be compared with the first successful output", n)
+		}
+	}
+	cfg.AutoCapture.Discord.IncludeImages = false
+	if d := compare("a"); d.skipPost || d.skipSave || f.last["view:a"] != nil {
+		t.Fatal("text-only notification participated in image suppression")
+	}
+}
+
+func TestSimilarityScheduledSpoutKeepsSmallPanelChanges(t *testing.T) {
+	cfg := similarityConfig(t)
+	l := testLayout()
+	l.Width, l.Height, l.Cuts[0].Position = 960, 540, .9
+	for i := range l.Panels {
+		l.Panels[i].Sender, l.Panels[i].View = l.Panels[i].View, ""
+	}
+	cfg.ScheduledCollage = &l
+	cfg.ScheduledSpout = &ScheduledSpoutConfig{Mode: ScheduledSpoutSenders}
+	img := image.NewRGBA(image.Rect(0, 0, l.Width, l.Height))
+	draw.Draw(img, img.Bounds(), image.Black, image.Point{}, draw.Src)
+	session := &CaptureComparison{}
+	run := func(shouldSkip bool) {
+		t.Helper()
+		r := session.ForBatch(cfg).ProcessCollage(cfg, img)
+		if r.Error != "" || r.SkippedSave != shouldSkip || (r.OutputPath != "") == shouldSkip || r.PhotoRetained {
+			t.Fatalf("unexpected composite output: skipped=%t err=%s", r.SkippedSave, r.Error)
+		}
+	}
+	run(false)
+	run(true)
+	draw.Draw(img, image.Rect(910, 200, 950, 280), image.White, image.Point{}, draw.Src)
+	run(false)
+	run(true)
+	l.Panels[0].Sender = "replacement"
+	run(false)
 }
 
 func TestSimilarityDiscordRetryAndSuppression(t *testing.T) {

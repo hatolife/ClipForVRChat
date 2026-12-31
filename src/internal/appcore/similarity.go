@@ -40,6 +40,7 @@ func (s *SimilarityConfig) normalize(captureMode string) {
 type CaptureComparison struct {
 	scope           [32]byte
 	world, instance string
+	sender          string
 	last            map[string]*captureReference
 }
 
@@ -47,6 +48,7 @@ type captureReference struct {
 	saved, posted collage.ImageSample
 	path          string
 	file          os.FileInfo
+	verified      *photoOriginal
 	caption       [32]byte
 }
 
@@ -75,10 +77,12 @@ func (s *CaptureComparison) ForBatch(cfg Config) *CaptureComparison {
 		}
 	}
 	data, err := json.Marshal([]any{
-		ac.Similarity, ac.Capture.Mode, ac.Capture.PreplacedLocalAnchorEnabled(), ac.Views,
+		ac.Similarity, ac.Capture.Mode, ac.Capture.PreplacedLocalAnchorEnabled(), ac.PlayerLocal.BasisSource, ac.Views,
 		cfg.ScheduledCollage, cfg.ScheduledSpout, ac.Stream.SpoutSenderName, ac.Stream.SpoutAutoSelect,
 		cfg.AutoPhoto.PhotoDirectory, ac.Output.Directory, ac.Output.ImageFormat, cfg.Automation.AutoCapture,
-		ac.Discord, cfg.Discord.WebhookURL, ac.Presence.WatchOutputLog,
+		ac.Output.WriteSidecarJSON, ac.Output.WriteEXIF, ac.Output.WriteUserListToEXIF, ac.Output.WriteUserIDsToEXIF,
+		cfg.Image.MaxWidth, cfg.Image.MaxHeight, cfg.Image.JPEGQuality, cfg.Image.Suffix,
+		ac.Discord, cfg.Discord.WebhookURL, ac.Presence,
 	})
 	if err != nil {
 		*s = CaptureComparison{}
@@ -99,10 +103,18 @@ func (s *CaptureComparison) ObserveWorld(world AutoCaptureVRChatMetadata) {
 	clear(s.last)
 }
 
+func (s *CaptureComparison) observeSender(sender string) {
+	if s.sender != sender {
+		s.sender = sender
+		clear(s.last)
+	}
+}
+
 type captureDecision struct {
 	ref                *captureReference
 	sample             collage.ImageSample
 	caption            [32]byte
+	verifySaved        bool
 	skipSave, skipPost bool
 }
 
@@ -123,7 +135,8 @@ func (s *CaptureComparison) compare(cfg Config, key string, img image.Image, pla
 		s.last[key] = ref
 	}
 	threshold := ac.Similarity.ThresholdPercent
-	d := captureDecision{ref: ref, sample: collage.Sample(img, plan, threshold == 0), caption: sha256.Sum256([]byte(caption))}
+	d := captureDecision{ref: ref, sample: collage.Sample(img, plan, threshold == 0), caption: sha256.Sum256([]byte(caption)),
+		verifySaved: plan == nil && ac.Similarity.RecyclePhotoOriginals && ac.Capture.Mode == "photo"}
 	upload := ac.Discord.Enabled && ac.Discord.IncludeImages
 	d.skipPost = upload && d.caption == ref.caption && d.sample.Similar(ref.posted, threshold)
 	// Preserve this shot if we still need to send it or the earlier local
@@ -159,8 +172,12 @@ func (d captureDecision) finish(result Result) Result {
 		d.ref.path = cleanAbsPath(result.OutputPath)
 		// Stat the open handle so Windows records the file ID now, even
 		// if a different file later appears at the original path.
-		d.ref.file = nil
-		if f, err := os.Open(d.ref.path); err == nil {
+		d.ref.file, d.ref.verified = nil, nil
+		if d.verifySaved {
+			if saved, ok := inspectOriginal(d.ref.path, nil); ok {
+				d.ref.file, d.ref.verified = saved.file, &saved
+			}
+		} else if f, err := os.Open(d.ref.path); err == nil {
 			d.ref.file, _ = f.Stat()
 			f.Close()
 		}

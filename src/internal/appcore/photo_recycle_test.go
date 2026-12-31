@@ -42,7 +42,7 @@ func syntheticPhotoName(at time.Time) string {
 func TestPhotoRecycleGuards(t *testing.T) {
 	for _, name := range []string{"unique", "already existed", "other name", "wrong dimensions",
 		"wrong format", "old", "outside", "output", "multiple", "late", "cancelled", "disabled",
-		"batch failure", "collage failure", "missing reference", "modified", "replaced", "unavailable"} {
+		"batch failure", "collage failure", "missing reference", "edited reference", "modified", "replaced", "unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			cfg := similarityConfig(t)
 			cfg.AutoCapture.Similarity.RecyclePhotoOriginals = true
@@ -111,24 +111,28 @@ func TestPhotoRecycleGuards(t *testing.T) {
 				if err := os.Rename(prior.OutputPath, prior.OutputPath+".moved"); err != nil {
 					t.Fatal(err)
 				}
-			case "modified", "replaced":
-				info, err := os.Stat(path)
+			case "modified", "replaced", "edited reference":
+				target := path
+				if name == "edited reference" {
+					target = prior.OutputPath
+				}
+				info, err := os.Stat(target)
 				if err != nil {
 					t.Fatal(err)
 				}
-				data, err := os.ReadFile(path)
+				data, err := os.ReadFile(target)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if name == "modified" {
+				if name != "replaced" {
 					data[len(data)-1] ^= 1
-				} else if err := os.Rename(path, path+".moved"); err != nil {
+				} else if err := os.Rename(target, target+".moved"); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, data, 0600); err != nil {
+				if err := os.WriteFile(target, data, 0600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+				if err := os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
 					t.Fatal(err)
 				}
 			}

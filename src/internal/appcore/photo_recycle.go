@@ -32,6 +32,7 @@ type photoOriginal struct {
 
 func (r AutoCaptureRunner) newPhotoRecycleBatch() *photoRecycleBatch {
 	ac := r.Config.AutoCapture
+	ac.Similarity.normalize(ac.Capture.Mode)
 	if r.Comparison == nil || !ac.Schedule.Enabled || ac.Capture.Mode != "photo" ||
 		ac.Similarity.Mode != SimilarityAll || !ac.Similarity.RecyclePhotoOriginals ||
 		r.Config.ScheduledSpout != nil || r.AllowPhotoRecycle == nil {
@@ -140,6 +141,11 @@ func inspectOriginal(path string, match []string) (photoOriginal, bool) {
 	return original, true
 }
 
+func (original photoOriginal) unchanged(path string) bool {
+	current, ok := inspectOriginal(path, nil)
+	return ok && sameFileVersion(original.file, current.file) && original.sum == current.sum
+}
+
 func (b *photoRecycleBatch) finish(ctx context.Context, r AutoCaptureRunner, results []Result, batchErr error) {
 	if b == nil {
 		return
@@ -169,15 +175,14 @@ func (b *photoRecycleBatch) finish(ctx context.Context, r AutoCaptureRunner, res
 			continue
 		}
 		ref := r.Comparison.last["view:"+result.ViewID]
-		if !ref.savedFileExists() || os.SameFile(ref.file, original.file) {
+		if !ref.savedFileExists() || ref.verified == nil || os.SameFile(ref.file, original.file) {
 			continue
 		}
 		verify := func() bool {
 			if ctx.Err() != nil || !b.contains(path) || !b.allowed() {
 				return false
 			}
-			current, ok := inspectOriginal(path, nil)
-			return ok && sameFileVersion(original.file, current.file) && original.sum == current.sum &&
+			return ref.verified.unchanged(ref.path) && original.unchanged(path) &&
 				ref.savedFileExists() && ctx.Err() == nil && b.allowed()
 		}
 		if err := b.recycle(path, verify); err != nil {

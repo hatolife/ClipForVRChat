@@ -1337,6 +1337,9 @@ func (r AutoCaptureRunner) waitCaptureDelay(ctx context.Context, view CameraView
 
 func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID string, shotID string, view CameraViewConfig, sidecarUsers []PresenceUser, discordUsers []PresenceUser, confidence string, world AutoCaptureVRChatMetadata, streamInfo SpoutCaptureResult) Result {
 	var decision captureDecision
+	if r.Comparison != nil {
+		r.Comparison.observeSender(streamInfo.SenderName)
+	}
 	if r.Comparison != nil && (r.Config.AutoCapture.Similarity.Mode == SimilarityAll || r.Config.AutoCapture.Discord.Enabled) {
 		img, _, err := DecodeImageFile(photoPath)
 		if err == nil {
