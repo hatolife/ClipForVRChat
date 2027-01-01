@@ -116,7 +116,9 @@ func (job markerExposure) canUseBackground(src, a, b *image.RGBA) bool {
 		return false
 	}
 	for _, d := range job.lenses {
-		if !d.plain(src, a, b, job.lenses) || a != nil && (d.visible(a) || d.visible(b)) {
+		// A visible tab above a hidden lens is usually just above the
+		// subject's head. Keep the outline intact with a full retake.
+		if d.topVisible(src) || !d.plain(src, a, b, job.lenses) || a != nil && (d.visible(a) || d.visible(b)) {
 			return false
 		}
 	}

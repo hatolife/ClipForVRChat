@@ -90,6 +90,48 @@ func (d dollyLens) visible(src *image.RGBA) bool {
 	return body >= n && rim*20 >= n && rim < 4*n && outside <= rim && glint >= max(1, n/220)
 }
 
+// Seen head-on, a partly hidden camera can have only its narrow
+// green tab above the subject. Its tip starts four lens radii above
+// the projected centre. Test its top, sides and colour falloff. Do not
+// infer a lens from the green of the subject itself.
+func (d dollyLens) topVisible(src *image.RGBA) bool {
+	r := d.radius
+	if r < 5 || r > src.Rect.Dy()/28 {
+		return false
+	}
+	x, y := d.x+src.Rect.Min.X, d.y+src.Rect.Min.Y
+	if !image.Rect(x-r, y-5*r, x+r+1, y+1).In(src.Rect) {
+		return false
+	}
+	green := func(x, y int) int {
+		c := src.RGBAAt(x, y)
+		return int(c.G) - int(c.R)
+	}
+	if green(x, y-5*r) >= 24 || green(x, y-r) >= 24 {
+		return false
+	}
+	// A projection can be about half a radius off vertically at
+	// higher zoom. Require a continuous narrow, bright centre.
+	run := 0
+	for j := y - 9*r/2; j <= y-2*r; j++ {
+		p := src.RGBAAt(x, j)
+		g, b := int(p.G)-int(p.R), int(p.B)-int(p.R)
+		if g >= 44 && 3*b >= g && 4*b <= 3*g &&
+			max(green(x-r*2/3, j), green(x+r*2/3, j)) <= g/2 {
+			if run == 0 && j > y-7*r/2 {
+				return false
+			}
+			run++
+			if run*4 >= 3*r {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
 // If a dark view was recovered, its camera position (and occasionally
 // sender) is different from that of the original shot. Keep the exact
 // successful route for the final check, without changing the saved setup.
@@ -141,6 +183,10 @@ func (r dollyRoute) markers(src *image.RGBA, id string, zoom float64, band image
 		}
 		for _, level := range []bool{true, false} {
 			d, ok := projectDollyLens(src.Rect.Size(), from, other, zoom, level)
+			if ok && d.topVisible(src) {
+				result = append(result, d)
+				break
+			}
 			if ok && (d.visible(src) || !band.Empty() && d.area().Overlaps(band)) {
 				result = append(result, d)
 				result = append(result, d.nearby(src)...)

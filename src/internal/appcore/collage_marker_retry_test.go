@@ -267,3 +267,51 @@ func TestDollyMarkerBehindInteriorBand(t *testing.T) {
 		t.Fatal("unrelated gradient away from the other cameras")
 	}
 }
+
+func TestDollyMarkerOccludedFrontCamera(t *testing.T) {
+	shot, plan, images, _ := markerScene(t)
+	size := image.Pt(960, 540)
+	lens, ok := projectDollyLens(size, shot.Views[1], shot.Views[0], 45, true)
+	if !ok || lens.radius != 5 {
+		t.Fatal(lens)
+	}
+	// The user is in front of a camera. Its top is just above their hat.
+	// A background patch would replace the hat as well as the camera.
+	frame := func(dx, center, half, height int, c color.RGBA) *image.RGBA {
+		src := stripeFrame(size.X, size.Y, color.RGBA{4, 3, 3, 255})
+		for y := lens.y - center; y < lens.y-center+height; y++ {
+			for x := lens.x + dx - half; x <= lens.x+dx+half; x++ {
+				src.SetRGBA(x, y, c)
+			}
+		}
+		return src
+	}
+	green := color.RGBA{3, 82, 49, 255}
+	for _, invalid := range []*image.RGBA{
+		frame(7, 20, 1, 7, green), frame(0, 15, 1, 8, green),
+		frame(0, 20, 5, 7, green), frame(0, 20, 1, 2, green),
+		frame(0, 40, 1, 39, green), frame(0, 20, 1, 7, color.RGBA{4, 180, 2, 255}),
+	} {
+		images[1] = invalid
+		if jobs := shot.markerExposures(plan, images); len(jobs) != 0 {
+			t.Fatal("unrelated detail triggered retake", jobs)
+		}
+	}
+	clean := frame(0, 0, 0, 0, green)
+	marked := frame(0, 20, 1, 7, green)
+	images[1] = marked
+	jobs := shot.markerExposures(plan, images)
+	if len(jobs) != 1 || len(jobs[0].lenses) != 1 || jobs[0].lenses[0] != lens {
+		t.Fatal("missed camera top", jobs)
+	}
+	job := jobs[0]
+	if job.canUseBackground(marked, nil, nil) || job.fromBackground(marked, clean, clean) != nil {
+		t.Fatal("would overwrite occluding subject")
+	}
+	if job.clean(plan, images, markerSamples(clean, marked, 200)) != nil {
+		t.Fatal("camera top remained in second read")
+	}
+	if job.clean(plan, images, markerSamples(clean, clean, 200)) != clean {
+		t.Fatal("missed clear shot")
+	}
+}

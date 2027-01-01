@@ -121,7 +121,7 @@ func (job markerExposure) clean(plan *collage.Plan, original []image.Image, samp
 			return nil
 		}
 		for _, d := range job.lenses {
-			if d.visible(frame) {
+			if d.visible(frame) || d.topVisible(frame) {
 				return nil
 			}
 		}
