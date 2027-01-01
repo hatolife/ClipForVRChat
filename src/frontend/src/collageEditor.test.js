@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRenderer, h, nextTick } from 'vue'
+import { createRenderer, h, nextTick, reactive } from 'vue'
 import { preset } from './collageModel.js'
 
 // Vueのマウント、監視、破棄を実行する。画面の描画とWails呼び出しはテスト内に閉じる。
@@ -8,6 +8,7 @@ const api = {}
 globalThis.window = new EventTarget()
 window.go = { main: { App: api } }
 const { MultiCameraScreen } = await import('./collageEditor.js')
+const { CaptureSchedule } = await import('./captureSchedule.js')
 const { workspace } = await import('./workspace.js')
 const renderer = createRenderer({
   createElement: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null
@@ -26,7 +27,7 @@ function fixture(t) {
   } }
   const app = {
     ...workspace.data(), ...workspace.methods,
-    state: { config: { autoCapture: { schedule: {}, discord: {} } } }, autoCaptureViews: [{ id: 'front', enabled: true, zoom: 45 }, { id: 'back', enabled: true, zoom: 60 }],
+    state: reactive({ config: { autoCapture: { schedule: {}, discord: {} } } }), autoCaptureViews: [{ id: 'front', enabled: true, zoom: 45 }, { id: 'back', enabled: true, zoom: 60 }],
     loadHistory: async () => [], commitConfig() {}, flushConfig: async () => true, showToast() {}
   }
   const calls = []
@@ -37,16 +38,25 @@ function fixture(t) {
   api.EndCollageLoop = async () => calls.push('end')
   let component
   const leave = () => { component?.unmount(); component = null }
-  const enter = async (request = null) => {
-    app.multiCameraRequest = request
-    component = renderer.createApp({ ...MultiCameraScreen, render: () => h('section') })
+  const mount = async view => {
+    component = renderer.createApp({ ...view, render: () => h('section') })
     component.provide('app', app)
     const screen = component.mount({})
     await nextTick()
     return screen
   }
+  const enter = async (request = null) => {
+    leave()
+    app.multiCameraRequest = request
+    return mount(MultiCameraScreen)
+  }
+  const automation = async (fromEditor = true) => {
+    leave()
+    app.scheduleFromEditor = fromEditor
+    return mount(CaptureSchedule)
+  }
   t.after(leave)
-  return { app, calls, enter, events, leave }
+  return { app, calls, enter, automation, events, leave }
 }
 
 test('初回は有効な構図を割り当て、撮影・設定保存なしで映像確認と単発撮影を選べる', async t => {
@@ -57,34 +67,36 @@ test('初回は有効な構図を割り当て、撮影・設定保存なしで�
   assert.equal(screen.activePreset, 'メイン＋2')
   assert.deepEqual(screen.layout.panels.map(p => p.view), ['front', 'back', 'side'])
   assert.ok(screen.temporary && screen.backupEnabled && screen.canInspect && screen.validSenders)
-  assert.equal(screen.timerProblem, '')
-  assert.equal(screen.timingExpanded, false)
+  assert.doesNotMatch(MultiCameraScreen.template, /撮影間隔（秒）|定期撮影を開始|aria-label="解像度"|従来/)
   assert.equal(screen.customCenters, false)
   assert.equal(screen.opening, false)
   assert.deepEqual(calls, [])
 })
 
 test('初回の設定を閉じても、撮影タイミングと単発・定期それぞれの投稿先が分かる', async t => {
-  const { app, enter } = fixture(t)
+  const { app, automation, enter } = fixture(t)
   const config = app.state.config
   config.output = { saveLocal: true, uploadDiscord: true }
   config.discord = { webhookUrl: 'https://example.invalid/secret' }
   config.autoCapture.discord = { enabled: true, includeImages: true, webhookUrl: 'https://example.invalid/secret-two' }
   const screen = await enter()
   assert.match(screen.outputHint, /Discordに投稿（ふだんの投稿先）/)
-  assert.match(screen.timerHint, /Discordに投稿（自動撮影用）/)
-  assert.doesNotMatch(screen.timerHint + screen.outputHint, /secret/)
-  assert.equal(screen.firstShot, '開始時にも撮影。')
-  screen.timing.initialDelaySec = 15
-  assert.equal(screen.firstShot, '初回は15秒後。')
-  screen.timing.captureOnStart = false
-  assert.equal(screen.firstShot, '初回は315秒後。')
-  screen.mode = '順次撮影'
-  assert.match(screen.timerHint, /合成画像のみをDiscordに投稿（自動撮影用）/)
+  const timer = await automation()
+  assert.equal(timer.timerProblem, '')
+  assert.equal(timer.timingExpanded, false)
+  assert.match(timer.timerHint, /Discordに投稿（自動撮影用）/)
+  assert.doesNotMatch(timer.timerHint + screen.outputHint, /secret/)
+  assert.equal(timer.firstShot, '開始時にも撮影。')
+  timer.timing.initialDelaySec = 15
+  assert.equal(timer.firstShot, '初回は15秒後。')
+  timer.timing.captureOnStart = false
+  assert.equal(timer.firstShot, '初回は315秒後。')
+  timer.draft.mode = '順次撮影'
+  assert.match(timer.timerHint, /合成画像のみをDiscordに投稿（自動撮影用）/)
   config.autoCapture.discord.webhookUrl = ''
   config.discord.webhookUrl = ''
-  screen.layout.onlyComposite = false
-  assert.match(screen.timerHint, /Discordの投稿先が未設定/)
+  timer.draft.layout.onlyComposite = false
+  assert.match(timer.timerHint, /Discordの投稿先が未設定/)
 })
 
 test('有効な構図がない場合は無断で有効にせず、次の操作を表示する', async t => {
@@ -161,7 +173,7 @@ test('構図の編集中にタブを往復してもプレビューと操作履�
 })
 
 test('写真と定期撮影から指定した配置を優先し、以前の写真や構図を混ぜない', async t => {
-  const { app, enter, leave } = fixture(t)
+  const { app, automation, enter, leave } = fixture(t)
   const screen = await enter()
   await screen.editView(0)
   leave()
@@ -180,10 +192,12 @@ test('写真と定期撮影から指定した配置を優先し、以前の写�
   assert.ok(camera.layout.panels.every(p => !p.file))
   camera.panel.view = 'front'
   assert.equal(scheduled.panels[0].view, 'back')
-  await camera.schedule(true)
-  assert.equal(camera.error, '')
+  const timer = await automation()
+  await timer.apply()
+  assert.equal(timer.error, '')
   assert.equal(app.state.config.scheduledCollage.panels[0].view, 'front')
-  await camera.schedule(false)
+  timer.choose('camera')
+  await timer.apply()
   assert.equal(app.state.config.scheduledCollage, null)
 })
 
@@ -215,7 +229,7 @@ test('撮影中だけ画面切り替えを止め、タブを離れたら配信�
 })
 
 test('固定Dollyの間隔・配置・開始をまとめて確定し、撮影時の設定を編集から切り離す', async t => {
-  const { app, enter, leave } = fixture(t)
+  const { app, automation, enter, leave } = fixture(t)
   app.autoCaptureViews.push({ id: 'diagonal', enabled: true, coordinateSpace: 'player_local',
     pose: { position: { x: 2 }, rotation: { y: 45 } } })
   app.state.config.autoCapture.schedule = { enabled: false, captureIntervalSec: 180, maxBatches: 8 }
@@ -230,21 +244,23 @@ test('固定Dollyの間隔・配置・開始をまとめて確定し、撮影時
   screen.fast = true
   screen.nativeLocal = true
   screen.recoverDark = false
-  screen.timing = { captureIntervalSec: 10, captureOnStart: false, initialDelaySec: 5 }
+  const timer = await automation()
+  timer.timing = { captureIntervalSec: 10, captureOnStart: false, initialDelaySec: 5 }
   assert.equal(app.state.config.autoCapture.schedule.captureIntervalSec, 180)
-  await screen.schedule(true, true)
+  await timer.apply(true)
   const { autoCapture, scheduledCollage, scheduledSpout } = app.state.config
-  assert.equal(screen.error, '')
+  assert.equal(timer.error, '')
   assert.equal(saves, 1)
-  assert.deepEqual(autoCapture.schedule, { ...screen.timing, enabled: true, maxBatches: 8 })
+  assert.deepEqual(autoCapture.schedule, { ...timer.timing, enabled: true, maxBatches: 8 })
   assert.equal(scheduledSpout.mode, 'dolly')
   assert.ok(scheduledSpout.fast && scheduledSpout.nativeLocal && !scheduledSpout.skipBackup)
   assert.equal(scheduledSpout.opposite.pose.position.x, -2)
   assert.ok(scheduledCollage.onlyComposite && scheduledCollage.keepDollyPose)
   assert.ok(scheduledCollage.panels.every(p => !p.sender && !p.file))
-  screen.panel.target.x = 0.9
-  screen.timing.captureIntervalSec = 75
-  screen.use('4列')
+  timer.draft.layout.panels[0].target.x = 0.9
+  timer.timing.captureIntervalSec = 75
+  const next = await enter()
+  next.use('4列')
   assert.equal(scheduledCollage.panels[0].target.x, 0.3)
   assert.equal(scheduledCollage.panels.length, 2)
   assert.equal(autoCapture.schedule.captureIntervalSec, 10)
@@ -253,8 +269,8 @@ test('固定Dollyの間隔・配置・開始をまとめて確定し、撮影時
   assert.equal(scheduled.mode, 'Spout')
   assert.equal(scheduled.layout.panels.length, 2)
   assert.ok(scheduled.fast && scheduled.temporary && scheduled.nativeLocal && !scheduled.recoverDark)
-  assert.equal(scheduled.timing.captureIntervalSec, 10)
-  assert.equal(scheduled.timing.captureOnStart, false)
+  assert.equal(autoCapture.schedule.captureIntervalSec, 10)
+  assert.equal(autoCapture.schedule.captureOnStart, false)
   assert.equal(scheduled.opposite.pose.position.x, -2)
   assert.ok(!scheduled.autoOpen && !scheduled.autoPrepare)
 })
@@ -295,15 +311,16 @@ test('一覧にない送信元も指定名で映像確認でき、全枠の受�
 })
 
 test('送信元指定では配信名だけを保持し、停止時はタイマーの設定と配置を残す', async t => {
-  const { app, enter, leave } = fixture(t)
+  const { app, automation, enter, leave } = fixture(t)
   const screen = await enter()
   screen.use('2列')
   screen.temporary = false
   screen.manual = true
   screen.layout.panels.forEach((p, i) => { p.file = 'unused.png'; p.sender = 'Camera' + i })
-  await screen.schedule(true, true)
+  const timer = await automation()
+  await timer.apply(true)
   const config = app.state.config
-  assert.equal(screen.error, '')
+  assert.equal(timer.error, '')
   assert.deepEqual(config.scheduledSpout, { mode: 'senders' })
   assert.deepEqual(config.scheduledCollage.panels.map(p => p.sender), ['Camera0', 'Camera1'])
   assert.ok(config.scheduledCollage.panels.every(p => !p.view && !p.file))
@@ -315,46 +332,50 @@ test('送信元指定では配信名だけを保持し、停止時はタイマ�
   app.autoCaptureSettings = config.autoCapture
   app.logUserAction = () => {}
   reopened.panel.sender = ''
-  reopened.timing.captureIntervalSec = ''
-  await reopened.stopTimer()
+  const next = await automation()
+  next.timing.captureIntervalSec = ''
+  await next.stop()
   assert.equal(config.autoCapture.schedule.enabled, false)
   assert.equal(config.autoCapture.schedule.captureIntervalSec, 300)
   assert.equal(config.scheduledCollage.panels[0].sender, 'Camera0')
-  await reopened.schedule(false)
+  next.timing.captureIntervalSec = 300
+  next.choose('camera')
+  await next.apply()
   assert.equal(config.scheduledSpout, null)
   assert.equal(config.scheduledCollage, null)
 })
 
 test('不正な間隔・未指定の枠・非対応の割り当てでは開始せず、タブ移動で下書きを保持する', async t => {
-  const { app, enter, leave } = fixture(t)
-  const screen = await enter()
+  const { app, automation, enter, leave } = fixture(t)
+  await enter()
+  const screen = await automation()
   for (const seconds of ['', 9, 10.5, 86401]) {
     screen.timing.captureIntervalSec = seconds
-    await screen.schedule(true, true)
+    await screen.apply(true)
     assert.match(screen.error, /10〜86400/)
   }
   screen.timing.captureIntervalSec = 86400
   screen.timing.initialDelaySec = -1
-  await screen.schedule(true, true)
+  await screen.apply(true)
   assert.match(screen.error, /待ち時間/)
   screen.timing.initialDelaySec = 3
-  screen.panel.view = ''
+  screen.draft.layout.panels[0].view = ''
   await nextTick()
   assert.match(screen.timerProblem, /構図/)
-  await screen.schedule(true, true)
+  await screen.apply(true)
   assert.match(screen.error, /構図/)
-  screen.temporary = false
-  screen.manual = true
-  await screen.schedule(true, true)
+  screen.draft.temporary = false
+  screen.draft.manual = true
+  await screen.apply(true)
   assert.match(screen.error, /送信元/)
   assert.ok(!app.state.config.autoCapture.schedule.enabled)
   assert.equal(app.state.config.scheduledCollage, undefined)
   leave()
-  const returned = await enter()
+  const returned = await automation(false)
   assert.equal(returned.timing.captureIntervalSec, 86400)
   leave()
   app.state.config.autoCapture.schedule.captureIntervalSec = 60
-  assert.equal((await enter()).timing.captureIntervalSec, 60)
+  assert.equal((await automation(false)).timing.captureIntervalSec, 60)
 })
 
 test('投稿確認中に定期撮影の結果を受け取っても、取り消した設定を次回の比較に使わない', async t => {
@@ -383,10 +404,11 @@ test('投稿確認中に定期撮影の結果を受け取っても、取り消�
 })
 
 test('自動プレビューを設定済みでも定期撮影中はタブ再表示で撮影を追加しない', async t => {
-  const { app, enter, leave } = fixture(t)
+  const { app, automation, enter, leave } = fixture(t)
   const screen = await enter()
   screen.autoOpen = true
-  await screen.schedule(true, true)
+  const timer = await automation()
+  await timer.apply(true)
   assert.ok(app.state.config.autoCapture.schedule.enabled)
   leave()
   const resumed = await enter()
@@ -441,4 +463,151 @@ test('共通の出力上限を変えた後は復元、履歴、保存レイア�
   next.load({ target: { value: '横長' } })
   assert.equal(next.layout.width, 1280)
   assert.equal(next.layout.height, 720)
+})
+
+test('自動化では投稿先の変更を取り消すと配置もタイマーも元に戻る。撮影開始は同時に1回だけ', async t => {
+  const { app, enter, automation } = fixture(t)
+  const config = app.state.config
+  config.autoCapture.schedule = { enabled: false, captureIntervalSec: 180 }
+  config.autoCapture.discord = { enabled: true, includeImages: true }
+  config.discord = { webhookUrl: 'https://example.invalid/test' }
+  const screen = await enter()
+  screen.use('2列')
+  const targets = []
+  app.navigateTo = view => targets.push(view)
+  screen.openSchedule()
+  assert.deepEqual(targets, ['automation'])
+  assert.equal(app.scheduleFromEditor, true)
+  const timer = await automation(app.scheduleFromEditor)
+  assert.equal(timer.source, 'draft')
+  assert.equal(app.scheduleFromEditor, false)
+  timer.timing.captureIntervalSec = 15
+  app.rememberAppliedConfig()
+  let accepted = false, saves = 0
+  const saved = app.savedConfigJSON
+  app.commitConfig = () => { app.configDirty = true }
+  app.flushConfig = () => app.applyConfigChanges()
+  app.confirmPosting = async changes => {
+    assert.match(changes[0].detail, /固定Dolly/)
+    return accepted
+  }
+  api.ApplyConfig = async config => { saves++; return config }
+  t.after(() => { delete api.ApplyConfig })
+  await timer.apply(true)
+  assert.equal(app.savedConfigJSON, saved)
+  assert.equal(JSON.stringify(app.state.config), saved)
+  assert.equal(saves, 0)
+  assert.equal(app.multiCameraBusy, false)
+  assert.equal(timer.source, 'draft')
+  accepted = true
+  await Promise.all([timer.apply(true), timer.apply(true)])
+  assert.equal(saves, 1)
+  assert.equal(app.state.config.scheduledCollage.panels.length, 2)
+  assert.equal(app.state.config.autoCapture.schedule.captureIntervalSec, 15)
+  assert.equal(app.state.config.autoCapture.schedule.enabled, true)
+})
+
+test('適用中の配置と編集中の配置を区別し、上限の変更だけで構図を置き換えない', async t => {
+  const { app, enter, automation } = fixture(t)
+  const config = app.state.config
+  config.image = { maxWidth: 1920, maxHeight: 1080 }
+  const screen = await enter()
+  screen.use('2列')
+  await (await automation()).apply(true)
+  const next = await enter()
+  next.use('田の字')
+  const timer = await automation(false)
+  assert.equal(timer.source, 'applied')
+  assert.equal(timer.editor.layout.panels.length, 2)
+  timer.timing.captureIntervalSec = 90
+  await timer.apply()
+  assert.equal(config.autoCapture.schedule.enabled, true)
+  assert.equal(config.scheduledCollage.panels.length, 2)
+  timer.choose('draft')
+  assert.equal(timer.editor.layout.panels.length, 4)
+  const { AutomationPanel } = await import('./automationPanel.js')
+  AutomationPanel.methods.setValue.call({ config, commit() {} }, 'image.maxWidth', 1280)
+  assert.equal(config.scheduledCollage.panels.length, 2)
+  assert.equal(config.scheduledCollage.width, 1280)
+  assert.equal(config.scheduledCollage.height, 720)
+  await timer.apply()
+  assert.equal(config.scheduledCollage.panels.length, 4)
+  assert.equal(config.scheduledCollage.width, 1280)
+  assert.equal(config.scheduledCollage.height, 720)
+  assert.equal(config.autoCapture.schedule.enabled, true)
+  timer.choose('camera')
+  await timer.apply()
+  assert.equal(config.scheduledCollage, null)
+  assert.equal(config.scheduledSpout, null)
+  assert.equal(config.autoCapture.schedule.enabled, true)
+  assert.equal(config.autoCapture.schedule.captureIntervalSec, 90)
+})
+
+test('自動化から初めてマルチカメラを選べる。画像モードの素材は次の撮影に引き継がない', async t => {
+  const { app, enter, automation, calls } = fixture(t)
+  const timer = await automation(false)
+  assert.equal(timer.source, 'camera')
+  timer.choose('draft')
+  assert.equal(timer.timerProblem, '')
+  assert.ok(timer.editor.temporary)
+  assert.equal(timer.editor.layout.panels.length, 3)
+  assert.deepEqual(calls, [])
+  await enter({ mode: '画像', files: ['a.jpg', 'b.jpg'] })
+  const next = await automation(false)
+  next.choose('draft')
+  await next.apply()
+  assert.equal(app.state.config.scheduledCollage.panels.length, 3)
+  assert.ok(app.state.config.scheduledCollage.panels.every(p => !p.file))
+  assert.equal(Boolean(app.state.config.autoCapture.schedule.enabled), false)
+})
+
+test('編集途中の構図を適用せず、保存済み設定の復元と不正なレイアウトでの中止ができる', async t => {
+  const { app, enter, automation } = fixture(t)
+  const screen = await enter()
+  await screen.editView(0)
+  const timer = await automation()
+  await timer.apply(true)
+  assert.match(timer.error, /編集中/)
+  assert.equal(app.state.config.scheduledCollage, undefined)
+  const next = await enter()
+  next.closeView()
+  const test = await automation()
+  api.PreviewCollage = async () => { throw Error('境界線が枠を隠しています') }
+  await test.apply(true)
+  assert.match(test.error, /境界線/)
+  assert.equal(app.multiCameraBusy, false)
+  assert.equal(app.state.config.scheduledCollage, undefined)
+  assert.equal(Boolean(app.state.config.autoCapture.schedule.enabled), false)
+})
+
+test('自動化の一覧から開始しても上の選択を使い、入力が不正でも停止できる', async t => {
+  const { app, enter, automation } = fixture(t)
+  const { AutomationPanel } = await import('./automationPanel.js')
+  const screen = await enter()
+  screen.use('2列')
+  const timer = await automation()
+  const source = { id: 'autoCapture' }
+  const panel = { ...AutomationPanel.methods, app, config: app.state.config, $refs: { timer } }
+  assert.match(panel.detail(source), /上の「定期撮影」/)
+  let focused = false
+  timer.focusProblem = () => { focused = true }
+  timer.timing.captureIntervalSec = 2
+  const event = { currentTarget: { checked: true } }
+  panel.toggleSource(source, event)
+  assert.equal(event.currentTarget.checked, false)
+  assert.equal(focused, true)
+  assert.ok(!timer.running)
+  timer.timing.captureIntervalSec = 45
+  await panel.toggleSource(source, event)
+  assert.ok(timer.running)
+  assert.equal(panel.config.scheduledCollage.panels.length, 2)
+  assert.equal(panel.config.scheduledSpout.mode, 'dolly')
+  assert.equal(timer.schedule.captureIntervalSec, 45)
+  app.autoCaptureSettings = panel.config.autoCapture
+  app.logUserAction = () => {}
+  timer.timing.captureIntervalSec = 1
+  await panel.toggleSource(source, event)
+  assert.equal(event.currentTarget.checked, true)
+  assert.ok(!timer.running)
+  assert.equal(timer.schedule.captureIntervalSec, 45)
 })

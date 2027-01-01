@@ -1,3 +1,4 @@
+import { CaptureSchedule } from './captureSchedule.js'
 import { collageSize } from './collageModel.js'
 import { actionEnabled, actionLocked, automationActions, automationSources, setAction, setValueAt, sourceEnabled, valueAt, webhookFor } from './automationRules.js'
 import { intervalLabel } from './connectionAdvice.js'
@@ -6,6 +7,7 @@ import { intervalLabel } from './connectionAdvice.js'
 export const AutomationPanel = {
   name: 'AutomationPanel',
   inject: ['app'],
+  components: { CaptureSchedule },
   data() { return { actions: automationActions, sources: automationSources, shownWebhook: '' } },
   computed: {
     config() { return this.app.state.config },
@@ -27,6 +29,7 @@ export const AutomationPanel = {
     detail(source) {
       if (source.id === 'manual') return 'ドロップ、クリップボード'
       if (source.id === 'autoCapture') {
+        if (!this.app.isSettings && !this.enabled(source)) return '上の「定期撮影」の設定で開始'
         const interval = intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)
         return interval + '、' + this.app.captureTarget
       }
@@ -38,10 +41,15 @@ export const AutomationPanel = {
       if (!webhookFor(this.config, source.id)) return '投稿先が未設定'
       return source.id !== 'manual' && valueAt(this.config, source.webhookPath) ? '専用の投稿先' : 'ふだんの投稿先'
     },
-    toggleSource(source) {
+    toggleSource(source, event) {
+      // clickをキャンセルすると、保存後の描画より後にブラウザがチェックを元に戻す。
+      // 確認待ちや入力エラーの間も、反映済みの値だけをスイッチに表示する。
+      event.currentTarget.checked = this.enabled(source)
       if (source.id === 'autoCapture' && !this.app.isSettings) {
-        void this.app.toggleAutoCapture()
-        return
+        const timer = this.$refs.timer
+        if (timer.running) return timer.stop()
+        if (timer.timerProblem) return timer.focusProblem()
+        return timer.apply(true)
       }
       setValueAt(this.config, source.enabledPath, !this.enabled(source))
       this.commit()
@@ -75,18 +83,19 @@ export const AutomationPanel = {
   },
   template: `
     <div class="automation">
+      <capture-schedule v-if="!app.isSettings" ref="timer" />
       <header class="automation-head">
         <h2>届いた画像の扱い</h2>
-        <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '変更はすぐ保存。Discordへの投稿を増やすときだけ確認します。' }}</p>
+        <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '下の変更は自動保存されます。Discordへの投稿が増えるときは確認します。' }}</p>
       </header>
-      <div class="matrix-scroll">
+      <div class="matrix-scroll" :inert="app.multiCameraBusy">
         <table class="matrix" aria-label="画像の種類ごとの処理">
           <thead><tr><th scope="col">画像の種類</th><th v-for="action in actions" :key="action.id" scope="col">{{ action.label }}</th></tr></thead>
           <tbody>
             <tr v-for="source in sources" :key="source.id" :class="{ off: !enabled(source) }">
               <th scope="row">
                 <div>
-                  <label v-if="source.enabledPath" class="switch"><input type="checkbox" :checked="enabled(source)" :aria-label="source.label + 'を自動で扱う'" @click.prevent="toggleSource(source)" /><span></span></label>
+                  <label v-if="source.enabledPath" class="switch"><input type="checkbox" :checked="enabled(source)" :aria-label="source.label + 'を自動で扱う'" @change="toggleSource(source, $event)" /><span></span></label>
                   <i v-else class="switch-space"></i>
                   <span><strong>{{ source.label }}</strong><small>{{ detail(source) }}</small></span>
                 </div>
@@ -99,11 +108,11 @@ export const AutomationPanel = {
           </tbody>
         </table>
       </div>
-      <div class="automation-details">
+      <div class="automation-details" :inert="app.multiCameraBusy">
         <section>
           <h3><app-icon name="resize" />画像サイズと形式</h3>
           <div class="line"><span>大きさの上限</span><div class="size-pair"><input type="number" min="1" max="8192" aria-label="幅の上限" :value="config.image.maxWidth" @change="setNumber('image.maxWidth', $event.target.value, 1, 8192)" />×<input type="number" min="1" max="8192" aria-label="高さの上限" :value="config.image.maxHeight" @change="setNumber('image.maxHeight', $event.target.value, 1, 8192)" /></div></div>
-          <p class="subtle">マルチカメラの合成にも使います。縦横比はレイアウトで選べます。</p>
+          <p class="subtle">合成画像は縦横比を保って上限に合わせます。</p>
           <label class="line"><span>形式</span><select :value="config.image.outputFormat" @change="setValue('image.outputFormat', $event.target.value)"><option value="png">PNG（きれい）</option><option value="jpg">JPG（軽い）</option></select></label>
           <label v-if="config.image.outputFormat === 'jpg'" class="line"><span>JPGの画質</span><input type="number" min="1" max="100" :value="config.image.jpegQuality" @change="setNumber('image.jpegQuality', $event.target.value, 1, 100)" /></label>
           <label class="line"><span>名前の末尾</span><input :value="config.image.suffix" :disabled="!anySave" @change="setValue('image.suffix', $event.target.value)" /></label>

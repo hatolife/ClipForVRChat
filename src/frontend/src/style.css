@@ -465,6 +465,52 @@ button.chip.on, button.chip.on:hover:not(:disabled) { border-color: transparent;
 .automation-screen { overflow: auto; padding: var(--gutter); }
 .unsaved-change-list + .automation { margin-top: 12px; }
 .automation { container: automation / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 1400px; }
+/* 定期撮影は適用まで下書き。下の画像別の自動保存設定から分ける。 */
+.capture-schedule { display: grid; gap: 12px; min-width: 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.schedule-heading, .schedule-actions, .schedule-options, .schedule-initial, .schedule-layout, .schedule-interval, .schedule-initial label {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.schedule-heading, .schedule-options { gap: 12px; }
+.capture-schedule .capture-progress { flex: 1 1 auto; }
+.capture-schedule .capture-time { display: flex; align-items: baseline; gap: 6px; }
+.capture-schedule .capture-time strong { font-size: 20px; }
+.capture-schedule .capture-progress:not(.running) .capture-time strong { font-size: 14px; }
+.capture-schedule .capture-progress:not(.running) span { display: none; }
+.schedule-actions { margin-left: auto; }
+.capture-schedule fieldset { min-width: 0; margin: 0; padding: 0; border: 0; font-size: 13px; }
+.schedule-source { display: flex; align-items: center; flex: none; gap: 4px; padding: 3px; background: var(--sunken); border-radius: 8px; }
+.schedule-source button { color: var(--text-2); background: transparent; border-color: transparent; min-height: 28px; padding: 4px 12px; }
+.schedule-source button:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
+.schedule-source button[aria-pressed=true] { background: var(--raised); border-color: var(--line); color: var(--accent-text); font-weight: 600; }
+.schedule-layout { flex: 1 1 auto; min-width: 0; }
+.schedule-layout select { width: auto; }
+.schedule-layout span { overflow-wrap: anywhere; }
+.schedule-layout small { white-space: nowrap; }
+.schedule-interval { margin-left: auto; }
+.capture-schedule input[type=number] { width: 80px; padding: 4px 6px; }
+.capture-schedule .schedule-initial { gap: 8px 16px; padding: 8px 12px; background: var(--side); border-radius: 8px; }
+.schedule-hint { font-size: 12px; line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; }
+.schedule-hint.failed { color: var(--danger); }
+.schedule-plus, .collage small.schedule-plus { color: var(--text-2); padding: 2px 6px; background: var(--sunken); border-radius: 4px; font-weight: 600; }
+.schedule-hint .schedule-plus { margin-right: 4px; }
+@container automation (max-width: 780px) {
+  .schedule-interval { margin-left: 0; }
+  .schedule-options, .schedule-heading { gap: 8px 12px; }
+  .schedule-options:has(select) .schedule-layout { flex-basis: calc(100% - 230px); }
+}
+@container automation (max-width: 650px) {
+  .schedule-layout { flex: 1 0 calc(100% - 214px); }
+  .schedule-heading .schedule-actions { flex: 1 0 100%; margin: 0; }
+  .schedule-heading .capture-time { flex-wrap: wrap; gap: 4px; }
+}
+@container automation (max-width: 450px) {
+  .schedule-options .schedule-layout { flex: 1 0 100%; }
+  .schedule-actions button, .schedule-options button { padding-inline: 8px; }
+  .schedule-actions { gap: 6px; }
+  .schedule-heading small { order: 1; }
+  .schedule-heading .schedule-actions { order: 2; }
+}
+
 .automation-head { display: grid; gap: 4px; }
 .automation-head p { font-size: 13px; }
 .matrix-scroll, .automation-details section { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
