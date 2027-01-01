@@ -125,6 +125,7 @@ type AutoCaptureRunner struct {
 	OnCameraReleased        func()
 	OnSpoutFrame            func()
 	OnUnchangedViews        func()
+	StreamRecovery          *StreamRecovery
 	RequireSession          bool
 	KeepStreaming           bool
 	CollageParkingPose      func() *CameraPoseConfig
@@ -206,10 +207,7 @@ func MoveUserCameraToView(ctx context.Context, cfg Config, viewID string) error 
 		sendOptionalFloat(client, "/usercamera/FocalDistance", view.FocalDistance) +
 		sendOptionalFloat(client, "/usercamera/Aperture", view.Aperture) +
 		sendOptionalBool(client, "/usercamera/LookAtMe", view.LookAtMe) +
-		sendOptionalBool(client, "/usercamera/ShowUIInCamera", view.ShowUIInCamera) +
-		sendOptionalBool(client, "/usercamera/LocalPlayer", view.LocalPlayer) +
-		sendOptionalBool(client, "/usercamera/RemotePlayer", view.RemotePlayer) +
-		sendOptionalBool(client, "/usercamera/Environment", view.Environment)
+		sendCameraMasks(client, view)
 	diagAutoCapture(logPath, "move camera complete: view_id=%q mode=%d optional_params=%d", viewID, cameraMode, sentOptions)
 	return nil
 }
@@ -666,10 +664,7 @@ func (r AutoCaptureRunner) applyIdleCameraState(client oscClient) error {
 		sendOptionalFloat(client, "/usercamera/FocalDistance", idle.View.FocalDistance) +
 		sendOptionalFloat(client, "/usercamera/Aperture", idle.View.Aperture) +
 		sendOptionalBool(client, "/usercamera/LookAtMe", idle.View.LookAtMe) +
-		sendOptionalBool(client, "/usercamera/ShowUIInCamera", idle.View.ShowUIInCamera) +
-		sendOptionalBool(client, "/usercamera/LocalPlayer", idle.View.LocalPlayer) +
-		sendOptionalBool(client, "/usercamera/RemotePlayer", idle.View.RemotePlayer) +
-		sendOptionalBool(client, "/usercamera/Environment", idle.View.Environment)
+		sendCameraMasks(client, idle.View)
 	diagAutoCapture(logPath, "idle camera apply complete: mode=%d optional_params=%d", cameraMode, sentOptions)
 	return nil
 }
@@ -1023,13 +1018,13 @@ func (r *AutoCaptureRunner) capturePhotoShot(ctx context.Context, client oscClie
 	return r.finalizeAutoCaptureImage(photoPath, batchID, shotID, view, sidecarUsers, discordUsers, confidence, world, SpoutCaptureResult{})
 }
 
-func (r *AutoCaptureRunner) applyCameraView(client oscClient, view CameraViewConfig) error {
+func (r *AutoCaptureRunner) resolveCameraView(view CameraViewConfig) (CameraPoseConfig, error) {
 	logPath := r.Config.DiagnosticLogPath
 	if view.CoordinateSpace == "player_local" && r.Config.AutoCapture.PlayerLocal.BasisSource == PlayerLocalBasisSourceAvatarOSC && r.RefreshPlayerLocalBasis != nil {
 		basis, updatedAt, err := r.RefreshPlayerLocalBasis()
 		if err != nil {
 			diagAutoCapture(logPath, "camera basis refresh error: view_id=%q view_name=%q err=%v", view.ID, view.Name, err)
-			return err
+			return CameraPoseConfig{}, err
 		}
 		r.Config.AutoCapture.PlayerLocal.BasisPose = basis
 		r.Config.AutoCapture.PlayerLocal.Calibrated = true
@@ -1039,12 +1034,22 @@ func (r *AutoCaptureRunner) applyCameraView(client oscClient, view CameraViewCon
 	pose, err := ResolveCameraViewPose(r.Config.AutoCapture, view)
 	if err != nil {
 		diagAutoCapture(logPath, "camera pose resolve error: view_id=%q view_name=%q coordinate_space=%q basis_source=%q manual_calibrated=%t err=%v", view.ID, view.Name, view.CoordinateSpace, r.Config.AutoCapture.PlayerLocal.BasisSource, r.Config.AutoCapture.PlayerLocal.Calibrated, err)
-		return err
+		return CameraPoseConfig{}, err
 	}
 	if view.CoordinateSpace == "player_local" {
 		diagAutoCapture(logPath, "camera pose resolved: view_id=%q view_name=%q coordinate_space=%q basis_source=%q basis_pose=%+v local_pose=%+v resolved_pose=%+v", view.ID, view.Name, view.CoordinateSpace, r.Config.AutoCapture.PlayerLocal.BasisSource, r.Config.AutoCapture.PlayerLocal.BasisPose, view.Pose, pose)
 	} else {
 		diagAutoCapture(logPath, "camera pose resolved: view_id=%q view_name=%q coordinate_space=%q world_pose=%+v", view.ID, view.Name, view.CoordinateSpace, pose)
+	}
+
+	return pose, nil
+}
+
+func (r *AutoCaptureRunner) applyCameraView(client oscClient, view CameraViewConfig) error {
+	logPath := r.Config.DiagnosticLogPath
+	pose, err := r.resolveCameraView(view)
+	if err != nil {
+		return err
 	}
 	if !r.keepCameraFlying {
 		if err := r.sendUserCameraFlying(client, view.ID, true, "before_pose"); err != nil {
@@ -1094,6 +1099,13 @@ func (r AutoCaptureRunner) sendUserCameraLock(client oscClient, viewID string, v
 	return nil
 }
 
+func sendCameraMasks(client oscClient, view CameraViewConfig) int {
+	return sendOptionalBool(client, "/usercamera/ShowUIInCamera", view.ShowUIInCamera) +
+		sendOptionalBool(client, "/usercamera/LocalPlayer", view.LocalPlayer) +
+		sendOptionalBool(client, "/usercamera/RemotePlayer", view.RemotePlayer) +
+		sendOptionalBool(client, "/usercamera/Environment", view.Environment)
+}
+
 func (r *AutoCaptureRunner) applyCameraViewAndOptions(client oscClient, view CameraViewConfig) error {
 	logPath := r.Config.DiagnosticLogPath
 	if r.Config.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
@@ -1108,10 +1120,7 @@ func (r *AutoCaptureRunner) applyCameraViewAndOptions(client oscClient, view Cam
 		sendOptionalFloat(client, "/usercamera/FocalDistance", view.FocalDistance) +
 		sendOptionalFloat(client, "/usercamera/Aperture", view.Aperture) +
 		sendOptionalBool(client, "/usercamera/LookAtMe", view.LookAtMe) +
-		sendOptionalBool(client, "/usercamera/ShowUIInCamera", view.ShowUIInCamera) +
-		sendOptionalBool(client, "/usercamera/LocalPlayer", view.LocalPlayer) +
-		sendOptionalBool(client, "/usercamera/RemotePlayer", view.RemotePlayer) +
-		sendOptionalBool(client, "/usercamera/Environment", view.Environment)
+		sendCameraMasks(client, view)
 	if err := r.applyAutoLevelRollBeforeShot(client, view.ID); err != nil {
 		return err
 	}

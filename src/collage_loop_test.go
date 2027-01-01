@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/vrclink"
 )
 
 func TestCollageLoop(t *testing.T) {
@@ -46,5 +47,45 @@ func TestCollageLoop(t *testing.T) {
 	conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 	if _, _, err := conn.ReadFromUDP(buf[:]); err == nil {
 		t.Fatal("unexpected restart")
+	}
+}
+
+func TestStreamExportDoesNotTakeOverDolly(t *testing.T) {
+	a := App{}
+	assertBusy := func() {
+		t.Helper()
+		if ch, release := a.listenStreamExport(); ch != nil || release != nil {
+			t.Fatal("stole active export or playback")
+		}
+	}
+	a.dollyLoop.started = time.Now()
+	assertBusy()
+	a.dollyLoop = collageLoop{}
+	a.dollyPath = "active"
+	assertBusy()
+	a.dollyPath = ""
+	ch, release := a.listenStreamExport()
+	if ch == nil || release == nil {
+		t.Fatal("missing receiver")
+	}
+	assertBusy()
+	if !a.observeDolly(vrclink.DollyEvent{ExportPath: "local"}) {
+		t.Fatal("missed export")
+	}
+	if got := <-ch; got != "local" {
+		t.Fatal(got)
+	}
+	release()
+	next, done := a.listenStreamExport()
+	if next == nil {
+		t.Fatal("still owns channel")
+	}
+	release()
+	if !a.observeDolly(vrclink.DollyEvent{ExportPath: "second"}) {
+		t.Fatal("previous release cleared a later listener")
+	}
+	done()
+	if a.observeDolly(vrclink.DollyEvent{ExportPath: "late"}) {
+		t.Fatal("late response accepted")
 	}
 }

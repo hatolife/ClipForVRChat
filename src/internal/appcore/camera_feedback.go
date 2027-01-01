@@ -14,6 +14,8 @@ type CameraFeedback struct {
 	Sequence func() uint64
 	// Only a confirmed stop of this shot allows an additional temporary route.
 	DollyStoppedSince func(time.Time) bool
+	// VRChat can echo the stop command before the camera actually stops.
+	DollyStopConfirmedSince func(time.Time) bool
 }
 
 type cameraMove struct {

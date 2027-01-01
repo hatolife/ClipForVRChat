@@ -183,6 +183,11 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || a.collageParked.Load(),
 		CollageParkingPose:      a.collageParkingForBatch(cfg),
 		Feedback:                a.link.CameraFeedback(cfg),
+		StreamRecovery: &appcore.StreamRecovery{
+			Idle:    func(ctx context.Context) bool { return a.link.StreamDollyIdle(ctx, cfg) },
+			Listen:  a.listenStreamExport,
+			Archive: &a.streamParks,
+		},
 	}
 }
 
@@ -220,11 +225,11 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, compa
 	cfg.DiagnosticLogPath = logPath
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
 	var results []appcore.Result
-	var unchanged bool
+	var stream streamViewStatus
 	if cfg.ScheduledSpout != nil {
 		results, err = a.runScheduledSpout(ctx, cfg, release, comparison)
 	} else {
-		results, unchanged, err = a.runScheduledViews(ctx, cfg, release, comparison)
+		results, stream, err = a.runScheduledViews(ctx, cfg, release, comparison)
 	}
 	release()
 	a.mu.Lock()
@@ -250,13 +255,16 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, compa
 		}
 	}
 	if ctx.Err() == nil {
-		a.unchangedViews = unchanged && errorCount == 0
+		a.unchangedViews = stream.unchanged && errorCount == 0
 	}
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch complete: results=%d errors=%d", len(results), errorCount)
 	visible := autoCaptureVisibleResults(results)
 	a.autoCaptureLastNotice = similarCaptureNotice(results)
 	if a.autoCaptureLastNotice != "" {
 		appcore.AppendDiagnosticLog(logPath, "auto-capture similarity: %s", a.autoCaptureLastNotice)
+	}
+	if stream.recovered && errorCount == 0 {
+		a.autoCaptureLastNotice = "カメラが移動しなかったため、Dolly（VRC+）で撮り直しました。" + a.autoCaptureLastNotice
 	}
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
@@ -314,10 +322,14 @@ func similarCaptureNotice(results []appcore.Result) string {
 	return message
 }
 
-func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func(), comparison *appcore.CaptureComparison) ([]appcore.Result, bool, error) {
+type streamViewStatus struct {
+	unchanged, recovered bool
+}
+
+func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func(), comparison *appcore.CaptureComparison) ([]appcore.Result, streamViewStatus, error) {
 	cfg, err := a.link.PrepareCapture(cfg)
 	if err != nil {
-		return nil, false, err
+		return nil, streamViewStatus{}, err
 	}
 	runner := a.captureRunner(cfg, release)
 	runner.Comparison = comparison
@@ -328,15 +340,16 @@ func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release
 			live.AutoCapture.Similarity == cfg.AutoCapture.Similarity &&
 			live.AutoPhoto.PhotoDirectory == cfg.AutoPhoto.PhotoDirectory && live.ScheduledSpout == nil
 	}
-	var unchanged bool
-	runner.OnUnchangedViews = func() { unchanged = true }
+	var stream streamViewStatus
+	runner.OnUnchangedViews = func() { stream.unchanged = true }
+	runner.StreamRecovery.OnRecovered = func() { stream.recovered = true }
 	runner.Handler = func(event appcore.AutoCaptureEvent) { a.emit("auto-capture:result", event) }
 	if a.photoSuppression.Begin(cfg) {
 		defer a.photoSuppression.End()
 		runner.ReserveSourcePath = a.photoSuppression.Reserve
 	}
 	results, err := appcore.RunCollageBatch(ctx, runner, appcore.AutoCaptureRunner.RunOnce)
-	return results, unchanged, err
+	return results, stream, err
 }
 
 // finishAutoCaptureResultsLocked は自動撮影の結果へ場所と同席者を補い、必要なら最後のURLをコピーする。

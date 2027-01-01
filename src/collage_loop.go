@@ -78,3 +78,22 @@ func (a *App) observeDolly(e vrclink.DollyEvent) bool {
 	}
 	return false
 }
+
+// The normal camera never interrupts an active loop or takes another
+// request's export channel. The camera is reserved by the calling batch.
+func (a *App) listenStreamExport() (<-chan string, func()) {
+	a.dollyMu.Lock()
+	defer a.dollyMu.Unlock()
+	if a.dollyExports != nil || a.dollyPath != "" || !a.dollyLoop.started.IsZero() {
+		return nil, nil
+	}
+	exports := make(chan string, 1)
+	a.dollyExports = exports
+	return exports, func() {
+		a.dollyMu.Lock()
+		defer a.dollyMu.Unlock()
+		if a.dollyExports == exports {
+			a.dollyExports = nil
+		}
+	}
+}

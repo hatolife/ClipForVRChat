@@ -105,7 +105,9 @@ func TestDollyAcceptsOnlyLocalPlaybackAndExportReplies(t *testing.T) {
 	if handle(play, true) || !handle(export, true) || len(events) != 2 || !events[0].Playing || events[1].ExportPath != "backup.json" {
 		t.Fatal(events)
 	}
-	stopped := l.CameraFeedback(appcore.DefaultConfig()).DollyStoppedSince
+	feedback := l.CameraFeedback(appcore.DefaultConfig())
+	stopped := feedback.DollyStoppedSince
+	confirmed := feedback.DollyStopConfirmedSince
 	stop := packet("/dolly/Play", ",F", "")
 	handle(stop, false)
 	if stopped(now) {
@@ -116,8 +118,15 @@ func TestDollyAcceptsOnlyLocalPlaybackAndExportReplies(t *testing.T) {
 	if !stopped(now) || stopped(now.Add(time.Millisecond)) {
 		t.Fatal("stop must be current and independent of an export reply")
 	}
+	if confirmed(now) {
+		t.Fatal("counted the immediate echo as the final stop")
+	}
+	handle(stop, true)
+	if !confirmed(now) || confirmed(now.Add(time.Millisecond)) {
+		t.Fatal("missing second stop reply")
+	}
 	handle(play, true)
-	if stopped(now) {
+	if stopped(now) || confirmed(now) {
 		t.Fatal("a later play must invalidate the stop")
 	}
 

@@ -38,15 +38,17 @@ func (r *AutoCaptureRunner) applyCameraViewAndOptionsForShot(client oscClient, b
 }
 
 type pendingSpoutSessionShot struct {
-	shotID       string
-	view         CameraViewConfig
-	name         string
-	outputPath   string
-	capturePath  string
-	sessionIndex int
-	streamInfo   SpoutCaptureResult
-	outputConfig AutoCaptureConfig
-	captureErr   error
+	shotID        string
+	view          CameraViewConfig
+	name          string
+	outputPath    string
+	capturePath   string
+	sessionIndex  int
+	primarySender bool
+	sameAsFirst   bool
+	streamInfo    SpoutCaptureResult
+	outputConfig  AutoCaptureConfig
+	captureErr    error
 }
 
 func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, client oscClient, batchID string, views []CameraViewConfig, sidecarUsers []PresenceUser, discordUsers []PresenceUser, confidence string, world AutoCaptureVRChatMetadata) (results []Result, err error) {
@@ -225,6 +227,8 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 			r.OnSpoutFrame()
 		}
 		item.sessionIndex = response.Index
+		item.primarySender = strings.EqualFold(response.SenderName, "VRCSender1")
+		item.sameAsFirst = response.SameAsFirst
 		item.captureErr = captureErr
 		pending = append(pending, item)
 		diagAutoCapture(logPath, "spout session capture end: batch_id=%q shot_id=%q view_id=%q session_index=%d ok=%t pose_ms=%d configured_settle_ms=%d configured_capture_delay_ms=%d wait_ms=%d frame_wait_ms=%d total_ms=%d err=%v", batchID, shotID, view.ID, response.Index, response.OK, poseElapsed.Milliseconds(), settle.Milliseconds(), view.CaptureDelayMS, waitElapsed.Milliseconds(), captureElapsed.Milliseconds(), time.Since(shotStarted).Milliseconds(), captureErr)
@@ -236,9 +240,26 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 	// Sample the last position before restoration or another job can move
 	// the camera. Compare images during the existing output validation.
 	var comparison *streamViewComparison
-	if r.OnUnchangedViews != nil && session != nil && separated && r.Feedback.Pose != nil && !cfg.Capture.PreplacedLocalAnchorEnabled() {
+	if session != nil && separated && r.Feedback.Pose != nil && !cfg.Capture.PreplacedLocalAnchorEnabled() {
 		if _, observed := r.Feedback.positionAfter(firstMove); !observed {
-			comparison = &streamViewComparison{}
+			if r.repeatedStream(pending) {
+				diagAutoCapture(logPath, "stream recovery begin: views=%d position_feedback=false same_frames=true", len(pending))
+				r.KeepStreaming = true
+				session.Abort()
+				session, err = autoCaptureStartSpoutSession(ctx, cfg.Stream, sessionDir, logPath)
+				if err != nil {
+					return nil, err
+				}
+				if err = r.recaptureStream(ctx, client, sessionDir, session, pending); err != nil {
+					diagAutoCapture(logPath, "stream recovery failed: err=%v", err)
+					return nil, err
+				}
+				if r.StreamRecovery.OnRecovered != nil {
+					r.StreamRecovery.OnRecovered()
+				}
+			} else if r.OnUnchangedViews != nil {
+				comparison = &streamViewComparison{}
+			}
 		}
 	}
 	windowElapsed := time.Since(windowStarted)
