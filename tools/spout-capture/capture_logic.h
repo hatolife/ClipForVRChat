@@ -75,6 +75,28 @@ struct CaptureFreshnessGate {
 	}
 };
 
+// Match the Go streamViewComparison on the unencoded session frames.
+// Return a hint only. A matching picture alone does not prove a failed move.
+inline bool same_view(const std::vector<unsigned char> &first, const std::vector<unsigned char> &next,
+                      unsigned int width, unsigned int height) {
+  constexpr size_t cols = 64, rows = 36, samples = cols * rows;
+  if (width < cols || height < rows || next.size() != first.size() ||
+      first.size() / 4 / height != width || first.size() % (4ULL * height) != 0) return false;
+  size_t diff = 0, changed = 0;
+  for (size_t row = 0; row < rows; ++row) {
+    const size_t y = (2 * row + 1) * height / (2 * rows);
+    for (size_t col = 0; col < cols; ++col) {
+      const size_t x = (2 * col + 1) * width / (2 * cols);
+      const size_t offset = 4 * (y * width + x);
+      int d = 0;
+      for (size_t c = offset; c < offset + 3; ++c) d += std::abs(first[c] - next[c]);
+      diff += d;
+      if (d > 3 * 12) ++changed;
+    }
+  }
+  return diff <= samples * 3 * 2 && changed * 100 <= samples * 3;
+}
+
 struct FrameStats {
   int samples = 0;
   double mean = 0.0;

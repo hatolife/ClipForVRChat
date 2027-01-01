@@ -59,6 +59,34 @@ void test_missing_vrchat_senders() {
   expect(requests == std::vector<std::string>{"offline", "named camera"}, "probe only missing external names");
 }
 
+void test_session_view_difference() {
+  constexpr unsigned w = 128, h = 72;
+  std::vector<unsigned char> first(w * h * 4, 255);
+  for (unsigned y = 0; y < h; ++y) {
+    for (unsigned x = 0; x < w; ++x) {
+      const auto offset = (y * w + x) * 4;
+      first[offset] = first[offset + 1] = first[offset + 2] = x;
+    }
+  }
+  auto next = first;
+  for (auto &v : next) if (v < 255) ++v;
+  expect(spout_capture::same_view(first, next, w, h), "tolerate renderer noise");
+  for (unsigned y = 0; y < h; ++y) {
+    for (unsigned x = 0; x < w; ++x) {
+      const auto offset = (y * w + x) * 4;
+      next[offset] = next[offset + 1] = next[offset + 2] = w - 1 - x;
+    }
+  }
+  expect(!spout_capture::same_view(first, next, w, h), "equal histograms do not imply a stationary camera");
+  next = first;
+  std::fill_n(next.begin(), next.size() / 16, 80);
+  expect(!spout_capture::same_view(first, next, w, h), "localized changes matter");
+  next.pop_back();
+  expect(!spout_capture::same_view(first, next, w, h), "incomplete frame");
+  expect(!spout_capture::same_view(first, first, 0, h), "empty width");
+  expect(!spout_capture::same_view(first, first, 32, w * h / 32), "too few columns");
+}
+
 void test_analyze_rgba_frame_tracks_transparency() {
   std::vector<unsigned char> rgba = {
       0, 0, 0, 0,
@@ -127,6 +155,7 @@ void test_classify_capture_frame_state() {
 } // namespace
 
 int main() {
+  test_session_view_difference();
   test_missing_vrchat_senders();
 	spout_capture::CaptureFreshnessGate transition;
 	expect(!transition.accept(0, false), "first unnumbered copy must be discarded");
