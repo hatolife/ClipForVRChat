@@ -222,20 +222,14 @@ func (s *CollageStream) Frame() (*image.RGBA, int64, error) {
 	return s.FrameWithPreview(nil)
 }
 func (s *CollageStream) FrameWithPreview(keep func([]image.Image)) (*image.RGBA, int64, error) {
-	return s.frame(keep, nil)
-}
-
-func (s *CollageStream) frame(keep func([]image.Image), check dollyCheck) (*image.RGBA, int64, error) {
 	images, first, last, err := s.readFrames()
 	if err != nil {
 		return nil, 0, err
 	}
-	if check != nil {
-		last, err = check(s.plan, images, last, 0, s)
-		if err != nil {
-			return nil, 0, err
-		}
-	}
+	return s.render(images, last-first, keep)
+}
+
+func (s *CollageStream) render(images []image.Image, span int64, keep func([]image.Image)) (*image.RGBA, int64, error) {
 	img, err := s.plan.Render(images)
 	if err == nil && keep != nil {
 		keep(images)
@@ -243,5 +237,5 @@ func (s *CollageStream) frame(keep func([]image.Image), check dollyCheck) (*imag
 	if err == nil && s.output != nil {
 		err = s.output.send(img)
 	}
-	return img, last - first, err
+	return img, span, err
 }

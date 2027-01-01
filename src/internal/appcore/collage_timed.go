@@ -271,6 +271,10 @@ func (p *DollyPair) retryReason(first, second []image.Image, lastFirst, firstSec
 // A fresh Spout frame can still show the same camera angle. Sample a grid
 // and tolerate localized motion and small rendering noise in static scenes.
 func sameDollyFrame(a, b image.Image) bool {
+	return dollyFrameWithin(a, b, 12, 2)
+}
+
+func dollyFrameWithin(a, b image.Image, channelDelta uint32, maxChangedPercent int) bool {
 	// A confirmed blackout is a status, never a frame for comparison or output.
 	if a == nil || b == nil {
 		return false
@@ -285,9 +289,9 @@ func sameDollyFrame(a, b image.Image) bool {
 			px, py := r.Min.X+(2*x+1)*r.Dx()/128, r.Min.Y+(2*y+1)*r.Dy()/72
 			ar, ag, ab, _ := a.At(px, py).RGBA()
 			br, bg, bb, _ := b.At(px, py).RGBA()
-			if max(ar, br)-min(ar, br) > 12*257 || max(ag, bg)-min(ag, bg) > 12*257 || max(ab, bb)-min(ab, bb) > 12*257 {
+			if max(ar, br)-min(ar, br) > channelDelta*257 || max(ag, bg)-min(ag, bg) > channelDelta*257 || max(ab, bb)-min(ab, bb) > channelDelta*257 {
 				changed++
-				if changed*100 > 64*36*2 {
+				if changed*100 > 64*36*maxChangedPercent {
 					return false
 				}
 			}

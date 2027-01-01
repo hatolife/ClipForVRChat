@@ -337,8 +337,8 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		return shot.waitMain(ctx, p.First[0], shot.FirstPlayedAt, cfg.DiagnosticLogPath)
 	}
 	if !l.KeepDollyPose {
-		warm := fast && len(p.Second) != 0
-		if warm && !p.SeparateInputs {
+		warm := fast && (shot.Temporary || len(p.Second) != 0)
+		if warm && len(p.Second) != 0 && !p.SeparateInputs {
 			p.spare = &dollySpare{layout: l, fallback: shot.samplePanels(ctx, cfg, l, false, nil)}
 			defer p.spare.close()
 		}
@@ -357,7 +357,24 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		if err = p.waitFirst(); err != nil {
 			return nil, 0, err
 		}
-		return stream.frame(keep, p.check)
+		images, first, last, err := stream.readFrames()
+		if err != nil {
+			return nil, 0, err
+		}
+		if p.check != nil {
+			originalEnd := last
+			last, err = p.check(plan, images, last, 0, stream)
+			if err != nil {
+				return nil, 0, err
+			}
+			if fast && shot.Temporary && last > originalEnd && ctx.Err() == nil {
+				first, last = shot.alignCorrected(stream, plan, images, first, last, cfg.DiagnosticLogPath)
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		return stream.render(images, last-first, keep)
 	}
 	secondPath := shot.SecondPath
 	switchSecond := func(quick bool) error {

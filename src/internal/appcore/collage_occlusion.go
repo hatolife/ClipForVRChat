@@ -76,6 +76,34 @@ func clearPanel(light collage.PanelLight) bool {
 	return light.Samples >= 128 && light.Mean >= dollyClearMean && light.Mean < 245 && light.StdDev >= 5 && light.DarkRatio < .8
 }
 
+// A single-pass correction can leave the original frames seconds behind.
+// Only refresh the whole layout when the active path still contains every
+// recovered view. Never discard a retained original or mix partial reads.
+func (shot *DollyShot) alignCorrected(active passInput, plan *collage.Plan, images []image.Image, first, last int64, log string) (int64, int64) {
+	if len(shot.retained) != 0 || last-first <= 100 || len(shot.Plan.Second) != 0 || len(shot.adjusted)+len(shot.refreshed) == 0 {
+		return first, last
+	}
+	for _, i := range shot.adjusted {
+		if shot.Plan.ids[i] != shot.Plan.ids[shot.adjusted[0]] {
+			return first, last
+		}
+	}
+	fresh, start, end, err := active.readFrames()
+	if err != nil || len(fresh) != len(images) || start <= last || end < start || end-start >= last-first {
+		return first, last
+	}
+	for i, img := range fresh {
+		// Reacquiring an unchanged view can still show motion in part of
+		// the scene. Reject large changes or unconfirmed dark frames.
+		if !clearPanel(plan.PanelLight(i, img)) || !dollyFrameWithin(images[i], img, 24, 20) {
+			return first, last
+		}
+	}
+	AppendDiagnosticLog(log, "collage dark: aligned_ms=%d previous_ms=%d", end-start, last-first)
+	copy(images, fresh)
+	return start, end
+}
+
 // A retry reads only the affected numbered senders. It never borrows a
 // frame from the preview cache, another panel, or the previous pass.
 type dollySamples struct {
@@ -208,24 +236,28 @@ func checkFastTrial(original []image.Image, log string, read, reconnect sampleDo
 }
 
 type dollyReshoot struct {
-	shot   *DollyShot
-	plan   *collage.Plan
-	images []image.Image
-	end    int64
-	pass   int
-	log    string
-	read   sampleDolly
-	black  map[string]bool
-	spare  *dollySpare
+	shot      *DollyShot
+	plan      *collage.Plan
+	images    []image.Image
+	end       int64
+	pass      int
+	log       string
+	read      sampleDolly
+	black     map[string]bool
+	nearBlack map[string]bool
+	closer    map[string]CameraVector3Config
+	spare     *dollySpare
 }
 
 func (r *dollyReshoot) candidates() (check, move []int) {
 	p := r.shot.Plan
 	eligible := map[string]bool{}
 	r.black = make(map[string]bool, len(r.shot.Views))
+	r.nearBlack = make(map[string]bool, len(r.shot.Views))
 	for _, v := range r.shot.Views {
 		eligible[v.ID] = v.Exposure == nil || *v.Exposure >= 0
 		r.black[v.ID] = true
+		r.nearBlack[v.ID] = true
 	}
 	// Ignore unused slots on the first pass. When a view fills several
 	// panels, require every crop to be dark before replacing any of them.
@@ -236,6 +268,9 @@ func (r *dollyReshoot) candidates() (check, move []int) {
 			continue
 		}
 		lights[i] = r.plan.PanelLight(i, src)
+		if !nearlyBlackPanel(lights[i]) {
+			r.nearBlack[p.ids[i]] = false
+		}
 		if !blackCrop(src, lights[i]) {
 			r.black[p.ids[i]] = false
 		}
@@ -274,10 +309,59 @@ func (r *dollyReshoot) candidates() (check, move []int) {
 	return check, move
 }
 
+// Reserve an extra attempt for a persistently featureless, near-black crop.
+// Unlike a missing frame, it always has original pixels to fall back to.
+func nearlyBlackPanel(l collage.PanelLight) bool {
+	return l.Samples >= 1024 && l.Mean < 3 && l.DarkRatio >= .99 && l.StdDev < 2
+}
+
+// If the first correction still looks into a wall, move along the original
+// optical axis. Keep the framing direction, stay on this side of the head
+// and never extrapolate from an old head position or a local-space origin.
+func closerDollyPosition(v CameraViewConfig, head CameraVector3Config) (CameraVector3Config, bool) {
+	pos := v.Pose.Position
+	if v.CoordinateSpace != "world" || v.LookAtMe != nil && !*v.LookAtMe {
+		return pos, false
+	}
+	yaw, pitch := v.Pose.Rotation.Y*math.Pi/180, v.Pose.Rotation.X*math.Pi/180
+	dx, dy, dz := math.Sin(yaw)*math.Cos(pitch), -math.Sin(pitch), math.Cos(yaw)*math.Cos(pitch)
+	along := (head.X-pos.X)*dx + (head.Y-pos.Y)*dy + (head.Z-pos.Z)*dz
+	if !isFiniteFloat64(along) || along < 1 || along < .95*cameraDistance(pos, head) {
+		return pos, false
+	}
+	step := min(1.1, .65*along, along-.5)
+	pos.X += step * dx
+	pos.Y += step * dy
+	pos.Z += step * dz
+	return pos, true
+}
+
+func (r *dollyReshoot) planCloser(dark, vertical map[string]bool) {
+	if r.shot.Camera.Head == nil {
+		return
+	}
+	var head CameraPoseConfig
+	for _, v := range r.shot.Views {
+		if vertical[v.ID] || !dark[v.ID] || !r.nearBlack[v.ID] {
+			continue
+		}
+		if r.closer == nil {
+			var ok bool
+			if head, ok = r.shot.Camera.Head(); !ok {
+				return
+			}
+			r.closer = make(map[string]CameraVector3Config)
+		}
+		if pos, ok := closerDollyPosition(v, head.Position); ok {
+			r.closer[v.ID] = pos
+		}
+	}
+}
+
 // Confirm two clear readings, reject stale pixels from the other pass and
 // replace repeated panels as a group. A failed optional retry keeps the
 // original image. Header-only reports must still fail before render.
-func (r *dollyReshoot) retry(path string, indices []int, vertical map[string]bool) (pending []int) {
+func (r *dollyReshoot) retry(path string, indices []int, vertical map[string]bool, firstMove bool) (pending []int) {
 	if len(indices) == 0 {
 		return nil
 	}
@@ -299,6 +383,9 @@ func (r *dollyReshoot) retry(path string, indices []int, vertical map[string]boo
 		la, lb := r.plan.PanelLight(i, a), r.plan.PanelLight(i, b)
 		clear[id] = clear[id] && clearPanel(la) && clearPanel(lb)
 		dark[id] = dark[id] && obstructed(a, la) && obstructed(b, lb)
+		if r.nearBlack[id] && (!nearlyBlackPanel(la) || !nearlyBlackPanel(lb)) {
+			r.nearBlack[id] = false
+		}
 		if !moved {
 			r.black[id] = r.black[id] && blackCrop(a, la) && blackCrop(b, lb)
 		}
@@ -309,8 +396,12 @@ func (r *dollyReshoot) retry(path string, indices []int, vertical map[string]boo
 		}
 		AppendDiagnosticLog(r.log, "collage dark check: panel=%d moved=%t mean=%.2f/%.2f stddev=%.2f/%.2f dark=%.3f/%.3f clear=%t vertical=%t", i+1, moved, la.Mean, lb.Mean, la.StdDev, lb.StdDev, la.DarkRatio, lb.DarkRatio, clear[id], vertical[id])
 	}
+	if firstMove {
+		r.planCloser(dark, vertical)
+	}
 	for j, i := range indices {
 		id := p.ids[i]
+		_, closer := r.closer[id]
 		switch {
 		case clear[id]:
 			r.images[i] = s.second[j]
@@ -320,7 +411,7 @@ func (r *dollyReshoot) retry(path string, indices []int, vertical map[string]boo
 			} else {
 				r.shot.refreshed = append(r.shot.refreshed, i)
 			}
-		case !moved && dark[id], vertical[id]:
+		case !moved && dark[id], vertical[id], firstMove && closer:
 			pending = append(pending, i)
 		default:
 			r.shot.retained = append(r.shot.retained, i)
@@ -332,9 +423,10 @@ func (r *dollyReshoot) retry(path string, indices []int, vertical map[string]boo
 // Use the same coordinate space and optics as the stationary path. Looking
 // up from inside an object, advancing can still fill the frame with its
 // surface. If the helper reports black or all crops stay nearly black,
-// first try the same distance straight up. Only failed vertical trials
-// can request one more candidate.
-func (r *dollyReshoot) tryPosition(indices []int, preferVertical bool) []int {
+// first try the same distance straight up. Allow only one further trial:
+// the regular offset after a vertical move, or a closer view after an
+// offset that still yielded two near-black readings.
+func (r *dollyReshoot) tryPosition(indices []int, firstMove bool) []int {
 	if len(indices) == 0 {
 		return nil
 	}
@@ -345,7 +437,7 @@ func (r *dollyReshoot) tryPosition(indices []int, preferVertical bool) []int {
 	}
 	vertical := make(map[string]bool, len(indices))
 	for _, i := range indices {
-		vertical[p.ids[i]] = preferVertical && r.black[p.ids[i]]
+		vertical[p.ids[i]] = firstMove && r.black[p.ids[i]]
 	}
 	views := slices.Clone(r.shot.Views)
 	for i, v := range views {
@@ -354,6 +446,11 @@ func (r *dollyReshoot) tryPosition(indices []int, preferVertical bool) []int {
 			continue
 		}
 		pos := &views[i].Pose.Position
+		if closer, ok := r.closer[v.ID]; ok && !firstMove {
+			*pos = closer
+			AppendDiagnosticLog(r.log, "collage dark: closer distance_m=%.3f", cameraDistance(closer, v.Pose.Position))
+			continue
+		}
 		pitch := math.Remainder(v.Pose.Rotation.X, 360)
 		if up && pitch < 0 && pitch > -180 {
 			pos.Y += .57
@@ -375,7 +472,7 @@ func (r *dollyReshoot) tryPosition(indices []int, preferVertical bool) []int {
 		return nil
 	}
 	defer os.Remove(trial.Path)
-	return r.retry(trial.Path, indices, vertical)
+	return r.retry(trial.Path, indices, vertical, firstMove)
 }
 
 func (r *dollyReshoot) recover(ctx context.Context) (int64, error) {
@@ -384,7 +481,7 @@ func (r *dollyReshoot) recover(ctx context.Context) (int64, error) {
 		return end, err
 	}
 	check, pending := r.candidates()
-	pending = append(pending, r.retry("", check, nil)...)
+	pending = append(pending, r.retry("", check, nil, false)...)
 	if err := ctx.Err(); err != nil {
 		return end, err
 	}
