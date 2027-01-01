@@ -1485,9 +1485,9 @@ const vueApp = createApp({
               </li>
               <li>
                 <strong>複数の構図や写真を1枚にまとめる</strong>
-                <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。「定期撮影を設定」を押すと、「自動化」でこの配置の撮影間隔を指定できます。</p>
+                <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。「定期撮影を設定」を押すと、「自動化」でこの配置を定期撮影に使えます。</p>
                 <p>初回は有効な構図を自動で割り当てます。「映像確認」で写り方を確認してから撮影できます。「全枠を中央に戻す」は素材や拡大率を維持します。位置を個別に調整するには「拡大・位置調整」を開きます。</p>
-                <p>「自動化」で「マルチカメラ」の行に撮影間隔を入れ、「開始」を押します。「カメラ」も同時に使えます。撮影時刻が重なると、順番に撮影します。間隔や配置を変えたら、その行の「保存」を押します。「停止」しても設定は残ります。</p>
+                <p>「自動化」で共通の撮影間隔を入れ、撮りたい対象をオンにします。「両方を開始」なら初回から順番に撮影します。途中でオンにした対象は次の撮影から加わります。間隔や配置を変えたら「保存」を押します。停止しても設定は残ります。</p>
                 <p>合成サイズは「自動化」の「大きさの上限」で決めます。縦長や正方形にするには「マルチカメラ」の「縦横比・レイアウトの保存と読込」を開きます。</p>
                 <p>手元の写真は「画像」に切り替えてドロップするか、「写真」で選んで「マルチカメラで合成」を押します。枠ごとに位置と拡大率を調整し、「合成して出力」を押してください。</p>
               </li>
@@ -2047,20 +2047,20 @@ const vueApp = createApp({
               <button type="button" class="secondary" @click="navigateTo('camera')">カメラ画面を開く</button>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.schedule.enabled')">
-              <div><strong>カメラの定期撮影</strong><p>構図ごとに撮影します。マルチカメラの間隔と開始・停止は「自動化」で設定します。</p></div>
+              <div><strong>カメラの定期撮影</strong><p>構図ごとに撮影します。マルチカメラの開始・停止は「自動化」で設定します。</p></div>
               <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.enabled" /><span></span></label>
             </div>
-            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureIntervalSec')]">
-              <div><strong>定期撮影の間隔</strong><p>1回の撮影開始から次の撮影開始までの秒数です。最小10秒です。</p></div>
-              <label><input type="number" min="10" step="1" v-model.number="autoCaptureSettings.schedule.captureIntervalSec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
+            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled && !state.config.multiCamera?.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureIntervalSec')]">
+              <div><strong>定期撮影の間隔</strong><p>カメラとマルチカメラで共通です。1回の開始から次の開始までの秒数を10秒以上で指定します。</p></div>
+              <label><input type="number" min="10" step="1" v-model.number="autoCaptureSettings.schedule.captureIntervalSec" :disabled="!autoCaptureSettings.schedule.enabled && !state.config.multiCamera?.schedule.enabled" /> 秒</label>
             </div>
-            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.initialDelaySec')]">
-              <div><strong>定期撮影の初回待機</strong><p>自動定期撮影を開始してから最初の撮影まで待つ秒数です。</p></div>
-              <label><input type="number" min="0" step="1" v-model.number="autoCaptureSettings.schedule.initialDelaySec" :disabled="!autoCaptureSettings.schedule.enabled" /> 秒</label>
+            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled && !state.config.multiCamera?.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.initialDelaySec')]">
+              <div><strong>定期撮影の初回待機</strong><p>定期撮影を開始してから最初の撮影までに待つ秒数です。カメラとマルチカメラで共通です。</p></div>
+              <label><input type="number" min="0" step="1" v-model.number="autoCaptureSettings.schedule.initialDelaySec" :disabled="!autoCaptureSettings.schedule.enabled && !state.config.multiCamera?.schedule.enabled" /> 秒</label>
             </div>
-            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureOnStart')]">
+            <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled && !state.config.multiCamera?.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureOnStart')]">
               <div><strong>開始時に撮影</strong><p>初回待機後、撮影に必要な信号が揃ったら1回撮影します。オフの場合はさらに撮影間隔の分だけ待ちます。</p></div>
-              <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.captureOnStart" :disabled="!autoCaptureSettings.schedule.enabled" /><span></span></label>
+              <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.captureOnStart" :disabled="!autoCaptureSettings.schedule.enabled && !state.config.multiCamera?.schedule.enabled" /><span></span></label>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.idle')">
               <div>

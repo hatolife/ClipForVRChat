@@ -57,15 +57,15 @@ test('撮影画面ではカウントダウンを二重に表示せず、合成�
   assert.doesNotMatch(await navigation('main', { captureStatus: { enabled: false } }), /定期撮影の状況/)
 })
 
-test('両タイマーを表示し、カメラ画面ではマルチカメラの待機だけをサイドバーに残す', async () => {
+test('2つの撮影を1つの時計にまとめ、撮影中は順番待ちより優先して表示する', async () => {
   const pair = { multiCaptureStatus: { enabled: true, phase: 'queued' } }
   const both = await navigation('main', pair)
-  assert.match(both, /順番待ち/)
+  assert.match(both, /カメラ＋マルチ/)
+  assert.doesNotMatch(both, /順番待ち/)
   assert.match(both, /撮影中/)
-  assert.equal((both.match(/class="nav-timer"/g) || []).length, 2)
-  const camera = await navigation('camera', pair)
-  assert.match(camera, /順番待ち/)
-  assert.doesNotMatch(camera, /撮影中/)
+  assert.equal((both.match(/class="nav-timer"/g) || []).length, 1)
+  assert.doesNotMatch(await navigation('camera', pair), /定期撮影の状況/)
+  assert.match(await navigation('camera', { ...pair, captureStatus: { enabled: false } }), /順番待ち/)
   assert.doesNotMatch(await navigation('automation', pair), /定期撮影の状況/)
 })
 

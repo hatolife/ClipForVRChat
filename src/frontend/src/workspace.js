@@ -14,7 +14,7 @@ export const workspace = {
       multiCameraDraft: null,
       multiCameraBusy: false,
       scheduleFromEditor: false,
-      scheduleDraft: {},
+      scheduleDraft: null,
       dollyRunning: false,
       savedConfigJSON: '',
       configDirty: false,
@@ -180,19 +180,22 @@ export const workspace = {
       }
       await this.navigateTo('multiCamera', { mode, files })
     },
-    async applyCaptureTimer(multi, plan, timing) {
-      // 配置と開始をまとめて保存。もう一方の撮影予定や未保存の入力は変えない。
+    async applyCaptureSchedule({ timing, plan, camera, multi }) {
       const cfg = this.state.config
-      if (multi) {
+      // 2つの撮影を同じ設定保存で有効にし、投稿確認を取り消したら配置もまとめて戻す。
+      if (plan) {
         cfg.scheduledCollage = plan.layout
         cfg.scheduledSpout = plan.spout
       }
-      Object.assign((multi ? cfg.multiCamera : cfg.autoCapture).schedule, timing)
+      if (timing) {
+        Object.assign(cfg.autoCapture.schedule, timing)
+        Object.assign(cfg.multiCamera.schedule, timing)
+      }
+      if (camera !== undefined) cfg.autoCapture.schedule.enabled = camera
+      if (multi !== undefined) cfg.multiCamera.schedule.enabled = multi
       this.commitConfig()
       if (!(await this.flushConfig())) return false
       await this.refreshCaptureStatus()
-      const name = multi ? 'マルチカメラ' : 'カメラ'
-      this.showToast(name + (timing.enabled ? 'の定期撮影を開始しました。' : 'の定期撮影の設定を保存しました。'))
       return true
     },
     async saveCollageView(view, editBase) {

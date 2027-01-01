@@ -32,7 +32,7 @@ export const AutomationPanel = {
       if (this.isTimer(source)) {
         if (!this.app.isSettings && !this.enabled(source)) return '上の「定期撮影」の設定で開始'
         if (source.id === 'multiCamera' && !this.config.scheduledCollage) return '「自動化」で配置を設定'
-        const interval = intervalLabel(this.config[source.id].schedule.captureIntervalSec)
+        const interval = intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)
         return interval + '、' + (source.id === 'multiCamera' ? this.app.multiCaptureTarget : this.app.captureTarget)
       }
       const folder = String(valueAt(this.config, source.directoryPath) || '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')
@@ -48,10 +48,7 @@ export const AutomationPanel = {
       // 確認待ちや入力エラーの間も、反映済みの値だけをスイッチに表示する。
       event.currentTarget.checked = this.enabled(source)
       if (this.isTimer(source) && !this.app.isSettings) {
-        const timer = this.$refs[source.id]
-        if (timer.running) return timer.stop()
-        if (timer.timerProblem) return timer.focusProblem()
-        return timer.apply(true)
+        return this.$refs.schedule.toggle(source.id === 'multiCamera' ? 'multi' : 'camera')
       }
       setValueAt(this.config, source.enabledPath, !this.enabled(source))
       this.commit()
@@ -85,14 +82,7 @@ export const AutomationPanel = {
   },
   template: `
     <div class="automation">
-      <section v-if="!app.isSettings" class="capture-schedules" aria-label="定期撮影">
-        <header class="schedule-heading">
-          <h2>定期撮影</h2>
-          <p class="subtle">両方をオンにできます。撮影時刻が重なると順番に撮影します。</p>
-        </header>
-        <capture-schedule ref="autoCapture" />
-        <capture-schedule ref="multiCamera" multi />
-      </section>
+      <capture-schedule v-if="!app.isSettings" ref="schedule" />
       <header class="automation-head">
         <h2>届いた画像の扱い</h2>
         <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '下の変更は自動保存されます。Discordへの投稿が増えるときは確認します。' }}</p>

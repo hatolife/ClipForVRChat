@@ -1,13 +1,20 @@
 import { captureSummary } from './connectionAdvice.js'
 
+// 同じ時刻に予約した2つの処理のうち、カメラを使用中の状態を優先する。
+export function sharedProgress(camera, multi) {
+  const active = [camera, multi].filter(s => s?.enabled)
+  return active.find(s => s.phase === 'capturing') || active.find(s => s.phase === 'queued') ||
+    active.find(s => s.phase === 'waiting') || active[0] || null
+}
+
 // CaptureProgress は時計の更新を自分だけで行い、他の画面を描き直さないようにする。
 export const CaptureProgress = {
   name: 'CaptureProgress',
   inject: ['app'],
-  props: { multi: Boolean, bar: { type: Boolean, default: false } },
+  props: { shared: Boolean, bar: { type: Boolean, default: false } },
   data() { return { now: Date.now(), timer: null } },
   computed: {
-    status() { return this.multi ? this.app.multiCaptureStatus : this.app.captureStatus },
+    status() { return this.shared ? sharedProgress(this.app.captureStatus, this.app.multiCaptureStatus) : this.app.captureStatus },
     summary() { return captureSummary(this.status, this.now) }
   },
   watch: {

@@ -39,10 +39,10 @@ export const MiniWindow = {
         <button type="button" class="secondary with-icon danger-button" @click="app.requestDelete([photo])" :disabled="!photo || photo.pinned"><app-icon name="trash" />消す</button>
       </div>
       <div v-if="recent.length" class="mini-recent"><button v-for="item in recent" :key="item.id" type="button" :aria-label="photoWhen(item) + 'の写真を選ぶ'" @click="selectedId = item.id"><img v-if="app.photoSource(item)" :src="app.photoSource(item, 320)" alt="" @error="app.photoFailed(item)" /></button></div>
-      <footer :class="{ paired: timers.length > 1 }">
+      <footer>
+        <capture-progress shared />
         <div v-for="timer in timers" :key="timer.name" class="mini-timer">
-          <span v-if="timers.length > 1">{{ timer.name }}</span>
-          <capture-progress :multi="timer.multi" />
+          <span>{{ timer.name }}</span>
           <button type="button" class="secondary with-icon" :class="{ 'danger-button': timer.enabled }" :aria-label="timer.name + (timer.enabled ? 'の定期撮影を止める' : 'の定期撮影を始める')" @click="app.toggleAutoCapture(timer.multi)">
             <app-icon :name="timer.enabled ? 'stop' : 'timer'" />{{ timer.enabled ? '止める' : '始める' }}
           </button>

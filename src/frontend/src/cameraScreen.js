@@ -311,13 +311,14 @@ export const CameraScreen = {
 
       <footer class="camera-run">
         <div class="camera-progress">
-          <capture-progress bar />
+          <capture-progress :shared="schedule.enabled" bar />
           <small v-if="schedule.enabled && app.captureStatus?.lastNotice" role="status" class="subtle">{{ app.captureStatus.lastNotice }}</small>
         </div>
         <span class="subtle run-interval">{{ intervalText }}</span>
         <div class="popover-anchor">
           <button type="button" class="secondary" :aria-expanded="intervalOpen" @click="intervalOpen = !intervalOpen">間隔を変える</button>
           <div v-if="intervalOpen" class="popover" @keydown.esc="intervalOpen = false">
+            <small class="subtle">撮影間隔と初回の設定はマルチカメラと共通です。</small>
             <div class="chip-group"><span>撮影の間隔</span><div><button v-for="seconds in [60, 180, 300, 600, 1800]" :key="seconds" type="button" class="chip" :class="{ on: schedule.captureIntervalSec === seconds }" :aria-pressed="schedule.captureIntervalSec === seconds" @click="setInterval(seconds)">{{ seconds / 60 }}分</button></div></div>
             <div class="number-row two">
               <label><small>間隔（秒、10以上）</small><input type="number" min="10" v-model.lazy.number="schedule.captureIntervalSec" @change="commitInterval" /></label>
