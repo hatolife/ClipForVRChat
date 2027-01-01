@@ -129,11 +129,12 @@ type SpoutFrameStats struct {
 }
 
 type SpoutHelperStatus struct {
-	Available bool              `json:"available"`
-	Path      string            `json:"path,omitempty"`
-	Version   string            `json:"version,omitempty"`
-	Message   string            `json:"message"`
-	Senders   []SpoutSenderInfo `json:"senders,omitempty"`
+	SendersChecked bool              `json:"sendersChecked"`
+	Available      bool              `json:"available"`
+	Path           string            `json:"path,omitempty"`
+	Version        string            `json:"version,omitempty"`
+	Message        string            `json:"message"`
+	Senders        []SpoutSenderInfo `json:"senders,omitempty"`
 }
 
 type SpoutHelperVersionResult struct {
@@ -324,9 +325,9 @@ func CheckSpoutHelper(ctx context.Context, cfg AutoCaptureStreamConfig, logPath 
 	}
 	msg := "Spout helperを利用できます。"
 	if len(list.Senders) == 0 {
-		msg = "Spout helperを利用できます。senderがありません。VRChatでStream Cameraを起動してください。"
+		msg = "Spoutの送信元がありません。VRChatのストリームカメラで「Spoutストリーム」をオンにしてください。"
 	}
-	return SpoutHelperStatus{Available: true, Path: helper, Version: version, Message: msg, Senders: list.Senders}
+	return SpoutHelperStatus{Available: true, Path: helper, Version: version, Message: msg, Senders: list.Senders, SendersChecked: true}
 }
 
 func checkSpoutHelperVersion(ctx context.Context, helper string, logPath string) (string, error) {

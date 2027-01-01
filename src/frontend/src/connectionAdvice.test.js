@@ -39,7 +39,7 @@ test('居場所が分かる記録を見分ける', () => {
 const modeZero = { ...ready, cameraMode: 0 }
 const sender = { name: 'VRCSender1', width: 3840, height: 2160 }
 const streamConfig = { autoCapture: { capture: { mode: 'stream' }, stream: { spoutAutoSelect: true } } }
-const list = { senders: [{ name: 'OBS' }, { name: 'ClipForVRChat Collage' }, sender], checkedAt: 3000 }
+const list = { sendersChecked: true, senders: [{ name: 'OBS' }, { name: 'ClipForVRChat Collage' }, sender], checkedAt: 3000 }
 
 test('Mode 0 とVRCSender1の検出を両立させ、映像の受信までは断言しない', () => {
   const context = connectionContext(modeZero, streamConfig, list, 3100)
@@ -55,7 +55,7 @@ test('Mode 0 とVRCSender1の検出を両立させ、映像の受信までは断
 test('映像受信・配信オン・送信元だけの検出・未確認を区別する', () => {
   for (const [extra, label] of [
     [{ spoutFrameAgeMs: 0, cameraStreaming: false }, 'Spout映像を受信済み'],
-    [{ cameraStreaming: true }, 'Spout配信オン'],
+    [{ cameraStreaming: true }, 'Spoutオン（OSC応答）'],
     [{ cameraStreaming: false }, 'Spout配信オフ'],
     [{}, 'Spout映像は未確認']
   ]) {
@@ -70,7 +70,7 @@ test('映像受信・配信オン・送信元だけの検出・未確認を区�
 })
 
 test('別アプリや合成出力は自動選択の根拠にしない。明示した送信元は優先する', () => {
-  const other = { senders: list.senders.slice(0, 2), checkedAt: 1 }
+  const other = { sendersChecked: true, senders: list.senders.slice(0, 2), checkedAt: 1 }
   assert.equal(connectionContext(modeZero, streamConfig, other, 10).sender, undefined)
   const fixed = { autoCapture: { ...streamConfig.autoCapture, stream: { spoutAutoSelect: false, spoutSenderName: 'Source B' } } }
   assert.equal(connectionContext(modeZero, fixed, list, 3002).sender, undefined)
@@ -122,4 +122,23 @@ test('前回の定期撮影で映像が似ていたときだけ、カメラの�
   assert.equal(connectionAdvice({ ...modeZero, receiving: false }, context, capture).label, 'VRChatを待っています')
   assert.equal(connectionAdvice({ ...modeZero, beacon: {} }, context, capture).label, '自分の位置が不明')
   assert.equal(connectionAdvice(modeZero, {}, capture).label, 'カメラが閉じています')
+})
+
+test('OSCオンよりも実受信と照会結果を優先し、照会失敗や期限切れを0件扱いしない', () => {
+  const osc = { ...modeZero, cameraStreaming: true }
+  const empty = { sendersChecked: true, checkedAt: 3000 }
+  const context = connectionContext(osc, streamConfig, empty, 3010)
+  assert.equal(context.camera.kind, 'missing')
+  assert.equal(connectionAdvice(osc, context).level, 'warn')
+  assert.match(connectionAdvice(osc, context).detail, /Spoutストリーム/)
+  assert.equal(connectionContext(osc, streamConfig, list, 3010).camera.kind, 'sender')
+  assert.equal(connectionContext({ ...osc, spoutFrameAgeMs: 0 }, streamConfig, empty, 3010).camera.kind, 'frame')
+  for (const item of [{ ...list, sendersChecked: false }, { ...empty, checkedAt: 3500 }, { ...empty, checkedAt: -50000 }]) {
+    const unverified = connectionContext(osc, streamConfig, item, 3010)
+    assert.equal(unverified.checked, false)
+    assert.equal(unverified.camera.kind, 'streaming')
+    assert.match(connectionAdvice(osc, unverified).title, /未確認/)
+  }
+  const custom = { autoCapture: { ...streamConfig.autoCapture, stream: { spoutAutoSelect: false, spoutSenderName: 'Source B' } } }
+  assert.doesNotMatch(connectionAdvice(osc, connectionContext(osc, custom, list, 3010)).detail, /VRChat/)
 })

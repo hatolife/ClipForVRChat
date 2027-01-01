@@ -12,14 +12,16 @@ function selectedSender(capture, schedule, panels, spout) {
     /^VRChat Stream Camera$/i.test(s.name.trim()) || /(?:^|[\\/])VRChat\.exe$/i.test(s.hostPath || ''))
 }
 
-function cameraReading(status, stream, sender) {
+function cameraReading(status, stream, sender, checked) {
   const mode = status?.receiving ? status.cameraMode : null
   const streaming = status?.receiving ? status.cameraStreaming : null
   // Modeは写真カメラの状態。Mode 0 でも配信や実際の映像受信が続く。
   if (stream) {
     if (Number.isFinite(status?.spoutFrameAgeMs)) return { level: 'ok', text: 'Spout映像を受信済み', kind: 'frame' }
-    if (streaming === true) return { level: 'ok', text: 'Spout配信オン', kind: 'streaming' }
     if (sender) return { level: 'ok', text: 'Spout送信元を検出', kind: 'sender' }
+    // VRChat can echo Streaming=true even when it publishes no texture.
+    if (checked) return { level: 'warn', text: 'Spout送信元を未検出', kind: 'missing' }
+    if (streaming === true) return { level: 'off', text: 'Spoutオン（OSC応答）', kind: 'streaming' }
     if (streaming === false) return { level: 'off', text: 'Spout配信オフ', kind: 'idle' }
     if (mode === 0) return { level: 'off', text: 'Spout映像は未確認', kind: 'unknown' }
   }
@@ -35,18 +37,19 @@ export function connectionContext(status, config, spout, now = Date.now()) {
   const multi = config?.multiCamera?.schedule?.enabled && panels.length
   const schedule = multi ? config.scheduledSpout : null
   const stream = Boolean(schedule) || capture.capture?.mode === 'stream'
-  const checked = stream && spout?.checkedAt != null && now - spout.checkedAt < 30000
+  const checked = stream && spout?.sendersChecked === true && spout.checkedAt != null && now >= spout.checkedAt && now - spout.checkedAt < 30000
   const sender = checked ? selectedSender(capture, schedule, panels, spout) : undefined
   const usesPosition = capture.schedule?.enabled || !schedule || (schedule.mode === 'dolly' && !schedule.nativeLocal &&
     [...(capture.views || []), schedule.opposite].some(v => v?.coordinateSpace === 'player_local' && panels.some(p => p.view === v.id)))
   return {
-    stream, checked, sender, camera: cameraReading(status, stream, sender),
+    stream, checked, sender, camera: cameraReading(status, stream, sender, checked),
+    externalSender: schedule?.mode === 'senders' || (!schedule && capture.stream?.spoutAutoSelect === false && Boolean(capture.stream.spoutSenderName?.trim())),
     fallback: !schedule && Boolean(capture.capture?.preplacedLocalAnchor),
     manualBasis: capture.playerLocal?.basisSource === 'manual' || !usesPosition
   }
 }
 
-export function connectionAdvice(status, { fallback = false, manualBasis = false, stream = false, camera = cameraReading(status, stream) } = {}, captureStatus) {
+export function connectionAdvice(status, { fallback = false, manualBasis = false, stream = false, externalSender = false, camera = cameraReading(status, stream) } = {}, captureStatus) {
   if (!status) return { level: 'off', label: '確認中', title: '接続を確認しています', detail: '少しお待ちください。' }
   if (!status.listening) {
     return { level: 'warn', label: '受信できません', title: `受信ポート ${status.listenPort} を使えません`, detail: '別のアプリが同じポートを使っている可能性があります。そのアプリを閉じるか、設定で受信ポートを変えてください。' }
@@ -60,6 +63,12 @@ export function connectionAdvice(status, { fallback = false, manualBasis = false
   if (!fallback && !manualBasis && !hasPlayerBasis(status.beacon)) {
     return { level: 'warn', label: '自分の位置が不明', title: 'AvatarBeaconの位置が届いていません', detail: 'AvatarBeaconを入れたアバターに着替えて少し歩いてください。導入しない場合は、カメラを固定したまま撮るフォールバックモードを使えます。' }
   }
+  if (stream && camera.kind === 'missing') {
+    const detail = externalSender
+      ? '指定した送信元で映像を配信してから、もう一度確認してください。'
+      : 'VRChatのストリームカメラで「Spoutストリーム」をオンにし、もう一度確認してください。'
+    return { level: 'warn', label: 'Spout送信元なし', title: '確認時に送信元が見つかりませんでした', detail }
+  }
   if (stream && !fallback && captureStatus?.enabled && captureStatus.unchangedViews && !captureStatus.lastError) {
     return {
       level: 'warn', label: '前回の構図を確認', title: '各構図の映像がほぼ同じです',
@@ -72,6 +81,7 @@ export function connectionAdvice(status, { fallback = false, manualBasis = false
   }
   const connected = { level: 'ok', label: 'VRChatと接続中' }
   if (stream) {
+    if (camera.kind === 'streaming') return { ...connected, title: 'Spout映像は未確認です', detail: 'OSCではオンと応答しています。「もう一度確認する」で送信元を調べられます。' }
     if (camera.kind === 'frame') return { ...connected, title: 'Spout映像を受信しました', detail: 'このアプリで直近の映像を確認できました。' }
     return { ...connected, title: camera.kind === 'sender' ? 'Spout送信元が見つかりました' : camera.text, detail: 'マルチカメラの「映像確認」で実際の映像を確認できます。' }
   }

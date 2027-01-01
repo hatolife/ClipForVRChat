@@ -220,9 +220,9 @@ func (a *App) ListSpoutSenders() appcore.SpoutHelperStatus {
 	}
 	message := fmt.Sprintf("%d件のSpout senderを検出しました。", len(result.Senders))
 	if len(result.Senders) == 0 {
-		message = "Spout senderがありません。VRChatでStream Cameraを起動し、OSCでStreamingを有効にしてください。"
+		message = "Spoutの送信元がありません。VRChatのストリームカメラで「Spoutストリーム」をオンにしてください。"
 	}
-	return appcore.SpoutHelperStatus{Available: true, Message: message, Senders: result.Senders}
+	return appcore.SpoutHelperStatus{Available: true, Message: message, Senders: result.Senders, SendersChecked: true}
 }
 
 func (a *App) TestAutoCaptureView(viewID string) ([]appcore.Result, error) {
