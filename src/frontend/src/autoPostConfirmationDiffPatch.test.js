@@ -108,6 +108,22 @@ test('送信先未設定の自動撮影変更を確認対象にする', () => {
   const items = buildAutoPostConfirmationItems(makeVM(before, after))
 
   assert.equal(items.length, 1)
-  assert.equal(items[0].label, '自動撮影')
+  assert.equal(items[0].label, 'カメラの定期撮影')
   assert.equal(items[0].discord, 'Discord投稿: ON / 送信先: 未設定')
+})
+
+test('定期撮影の送信先が未設定のとき、新しく投稿する行だけを確認する', () => {
+  const before = makeConfig()
+  before.discord.webhookUrl = ''
+  before.autoCapture.schedule.enabled = true
+  before.autoCapture.discord.enabled = true
+  before.multiCamera = { schedule: { enabled: false }, uploadDiscord: true }
+  const after = structuredClone(before)
+  after.multiCamera.schedule.enabled = true
+  const items = buildAutoPostConfirmationItems(makeVM(before, after))
+  assert.deepEqual(items.map(item => item.label), ['マルチカメラの定期撮影'])
+  assert.match(items[0].discord, /未設定/)
+  assert.deepEqual(buildAutoPostConfirmationItems(makeVM(after, before)), [])
+  after.autoCapture.discord.webhookUrl = 'configured'
+  assert.deepEqual(buildAutoPostConfirmationItems(makeVM(before, after)), [])
 })

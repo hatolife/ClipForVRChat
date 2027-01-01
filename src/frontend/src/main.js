@@ -1,4 +1,3 @@
-import { scheduleInputs } from './collageSchedule.js'
 import { createApp } from 'vue/dist/vue.esm-bundler.js'
 import './style.css'
 import './navigation.css'
@@ -182,7 +181,7 @@ const vueApp = createApp({
       return withCameraViewDefaults(this.autoCaptureSettings.views || [])
     },
     enabledAutoCaptureViewCount() {
-      return this.state.config?.scheduledCollage ? scheduleInputs(this.state.config).length : this.autoCaptureViews.filter((view) => view.enabled).length
+      return this.autoCaptureViews.filter((view) => view.enabled).length
     },
     settingsTabLabel() {
       return this.settingsTabs.find((tab) => tab.id === this.settingsTab)?.label || '設定'
@@ -1488,7 +1487,7 @@ const vueApp = createApp({
                 <strong>複数の構図や写真を1枚にまとめる</strong>
                 <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。「定期撮影を設定」を押すと、「自動化」でこの配置の撮影間隔を指定できます。</p>
                 <p>初回は有効な構図を自動で割り当てます。「映像確認」で写り方を確認してから撮影できます。「全枠を中央に戻す」は素材や拡大率を維持します。位置を個別に調整するには「拡大・位置調整」を開きます。</p>
-                <p>「自動化」で「マルチカメラ」を選び、「定期撮影を開始」を押します。別の画面でも撮影は続きます。配置や間隔を変えたら「定期撮影に適用」を押します。「定期撮影を停止」で止めても設定は残ります。「カメラ」とタイマーは共通です。</p>
+                <p>「自動化」で「マルチカメラ」の行に撮影間隔を入れ、「開始」を押します。「カメラ」も同時に使えます。撮影時刻が重なると、順番に撮影します。間隔や配置を変えたら、その行の「保存」を押します。「停止」しても設定は残ります。</p>
                 <p>合成サイズは「自動化」の「大きさの上限」で決めます。縦長や正方形にするには「マルチカメラ」の「縦横比・レイアウトの保存と読込」を開きます。</p>
                 <p>手元の写真は「画像」に切り替えてドロップするか、「写真」で選んで「マルチカメラで合成」を押します。枠ごとに位置と拡大率を調整し、「合成して出力」を押してください。</p>
               </li>
@@ -1903,12 +1902,12 @@ const vueApp = createApp({
                   <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.presence.includeUserIdsInDiscord" /><span></span></label>
                 </div>
                 <div class="setting-row">
-                  <div><strong>Discord自動投稿</strong><p>この設定ONのときだけ、自動撮影した画像や撮影情報をDiscord Webhookへ投稿します。</p></div>
+                  <div><strong>カメラのDiscord自動投稿</strong><p>通常の定期撮影で投稿します。マルチカメラの投稿は「自動化」で個別に設定できます。</p></div>
                   <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.discord.enabled" /><span></span></label>
                 </div>
-                <div class="setting-row" :class="{ disabled: !autoCaptureSettings.discord.enabled }">
+                <div class="setting-row" :class="{ disabled: !autoCaptureSettings.discord.enabled && !state.config.multiCamera?.uploadDiscord }">
                   <div><strong>Discordに画像を添付する</strong><p>OFFの場合は撮影情報の本文だけを投稿します。画像はローカル保存先とsidecar JSONで保持します。</p></div>
-                  <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.discord.includeImages" :disabled="!autoCaptureSettings.discord.enabled" /><span></span></label>
+                  <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.discord.includeImages" :disabled="!autoCaptureSettings.discord.enabled && !state.config.multiCamera?.uploadDiscord" /><span></span></label>
                 </div>
                 <div class="setting-row">
                   <div><strong>撮影後にCamera状態を戻す</strong><p>撮影前に受信したUser Camera OSC値を優先し、不足分は下の戻し先を使います。</p></div>
@@ -2048,7 +2047,7 @@ const vueApp = createApp({
               <button type="button" class="secondary" @click="navigateTo('camera')">カメラ画面を開く</button>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.schedule.enabled')">
-              <div><strong>自動定期撮影</strong><p>ONにすると、設定した間隔でVRChatカメラ撮影を繰り返します。</p></div>
+              <div><strong>カメラの定期撮影</strong><p>構図ごとに撮影します。マルチカメラの間隔と開始・停止は「自動化」で設定します。</p></div>
               <label class="switch"><input type="checkbox" v-model="autoCaptureSettings.schedule.enabled" /><span></span></label>
             </div>
             <div class="setting-row" :class="[{ disabled: !autoCaptureSettings.schedule.enabled }, settingRowChangedClass('autoCapture.schedule.captureIntervalSec')]">
@@ -2089,7 +2088,7 @@ const vueApp = createApp({
                 <strong>似た写真の扱い</strong>
                 <p>カメラとマルチカメラの定期撮影に適用します。初回と手動撮影は省きません。</p>
                 <p v-if="autoCaptureSettings.similarity.mode === 'all' && autoCaptureSettings.capture.mode === 'stream'">Stream方式では、見送った画像は保存先に残りません。</p>
-                <p v-if="autoCaptureSettings.similarity.mode === 'discord' && !autoCaptureSettings.discord.enabled" class="setting-note warning">自動撮影のDiscord投稿は現在オフです。</p>
+                <p v-if="autoCaptureSettings.similarity.mode === 'discord' && !autoCaptureSettings.discord.enabled && !state.config.multiCamera?.uploadDiscord" class="setting-note warning">自動撮影のDiscord投稿は現在オフです。</p>
               </div>
               <label>
                 <select aria-label="似た写真の扱い" v-model="autoCaptureSettings.similarity.mode">

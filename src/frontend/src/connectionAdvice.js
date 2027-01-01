@@ -32,11 +32,12 @@ function cameraReading(status, stream, sender) {
 export function connectionContext(status, config, spout, now = Date.now()) {
   const capture = config?.autoCapture || {}
   const panels = config?.scheduledCollage?.panels || []
-  const schedule = capture.schedule?.enabled && panels.length ? config.scheduledSpout : null
+  const multi = config?.multiCamera?.schedule?.enabled && panels.length
+  const schedule = multi ? config.scheduledSpout : null
   const stream = Boolean(schedule) || capture.capture?.mode === 'stream'
   const checked = stream && spout?.checkedAt != null && now - spout.checkedAt < 30000
   const sender = checked ? selectedSender(capture, schedule, panels, spout) : undefined
-  const usesPosition = !schedule || (schedule.mode === 'dolly' && !schedule.nativeLocal &&
+  const usesPosition = capture.schedule?.enabled || !schedule || (schedule.mode === 'dolly' && !schedule.nativeLocal &&
     [...(capture.views || []), schedule.opposite].some(v => v?.coordinateSpace === 'player_local' && panels.some(p => p.view === v.id)))
   return {
     stream, checked, sender, camera: cameraReading(status, stream, sender),
@@ -104,6 +105,7 @@ export function intervalLabel(seconds) {
 // captureSummary は自動撮影の進み具合を、時間表示、説明、進んだ割合へまとめる。
 export function captureSummary(status, now = Date.now()) {
   if (!status?.enabled || status.phase === 'stopped') return { text: '停止中', note: '自動撮影は動いていません', ratio: 0, running: false }
+  if (status.phase === 'queued') return { text: '順番待ち', note: 'カメラが空くまで待機中', ratio: 1, running: true }
   if (status.phase === 'capturing') return { text: '撮影中', note: '撮影と保存を進めています', ratio: 1, running: true }
   const remaining = remainingLabel(status.nextAt, now)
   if (status.phase === 'preparing' && remaining && Date.parse(status.nextAt) > now) {

@@ -69,14 +69,14 @@ function screenshotSnapshot(vm, config) {
   }
 }
 
-function autoCaptureSnapshot(vm, config) {
+function autoCaptureSnapshot(vm, config, multi = false) {
   const autoCapture = config?.autoCapture || {}
   const schedule = autoCapture.schedule || {}
   const discord = autoCapture.discord || {}
   const target = effectiveWebhookURL(vm, discord.webhookUrl, primaryWebhook(config))
   return {
-    scheduleEnabled: Boolean(schedule.enabled),
-    discordEnabled: Boolean(discord.enabled),
+    scheduleEnabled: Boolean(multi ? config.multiCamera?.schedule?.enabled : schedule.enabled),
+    discordEnabled: Boolean(multi ? config.multiCamera?.uploadDiscord : discord.enabled),
     directory: String(autoCapture.output?.directory || ''),
     target: String(target || '')
   }
@@ -86,13 +86,23 @@ function snapshotChanged(before, after) {
   return serializeComparable(before) !== serializeComparable(after)
 }
 
+function missingCameraTargets(vm, items, config, before) {
+  for (const multi of [false, true]) {
+    const state = autoCaptureSnapshot(vm, config, multi)
+    if (!state.scheduleEnabled || !state.discordEnabled || state.target) continue
+    if (before && !snapshotChanged(autoCaptureSnapshot(vm, before, multi), state)) continue
+    items.push({
+      label: multi ? 'マルチカメラの定期撮影' : 'カメラの定期撮影',
+      detail: `保存先: ${state.directory || '(未設定)'}`,
+      discord: 'Discord投稿: ON / 送信先: 未設定'
+    })
+  }
+}
+
 function buildCurrentAutoPostConfirmationItems(vm, config) {
   const items = []
   const autoPhoto = config?.autoPhoto || {}
   const screenshot = config?.screenshotAutoPost || {}
-  const autoCapture = config?.autoCapture || {}
-  const autoCaptureSchedule = autoCapture.schedule || {}
-  const autoCaptureDiscord = autoCapture.discord || {}
   const primary = primaryWebhook(config)
 
   if (uploadEnabled(config, 'photo') && autoPhoto.enabled) {
@@ -113,16 +123,7 @@ function buildCurrentAutoPostConfirmationItems(vm, config) {
       warning: watchDirectoryWarning(vm, screenshot.screenshotDirectory)
     })
   }
-  if (autoCaptureSchedule.enabled && autoCaptureDiscord.enabled) {
-    const target = effectiveWebhookURL(vm, autoCaptureDiscord.webhookUrl, primary)
-    if (!target) {
-      items.push({
-        label: '自動撮影',
-        detail: `保存先: ${autoCapture.output?.directory || '(未設定)'}`,
-        discord: 'Discord投稿: ON / 送信先: 未設定'
-      })
-    }
-  }
+  missingCameraTargets(vm, items, config)
   return items
 }
 
@@ -156,20 +157,7 @@ function buildAutoPostConfirmationItems(vm) {
     })
   }
 
-  const afterAutoCapture = autoCaptureSnapshot(vm, after)
-  if (
-    afterAutoCapture.scheduleEnabled &&
-    afterAutoCapture.discordEnabled &&
-    !afterAutoCapture.target &&
-    snapshotChanged(autoCaptureSnapshot(vm, before), afterAutoCapture)
-  ) {
-    items.push({
-      label: '自動撮影',
-      detail: `保存先: ${after.autoCapture?.output?.directory || '(未設定)'}`,
-      discord: 'Discord投稿: ON / 送信先: 未設定'
-    })
-  }
-
+  missingCameraTargets(vm, items, after, before)
   return items
 }
 

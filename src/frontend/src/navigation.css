@@ -60,7 +60,14 @@ button.connection-state.warn small { color: var(--warn); }
 button.connection-state.ok small { color: var(--ok); }
 .nav-progress { display: grid; gap: 8px; margin-bottom: 12px; padding: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
 .nav-caption { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
-.nav-progress .capture-progress { display: grid; gap: 8px; }
+.nav-progress .capture-progress, .nav-timer { display: grid; gap: 8px; }
+.nav-timer + .nav-timer { padding-top: 8px; border-top: 1px solid var(--line); }
+.nav-progress:has(.nav-timer + .nav-timer) .capture-time strong { font-size: 18px; }
+@media (max-height: 730px) {
+  .nav-progress:has(.nav-timer + .nav-timer) .capture-cells,
+  .nav-progress:has(.nav-timer + .nav-timer) .subtle { display: none; }
+  .nav-progress:has(.nav-timer + .nav-timer) .nav-timer { gap: 4px; }
+}
 .nav-progress .capture-time { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
 .nav-progress .capture-time strong { font-size: 22px; }
 .nav-progress .capture-cells { height: 16px; gap: 2px; }

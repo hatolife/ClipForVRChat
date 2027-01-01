@@ -13,7 +13,9 @@ const sensitiveSettings = [
   { path: 'screenshotAutoPost.enabled', purpose: 'スクリーンショット自動処理', label: '自動処理', tab: 'automation' },
   { path: 'screenshotAutoPost.screenshotDirectory', purpose: 'スクリーンショット自動処理', label: '監視フォルダ', tab: 'automation' },
   { path: 'screenshotAutoPost.webhookUrl', purpose: 'スクリーンショット自動処理', label: '専用Webhook URL', tab: 'automation' },
-  { path: 'autoCapture.schedule.enabled', purpose: '自動定期撮影', label: '自動定期撮影', tab: 'autoCapture' },
+  { path: 'autoCapture.schedule.enabled', purpose: 'カメラの定期撮影', label: '定期撮影', tab: 'autoCapture' },
+  { path: 'multiCamera.schedule.enabled', purpose: 'マルチカメラの定期撮影', label: '定期撮影', tab: 'automation' },
+  { path: 'multiCamera.uploadDiscord', purpose: 'マルチカメラの定期撮影', label: 'Discord自動投稿', tab: 'automation', detail: 'metadata' },
   { path: 'autoCapture.discord.enabled', purpose: '自動撮影Discord投稿', label: 'Discord自動投稿', tab: 'autoCapture', detail: 'metadata' },
   { path: 'autoCapture.discord.webhookUrl', purpose: '自動撮影Discord投稿', label: '専用Webhook URL', tab: 'automation' }
 ]
@@ -106,7 +108,8 @@ export function buildSensitiveSettingsConfirmationItems(before, after) {
       text: `定期撮影で${condition}写真の保存を見送った場合、VRChatが保存した原本をWindowsのごみ箱に移します。`
     })
   }
-  if (ac?.schedule?.enabled && ac.discord?.enabled && ac.discord?.includeImages &&
+  const posts = (ac?.schedule?.enabled && ac.discord?.enabled) || (after?.multiCamera?.schedule?.enabled && after.multiCamera.uploadDiscord)
+  if (posts && ac?.discord?.includeImages &&
       ['all', 'discord'].includes(previous?.mode) && (current?.mode === 'off' || current?.thresholdPercent < previous.thresholdPercent)) {
     items.push({ key: 'autoCapture.similarity.mode', tab: 'autoCapture', detail: '',
       text: '似た写真の扱いを変更したため、定期撮影でDiscordに投稿する写真が増える可能性があります。' })
@@ -131,7 +134,8 @@ export function settingLabelForPath(path) {
   if (path.startsWith('autoCapture.idle.')) return '待機カメラ位置'
   if (path.startsWith('autoCapture.capture.')) return '自動撮影 撮影方式'
   if (path.startsWith('autoCapture.views.')) return '構図設定'
-  if (path.startsWith('autoCapture.schedule.')) return '自動定期撮影'
+  if (path.startsWith('autoCapture.schedule.')) return 'カメラの定期撮影'
+  if (path.startsWith('multiCamera.')) return 'マルチカメラの定期撮影'
   if (path.startsWith('autoCapture.stream.') || path.startsWith('autoCapture.output.')) return '自動撮影 撮影・出力'
   if (path.startsWith('autoCapture.discord.')) return '自動撮影 Discord投稿'
   if (path.startsWith('autoCapture.restore.')) return '撮影後復元'

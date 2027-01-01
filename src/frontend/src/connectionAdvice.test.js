@@ -91,13 +91,17 @@ test('最後の位置があれば未受信・不明の警告を出さず、新�
 test('基準位置を必要としない定期Spout撮影でAvatarBeaconを要求しない', () => {
   const status = { ...modeZero, beacon: {} }
   const config = {
-    autoCapture: { schedule: { enabled: true }, views: [{ id: 'front', coordinateSpace: 'player_local' }] },
+    multiCamera: { schedule: { enabled: true } },
+    autoCapture: { schedule: { enabled: false }, views: [{ id: 'front', coordinateSpace: 'player_local' }] },
     scheduledCollage: { panels: [{ view: 'front', sender: 'VRCSender1' }] }
   }
   const label = scheduledSpout => connectionAdvice(status, connectionContext(status, { ...config, scheduledSpout }, list, 3111)).label
   assert.equal(label({ mode: 'senders' }), 'VRChatと接続中')
   assert.equal(label({ mode: 'dolly', nativeLocal: true }), 'VRChatと接続中')
   assert.equal(label({ mode: 'dolly' }), '自分の位置が不明')
+  config.autoCapture.schedule.enabled = true
+  assert.equal(label({ mode: 'senders' }), '自分の位置が不明')
+  config.autoCapture.schedule.enabled = false
   config.autoCapture.views[0].coordinateSpace = 'world'
   assert.equal(label({ mode: 'dolly' }), 'VRChatと接続中')
 })

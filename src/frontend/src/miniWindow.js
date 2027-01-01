@@ -8,7 +8,12 @@ export const MiniWindow = {
     photos() { return sortPhotos(this.app.state.history).slice(0, 24) },
     photo() { return this.photos.find(({ id }) => id === this.selectedId) || this.photos[0] || null },
     recent() { return this.photos.filter((item) => item !== this.photo).slice(0, 4) },
-    scheduled() { return Boolean(this.app.autoCaptureSettings.schedule?.enabled) }
+    timers() {
+      const config = this.app.state.config
+      const rows = [{ name: 'カメラ', multi: false, enabled: config?.autoCapture?.schedule?.enabled }]
+      if (config?.scheduledCollage) rows.push({ name: 'マルチカメラ', multi: true, enabled: config.multiCamera?.schedule.enabled })
+      return rows
+    }
   },
   watch: {
     // 新しい写真が届いたら、選んでいた写真より最新の1枚を優先して見せる。
@@ -34,11 +39,14 @@ export const MiniWindow = {
         <button type="button" class="secondary with-icon danger-button" @click="app.requestDelete([photo])" :disabled="!photo || photo.pinned"><app-icon name="trash" />消す</button>
       </div>
       <div v-if="recent.length" class="mini-recent"><button v-for="item in recent" :key="item.id" type="button" :aria-label="photoWhen(item) + 'の写真を選ぶ'" @click="selectedId = item.id"><img v-if="app.photoSource(item)" :src="app.photoSource(item, 320)" alt="" @error="app.photoFailed(item)" /></button></div>
-      <footer>
-        <capture-progress />
-        <button type="button" class="secondary with-icon" :class="{ 'danger-button': scheduled }" @click="app.toggleAutoCapture">
-          <app-icon :name="scheduled ? 'stop' : 'timer'" />{{ scheduled ? '止める' : '始める' }}
-        </button>
+      <footer :class="{ paired: timers.length > 1 }">
+        <div v-for="timer in timers" :key="timer.name" class="mini-timer">
+          <span v-if="timers.length > 1">{{ timer.name }}</span>
+          <capture-progress :multi="timer.multi" />
+          <button type="button" class="secondary with-icon" :class="{ 'danger-button': timer.enabled }" :aria-label="timer.name + (timer.enabled ? 'の定期撮影を止める' : 'の定期撮影を始める')" @click="app.toggleAutoCapture(timer.multi)">
+            <app-icon :name="timer.enabled ? 'stop' : 'timer'" />{{ timer.enabled ? '止める' : '始める' }}
+          </button>
+        </div>
       </footer>
     </section>
   `

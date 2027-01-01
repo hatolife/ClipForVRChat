@@ -50,9 +50,15 @@ export const AppNavigation = {
         </button>
       </div>
       <div class="nav-bottom">
-        <section class="nav-progress" v-if="app.captureStatus?.enabled && !['camera', 'automation'].includes(app.screen)" aria-label="自動撮影の状況">
-          <div class="nav-caption"><app-icon name="timer" />{{ app.captureTarget }}</div>
-          <capture-progress bar />
+        <section v-if="app.screen !== 'automation' && (app.multiCaptureStatus?.enabled || (app.captureStatus?.enabled && app.screen !== 'camera'))" class="nav-progress" aria-label="定期撮影の状況">
+          <div v-if="app.captureStatus?.enabled && app.screen !== 'camera'" class="nav-timer">
+            <div class="nav-caption"><app-icon name="camera" />カメラ ・ {{ app.captureTarget }}</div>
+            <capture-progress bar />
+          </div>
+          <div v-if="app.multiCaptureStatus?.enabled" class="nav-timer">
+            <div class="nav-caption" :title="app.multiCaptureTarget"><app-icon name="grid" />マルチカメラ</div>
+            <capture-progress multi bar />
+          </div>
         </section>
         <button type="button" class="nav-item" :class="{ active: settingsOpen }" title="設定、使い方、情報" aria-label="設定、使い方、情報" :disabled="app.multiCameraBusy" @click="app.navigateTo('settings')">
           <app-icon name="settings" /><span>設定・使い方</span>

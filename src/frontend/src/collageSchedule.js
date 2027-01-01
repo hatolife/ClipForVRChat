@@ -16,7 +16,7 @@ export function recentLayout(key) {
   return {}
 }
 
-// 同じタイマーを使うカメラ画面と自動化画面でも、実際に撮影する入力を示す。
+// マルチカメラで実際に撮影する入力を数える。
 export function scheduleInputs(config) {
   const source = config?.scheduledSpout?.mode === 'senders' ? 'sender' : 'view'
   return scheduleViews(config?.scheduledCollage, source)

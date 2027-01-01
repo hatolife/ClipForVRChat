@@ -1,6 +1,6 @@
 import { api } from './appApi.js'
 import { collagePhotoPaths, scheduleViews } from './collageModel.js'
-import { scheduleTarget } from './collageSchedule.js'
+import { scheduleInputs, scheduleTarget } from './collageSchedule.js'
 import { missingWebhookSources, postingChanges } from './automationRules.js'
 import { connectionAdvice, connectionContext } from './connectionAdvice.js'
 
@@ -14,7 +14,7 @@ export const workspace = {
       multiCameraDraft: null,
       multiCameraBusy: false,
       scheduleFromEditor: false,
-      scheduleDraft: null,
+      scheduleDraft: {},
       dollyRunning: false,
       savedConfigJSON: '',
       configDirty: false,
@@ -22,6 +22,7 @@ export const workspace = {
       configQueue: Promise.resolve(true),
       postingConfirmation: null,
       captureStatus: null,
+      multiCaptureStatus: null,
       connection: null,
       connectionTimer: null,
       deleteRequest: null,
@@ -35,7 +36,11 @@ export const workspace = {
       return scheduleViews(this.state.config?.scheduledCollage)
     },
     captureTarget() {
-      return scheduleTarget(this.state.config, this.enabledAutoCaptureViewCount)
+      return this.enabledAutoCaptureViewCount + '構図'
+    },
+    multiCaptureTarget() {
+      const config = this.state.config
+      return config?.scheduledCollage ? scheduleTarget(config, scheduleInputs(config).length) : '配置は未保存'
     },
     screen() {
       return this.isSettings ? 'settings' : this.view
@@ -44,7 +49,8 @@ export const workspace = {
       return connectionContext(this.connection, this.state.config, this.spoutStatus)
     },
     advice() {
-      return connectionAdvice(this.connection, this.connectionContext, this.captureStatus)
+      const status = this.multiCaptureStatus?.unchangedViews ? this.multiCaptureStatus : this.captureStatus
+      return connectionAdvice(this.connection, this.connectionContext, status)
     },
     webhookMissingSources() {
       return this.state.config ? missingWebhookSources(this.state.config) : []
@@ -77,7 +83,7 @@ export const workspace = {
     async startWorkspace() {
       this.rememberAppliedConfig()
       window.runtime?.EventsOn?.('auto-capture:status', (status) => {
-        this.captureStatus = status
+        this.updateCaptureStatus(status)
       })
       this.connectionTimer = window.setInterval(() => { void this.refreshConnection() }, connectionPollMs)
       await Promise.all([this.refreshConnection(), this.refreshCaptureStatus()])
@@ -98,12 +104,16 @@ export const workspace = {
         this.connection = null
       }
     },
+    updateCaptureStatus(status) {
+      this.captureStatus = status?.camera ?? null
+      this.multiCaptureStatus = status?.multiCamera ?? null
+    },
     async refreshCaptureStatus() {
       if (!api?.GetAutoCaptureStatus) return
       try {
-        this.captureStatus = await api.GetAutoCaptureStatus()
+        this.updateCaptureStatus(await api.GetAutoCaptureStatus())
       } catch {
-        this.captureStatus = null
+        this.updateCaptureStatus(null)
       }
     },
     rememberAppliedConfig(config = this.state.config) {
@@ -170,17 +180,19 @@ export const workspace = {
       }
       await this.navigateTo('multiCamera', { mode, files })
     },
-    async applyScheduledCollage(layout, spout, timing) {
+    async applyCaptureTimer(multi, plan, timing) {
+      // 配置と開始をまとめて保存。もう一方の撮影予定や未保存の入力は変えない。
       const cfg = this.state.config
-      // 方式・配置・開始を1回で保存し、投稿確認を取り消したときもまとめて元に戻す。
-      const clearing = cfg.scheduledCollage && !layout
-      cfg.scheduledCollage = layout
-      cfg.scheduledSpout = spout
-      if (timing) Object.assign(cfg.autoCapture.schedule, timing)
+      if (multi) {
+        cfg.scheduledCollage = plan.layout
+        cfg.scheduledSpout = plan.spout
+      }
+      Object.assign((multi ? cfg.multiCamera : cfg.autoCapture).schedule, timing)
       this.commitConfig()
       if (!(await this.flushConfig())) return false
       await this.refreshCaptureStatus()
-      this.showToast(timing?.enabled ? '定期撮影を開始しました。' : clearing ? '定期撮影の合成を解除しました。' : '定期撮影の設定を保存しました。')
+      const name = multi ? 'マルチカメラ' : 'カメラ'
+      this.showToast(name + (timing.enabled ? 'の定期撮影を開始しました。' : 'の定期撮影の設定を保存しました。'))
       return true
     },
     async saveCollageView(view, editBase) {
@@ -194,17 +206,24 @@ export const workspace = {
       this.commitConfig()
       if (!(await this.flushConfig())) throw new Error(this.error || '構図を保存できませんでした。')
     },
-    async toggleAutoCapture() {
-      const enabled = !this.autoCaptureSettings.schedule.enabled
-      if (enabled && !this.enabledAutoCaptureViewCount && !this.effectiveAutoCapturePreplacedLocalAnchor) {
+    async toggleAutoCapture(multi = false) {
+      const cfg = this.state.config
+      const schedule = multi ? cfg.multiCamera.schedule : cfg.autoCapture.schedule
+      const enabled = !schedule.enabled
+      if (enabled && multi && !cfg.scheduledCollage) {
+        this.error = '「自動化」でマルチカメラの配置を保存してください。'
+        return false
+      }
+      if (enabled && !multi && !this.enabledAutoCaptureViewCount && !this.effectiveAutoCapturePreplacedLocalAnchor) {
         this.error = '撮影する構図がありません。カメラ画面で構図を1つ以上オンにしてください。'
         return
       }
-      this.logUserAction('button_click', `auto_capture_schedule enabled=${enabled}`)
-      this.autoCaptureSettings.schedule.enabled = enabled
+      this.logUserAction('button_click', `auto_capture_schedule multi=${multi} enabled=${enabled}`)
+      schedule.enabled = enabled
       this.commitConfig()
-      await this.flushConfig()
+      const saved = await this.flushConfig()
       await this.refreshCaptureStatus()
+      return saved
     },
     photoSource(item, width = 640) {
       if (!item) return ''

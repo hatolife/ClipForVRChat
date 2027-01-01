@@ -8,6 +8,8 @@ export function withAutoCaptureDefaults(config) {
   const autoCapture = config.autoCapture
   autoCapture.schedule ||= {}
   if (autoCapture.schedule.captureOnStart === undefined) autoCapture.schedule.captureOnStart = true
+  // 未設定のまま設定画面を開いた場合も、2本目はオフのままにする。
+  config.multiCamera ||= { schedule: { ...autoCapture.schedule, enabled: false }, actions: {}, uploadDiscord: false }
   autoCapture.osc ||= {}
   autoCapture.osc.forward ||= {}
   if (autoCapture.osc.forward.enabled === undefined) autoCapture.osc.forward.enabled = false

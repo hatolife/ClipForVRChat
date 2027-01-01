@@ -46,15 +46,27 @@ test('折りたたみを復元しても画面名、現在地、撮影状況を�
 })
 
 test('撮影画面ではカウントダウンを二重に表示せず、合成処理中は画面移動を防ぐ', async () => {
-  assert.match(await navigation('multiCamera'), /自動撮影の状況/)
+  assert.match(await navigation('multiCamera'), /定期撮影の状況/)
   for (const screen of ['camera', 'automation']) {
     const html = await navigation(screen, { multiCameraBusy: true })
-    assert.doesNotMatch(html, /自動撮影の状況/)
+    assert.doesNotMatch(html, /定期撮影の状況/)
     assert.equal((html.match(/aria-current="page"/g) || []).length, 1)
     const modes = html.match(/<nav\b[^>]*>(.*?)<\/nav>/s)[1]
     assert.equal((modes.match(/ disabled/g) || []).length, 4)
   }
-  assert.doesNotMatch(await navigation('main', { captureStatus: { enabled: false } }), /自動撮影の状況/)
+  assert.doesNotMatch(await navigation('main', { captureStatus: { enabled: false } }), /定期撮影の状況/)
+})
+
+test('両タイマーを表示し、カメラ画面ではマルチカメラの待機だけをサイドバーに残す', async () => {
+  const pair = { multiCaptureStatus: { enabled: true, phase: 'queued' } }
+  const both = await navigation('main', pair)
+  assert.match(both, /順番待ち/)
+  assert.match(both, /撮影中/)
+  assert.equal((both.match(/class="nav-timer"/g) || []).length, 2)
+  const camera = await navigation('camera', pair)
+  assert.match(camera, /順番待ち/)
+  assert.doesNotMatch(camera, /撮影中/)
+  assert.doesNotMatch(await navigation('automation', pair), /定期撮影の状況/)
 })
 
 test('写真の検索ショートカットは一覧のあるときだけ働き、確認中の操作を奪わない', () => {

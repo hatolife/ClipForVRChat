@@ -4,9 +4,9 @@ import { captureSummary } from './connectionAdvice.js'
 export const CaptureProgress = {
   name: 'CaptureProgress',
   inject: ['app'],
-  props: { bar: { type: Boolean, default: false } },
+  props: { multi: Boolean, bar: { type: Boolean, default: false } },
   data() { return { now: Date.now(), timer: null } },
-  computed: { summary() { return captureSummary(this.app.captureStatus, this.now) } },
+  computed: { summary() { return captureSummary(this.multi ? this.app.multiCaptureStatus : this.app.captureStatus, this.now) } },
   mounted() { this.timer = window.setInterval(() => { this.now = Date.now() }, 500) },
   unmounted() { window.clearInterval(this.timer) },
   template: `

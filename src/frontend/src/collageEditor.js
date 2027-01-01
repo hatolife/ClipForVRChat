@@ -28,7 +28,7 @@ export const MultiCameraScreen = {
     const files = request?.files || []
     const saved = resume || recentLayout(request?.mode === '画像' ? photoKey : recentKey)
     const editSchedule = request?.mode === '定期撮影' || request?.mode === '順次撮影'
-    const fromSchedule = editSchedule || (!request && !resume && (!saved.layout || config.autoCapture?.schedule?.enabled))
+    const fromSchedule = editSchedule || (!request && !resume && (!saved.layout || config.multiCamera?.schedule?.enabled))
     const recent = (fromSchedule && scheduledEditor(config)) || saved
     const mode = request?.mode && !editSchedule ? request.mode : recent.mode || (editSchedule ? '順次撮影' : 'Spout')
     const initial = files.length ? photoLayout(files, recent.layout) : clone(recent.layout || preset('メイン＋2'))
@@ -54,7 +54,7 @@ export const MultiCameraScreen = {
     }
   },
   computed: {
-    timerRunning() { return Boolean(this.app.state.config.autoCapture.schedule.enabled) },
+    timerRunning() { return Boolean(this.app.state.config.autoCapture.schedule.enabled || this.app.state.config.multiCamera?.schedule?.enabled) },
     navigationLocked() { return this.savingView || (this.busy && !this.editing) },
     ...cameraBasis,
     outputHint() {
@@ -62,7 +62,7 @@ export const MultiCameraScreen = {
       const posting = this.sequential ? config.autoCapture.discord.enabled && config.autoCapture.discord.includeImages : config.output.uploadDiscord
       const local = this.sequential || config.output.saveLocal
       const actions = [local && '端末に保存', posting && discordPost(config, this.sequential)].filter(Boolean)
-      return (this.mode === 'Spout' ? '単発撮影は' : '') + (this.sequential ? '「自動撮影」' : '「手で入れた画像」') + 'の設定で' + (actions.join('・') || '保存先を選んでください') + '。'
+      return (this.mode === 'Spout' ? '単発撮影は' : '') + (this.sequential ? '「カメラの定期撮影」' : '「手で入れた画像」') + 'の設定で' + (actions.join('・') || '保存先を選んでください') + '。'
     },
     views() {
       const source = this.app.autoCaptureViews

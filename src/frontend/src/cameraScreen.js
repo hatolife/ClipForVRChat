@@ -64,7 +64,7 @@ export const CameraScreen = {
     round,
     ...cameraPose,
     included(view) {
-      return this.app.state.config.scheduledCollage ? this.app.scheduledViews.includes(view.id) : view.enabled
+      return view.enabled
     },
     commit() { this.app.commitConfig() },
     toggle(view, key) {
@@ -222,8 +222,7 @@ export const CameraScreen = {
           </button>
           <div class="shot-name">
             <strong :title="item.name">{{ item.name || '名前なし' }}</strong>
-            <span v-if="app.state.config.scheduledCollage" class="subtle">{{ included(item) ? '合成に使用' : '対象外' }}</span>
-            <label v-else class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
+            <label class="switch" :title="item.enabled ? '撮影する' : '撮影しない'"><input type="checkbox" :checked="item.enabled" :aria-label="item.name + 'を撮影する'" @change="toggle(item, 'enabled')" /><span></span></label>
           </div>
         </article>
         <button type="button" class="secondary with-icon" @click="addView"><app-icon name="plus" />構図を追加</button>
@@ -329,7 +328,7 @@ export const CameraScreen = {
             <button type="button" class="secondary" @click="intervalOpen = false">閉じる</button>
           </div>
         </div>
-        <button type="button" class="with-icon" :class="{ 'secondary danger-button': schedule.enabled }" @click="app.toggleAutoCapture"><app-icon :name="schedule.enabled ? 'stop' : 'timer'" />{{ schedule.enabled ? '自動撮影を止める' : '自動撮影を始める' }}</button>
+        <button type="button" class="with-icon" :class="{ 'secondary danger-button': schedule.enabled }" @click="app.toggleAutoCapture()"><app-icon :name="schedule.enabled ? 'stop' : 'timer'" />{{ schedule.enabled ? 'カメラの撮影を止める' : 'カメラの撮影を始める' }}</button>
       </footer>
     </section>
   `

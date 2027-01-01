@@ -11,13 +11,13 @@ export const AutomationPanel = {
   data() { return { actions: automationActions, sources: automationSources, shownWebhook: '' } },
   computed: {
     config() { return this.app.state.config },
-    anySave() { return this.sources.some(({ id }) => id !== 'autoCapture' && actionEnabled(this.config, id, 'saveLocal')) },
+    anySave() { return this.sources.some(({ id }) => !['autoCapture', 'multiCamera'].includes(id) && actionEnabled(this.config, id, 'saveLocal')) },
     webhooks() {
       return [
         { id: 'manual', label: 'ふだんの投稿', note: '' },
         { id: 'photo', label: 'VRChatの写真', note: '空ならふだんの投稿先' },
         { id: 'screenshot', label: 'スクリーンショット', note: '空ならふだんの投稿先' },
-        { id: 'autoCapture', label: '自動撮影', note: '空ならふだんの投稿先' }
+        { id: 'autoCapture', label: '定期撮影（共通）', note: '空ならふだんの投稿先' }
       ].map((row) => ({ ...row, path: this.sources.find(({ id }) => id === row.id).webhookPath }))
     }
   },
@@ -25,13 +25,15 @@ export const AutomationPanel = {
     actionEnabled,
     actionLocked,
     valueAt,
+    isTimer(source) { return source.id === 'autoCapture' || source.id === 'multiCamera' },
     enabled(source) { return sourceEnabled(this.config, source.id) },
     detail(source) {
       if (source.id === 'manual') return 'ドロップ、クリップボード'
-      if (source.id === 'autoCapture') {
+      if (this.isTimer(source)) {
         if (!this.app.isSettings && !this.enabled(source)) return '上の「定期撮影」の設定で開始'
-        const interval = intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)
-        return interval + '、' + this.app.captureTarget
+        if (source.id === 'multiCamera' && !this.config.scheduledCollage) return '「自動化」で配置を設定'
+        const interval = intervalLabel(this.config[source.id].schedule.captureIntervalSec)
+        return interval + '、' + (source.id === 'multiCamera' ? this.app.multiCaptureTarget : this.app.captureTarget)
       }
       const folder = String(valueAt(this.config, source.directoryPath) || '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')
       return folder ? `${folder} を見張る` : '見張るフォルダが未設定です'
@@ -45,8 +47,8 @@ export const AutomationPanel = {
       // clickをキャンセルすると、保存後の描画より後にブラウザがチェックを元に戻す。
       // 確認待ちや入力エラーの間も、反映済みの値だけをスイッチに表示する。
       event.currentTarget.checked = this.enabled(source)
-      if (source.id === 'autoCapture' && !this.app.isSettings) {
-        const timer = this.$refs.timer
+      if (this.isTimer(source) && !this.app.isSettings) {
+        const timer = this.$refs[source.id]
         if (timer.running) return timer.stop()
         if (timer.timerProblem) return timer.focusProblem()
         return timer.apply(true)
@@ -83,7 +85,14 @@ export const AutomationPanel = {
   },
   template: `
     <div class="automation">
-      <capture-schedule v-if="!app.isSettings" ref="timer" />
+      <section v-if="!app.isSettings" class="capture-schedules" aria-label="定期撮影">
+        <header class="schedule-heading">
+          <h2>定期撮影</h2>
+          <p class="subtle">両方をオンにできます。撮影時刻が重なると順番に撮影します。</p>
+        </header>
+        <capture-schedule ref="autoCapture" />
+        <capture-schedule ref="multiCamera" multi />
+      </section>
       <header class="automation-head">
         <h2>届いた画像の扱い</h2>
         <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '下の変更は自動保存されます。Discordへの投稿が増えるときは確認します。' }}</p>
@@ -95,14 +104,14 @@ export const AutomationPanel = {
             <tr v-for="source in sources" :key="source.id" :class="{ off: !enabled(source) }">
               <th scope="row">
                 <div>
-                  <label v-if="source.enabledPath" class="switch"><input type="checkbox" :checked="enabled(source)" :aria-label="source.label + 'を自動で扱う'" @change="toggleSource(source, $event)" /><span></span></label>
+                  <label v-if="source.enabledPath" class="switch"><input type="checkbox" :checked="enabled(source)" :disabled="app.isSettings && source.id === 'multiCamera' && !config.scheduledCollage" :aria-label="source.label + 'を自動で扱う'" @change="toggleSource(source, $event)" /><span></span></label>
                   <i v-else class="switch-space"></i>
                   <span><strong>{{ source.label }}</strong><small>{{ detail(source) }}</small></span>
                 </div>
               </th>
               <td v-for="action in actions" :key="action.id">
                 <button type="button" role="checkbox" class="tick" :class="{ on: actionEnabled(config, source.id, action.id) }" :aria-checked="actionEnabled(config, source.id, action.id)" :aria-label="source.label + '：' + action.label" :disabled="actionLocked(source.id, action.id)" :title="actionLocked(source.id, action.id) ? '似た写真の扱いは「設定」の「撮影処理」で変更できます' : ''" @click="toggleAction(source, action)"><app-icon name="check" /><span>{{ action.label }}</span></button>
-                <small v-if="source.id === 'autoCapture' && action.id === 'saveLocal' && config.autoCapture.similarity?.mode === 'all'">似た写真は省く</small>
+                <small v-if="isTimer(source) && action.id === 'saveLocal' && config.autoCapture.similarity?.mode === 'all'">似た写真は省く</small>
                 <small v-if="action.id === 'uploadDiscord' && postingNote(source)" :class="{ warning: postingNote(source) === '投稿先が未設定' }">{{ postingNote(source) }}</small>
               </td>
             </tr>
@@ -122,7 +131,7 @@ export const AutomationPanel = {
         <section>
           <h3><app-icon name="folder" />フォルダ</h3>
           <div class="line"><span>保存先</span><div class="input-with-button"><input aria-label="保存先" :value="config.image.outputDirectory" placeholder="./output" @change="setPath('image.outputDirectory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'image.outputDirectory')">選ぶ</button></div></div>
-          <div class="line"><span>自動撮影の保存先</span><div class="input-with-button"><input aria-label="自動撮影の保存先" :value="config.autoCapture.output.directory" @change="setPath('autoCapture.output.directory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'autoCapture.output.directory')">選ぶ</button></div></div>
+          <div class="line"><span>定期撮影の保存先（共通）</span><div class="input-with-button"><input aria-label="自動撮影の保存先" :value="config.autoCapture.output.directory" @change="setPath('autoCapture.output.directory', $event.target.value)" /><button type="button" class="secondary" @click="choose('output', 'autoCapture.output.directory')">選ぶ</button></div></div>
           <template v-for="source in sources.slice(1, 3)" :key="source.id">
             <div class="line"><span>{{ source.id === 'photo' ? 'VRChatの写真を見張る場所' : 'スクリーンショットを見張る場所' }}</span><div class="input-with-button"><input :aria-label="source.label + 'を見張る場所'" :value="valueAt(config, source.directoryPath)" @change="setPath(source.directoryPath, $event.target.value)" /><button type="button" class="secondary" @click="choose(source.id, source.directoryPath)">選ぶ</button></div></div>
             <p v-if="folderWarning(source)" class="setting-note warning">{{ folderWarning(source) }}</p>

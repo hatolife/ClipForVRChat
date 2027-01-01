@@ -18,6 +18,12 @@ const actionPaths = Object.freeze({
   },
   photo: Object.fromEntries(automationActions.map(({ id }) => [id, `automation.photo.${id}`])),
   screenshot: Object.fromEntries(automationActions.map(({ id }) => [id, `automation.screenshot.${id}`])),
+  multiCamera: {
+    resize: 'multiCamera.actions.resize',
+    uploadDiscord: 'multiCamera.uploadDiscord',
+    copyUrl: 'multiCamera.actions.copyUrl',
+    detectQr: 'multiCamera.actions.detectQr'
+  },
   autoCapture: {
     resize: 'automation.autoCapture.resize',
     uploadDiscord: 'autoCapture.discord.enabled',
@@ -30,7 +36,8 @@ export const automationSources = Object.freeze([
   { id: 'manual', label: '手で入れた画像', enabledPath: '', directoryPath: '', webhookPath: 'discord.webhookUrl' },
   { id: 'photo', label: 'VRChatで撮った写真', enabledPath: 'autoPhoto.enabled', directoryPath: 'autoPhoto.photoDirectory', webhookPath: 'autoPhoto.webhookUrl' },
   { id: 'screenshot', label: 'スクリーンショット', enabledPath: 'screenshotAutoPost.enabled', directoryPath: 'screenshotAutoPost.screenshotDirectory', webhookPath: 'screenshotAutoPost.webhookUrl' },
-  { id: 'autoCapture', label: '自動撮影', enabledPath: 'autoCapture.schedule.enabled', directoryPath: '', webhookPath: 'autoCapture.discord.webhookUrl' }
+  { id: 'autoCapture', label: 'カメラの定期撮影', enabledPath: 'autoCapture.schedule.enabled', directoryPath: '', webhookPath: 'autoCapture.discord.webhookUrl' },
+  { id: 'multiCamera', label: 'マルチカメラの定期撮影', enabledPath: 'multiCamera.schedule.enabled', directoryPath: '', webhookPath: 'autoCapture.discord.webhookUrl' }
 ])
 
 export function valueAt(source, path) {
@@ -50,7 +57,7 @@ export function setValueAt(source, path, value) {
 
 // 自動撮影の保存は常に有効。似た写真の扱いは「撮影処理」で指定する。
 export function actionLocked(source, action) {
-  return source === 'autoCapture' && action === 'saveLocal'
+  return (source === 'autoCapture' || source === 'multiCamera') && action === 'saveLocal'
 }
 
 export function actionEnabled(config, source, action) {
@@ -79,7 +86,7 @@ export function discordPost(config, automated, subject = '') {
   return subject + 'Discordに投稿（' + target + '）'
 }
 
-// 定期撮影の合成を切り替えると投稿する画像が変わる。切り替える前にユーザーに知らせる。
+// マルチカメラだけ、撮影方法や合成に使う入力が変わるときも確認する。
 function collagePosting(config) {
   const layout = config.scheduledCollage
   if (!layout) return ''
@@ -90,9 +97,9 @@ function collagePosting(config) {
 
 function posting(config, source) {
   return {
-    collage: source.id === 'autoCapture' ? collagePosting(config) : '',
-    inputs: source.id === 'autoCapture' && config.scheduledSpout
-      ? JSON.stringify(config.scheduledCollage?.panels?.map(p => config.scheduledSpout.mode === 'senders' ? p.sender : p.view))
+    collage: source.id === 'multiCamera' ? collagePosting(config) : '',
+    inputs: source.id === 'multiCamera' && config.scheduledCollage
+      ? JSON.stringify(config.scheduledCollage?.panels?.map(p => config.scheduledSpout?.mode === 'senders' ? p.sender : p.view))
       : '',
     active: sourceEnabled(config, source.id) && actionEnabled(config, source.id, 'uploadDiscord'),
     target: webhookFor(config, source.id),

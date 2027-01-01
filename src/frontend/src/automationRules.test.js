@@ -10,6 +10,7 @@ function makeConfig() {
     discord: { webhookUrl: 'https://discord.com/api/webhooks/1/a' },
     autoPhoto: { enabled: false, photoDirectory: 'C:/VRChat', webhookUrl: '' },
     screenshotAutoPost: { enabled: true, screenshotDirectory: 'C:/Shots', webhookUrl: 'https://discord.com/api/webhooks/2/b' },
+    multiCamera: { schedule: { enabled: false }, uploadDiscord: true, actions: {} },
     autoCapture: { schedule: { enabled: false }, discord: { enabled: true, webhookUrl: '' } }
   }
 }
@@ -52,17 +53,35 @@ test('投稿先がない種類を見つける', () => {
   assert.deepEqual(missingWebhookSources(config).map(({ id }) => id), ['photo'])
 })
 
-test('定期撮影の投稿対象が切り替わるときは投稿先が同じでも確認する', () => {
+test('カメラの定期撮影中でも、配置を保存しただけで投稿は増えない', () => {
   const config = makeConfig()
   config.autoCapture.schedule.enabled = true
   const apply = c => { c.scheduledCollage = { onlyComposite: true } }
-  assert.deepEqual(changed(apply, config), ['autoCapture'])
+  assert.deepEqual(changed(apply, config), [])
   apply(config)
-  assert.deepEqual(changed(c => { c.scheduledCollage.onlyComposite = false }, config), ['autoCapture'])
-  assert.deepEqual(changed(c => { c.scheduledCollage = null }, config), ['autoCapture'])
+  assert.deepEqual(changed(c => { c.multiCamera.schedule.enabled = true }, config), ['multiCamera'])
+  config.multiCamera.schedule.enabled = true
+  assert.deepEqual(changed(c => { c.scheduledCollage.onlyComposite = false }, config), ['multiCamera'])
   assert.deepEqual(changed(c => { c.scheduledCollage.width = 1920 }, config), [])
-  config.autoCapture.schedule.enabled = false
-  assert.deepEqual(changed(c => { c.scheduledCollage = null }, config), [])
+  assert.deepEqual(changed(c => { c.autoCapture.schedule.enabled = false }, config), [])
+  assert.deepEqual(changed(c => { c.discord.webhookUrl = 'https://example.invalid/new' }, config), ['autoCapture', 'multiCamera'])
+})
+
+test('自動撮影の処理は行ごとに独立し、保存はどちらも有効', () => {
+  const config = makeConfig()
+  config.multiCamera.schedule.enabled = true
+  config.autoCapture.schedule.enabled = true
+  setAction(config, 'autoCapture', 'uploadDiscord', false)
+  assert.equal(actionEnabled(config, 'multiCamera', 'uploadDiscord'), true)
+  for (const id of ['resize', 'copyUrl', 'detectQr']) {
+    setAction(config, 'multiCamera', id, true)
+    assert.equal(actionEnabled(config, 'autoCapture', id), false)
+    assert.equal(actionEnabled(config, 'multiCamera', id), true)
+  }
+  setAction(config, 'multiCamera', 'saveLocal', false)
+  assert.equal(actionEnabled(config, 'multiCamera', 'saveLocal'), true)
+  config.discord.webhookUrl = ''
+  assert.deepEqual(missingWebhookSources(config).map(({ id }) => id), ['multiCamera'])
 })
 
 test('マルチカメラの定期投稿は開始・入力変更・方式変更で確認し、間隔や停止だけなら確認しない', () => {
@@ -70,12 +89,12 @@ test('マルチカメラの定期投稿は開始・入力変更・方式変更�
   cfg.scheduledCollage = { onlyComposite: true, panels: [{ sender: 'A' }, { sender: 'B' }] }
   cfg.scheduledSpout = { mode: 'senders' }
   const active = structuredClone(cfg)
-  active.autoCapture.schedule.enabled = true
+  active.multiCamera.schedule.enabled = true
   const items = postingChanges(cfg, active)
   assert.equal(items.length, 1)
   assert.match(items[0].detail, /Spout送信元の合成画像のみ/)
-  assert.deepEqual(changed(c => { c.scheduledCollage.panels[0].sender = 'C' }, active), ['autoCapture'])
-  assert.deepEqual(changed(c => { c.scheduledSpout.mode = 'dolly' }, active), ['autoCapture'])
-  assert.deepEqual(changed(c => { c.autoCapture.schedule.captureIntervalSec = 10 }, active), [])
-  assert.deepEqual(changed(c => { c.autoCapture.schedule.enabled = false }, active), [])
+  assert.deepEqual(changed(c => { c.scheduledCollage.panels[0].sender = 'C' }, active), ['multiCamera'])
+  assert.deepEqual(changed(c => { c.scheduledSpout.mode = 'dolly' }, active), ['multiCamera'])
+  assert.deepEqual(changed(c => { c.multiCamera.schedule.captureIntervalSec = 10 }, active), [])
+  assert.deepEqual(changed(c => { c.multiCamera.schedule.enabled = false }, active), [])
 })
