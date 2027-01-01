@@ -242,3 +242,22 @@ func TestDollyIdleTabPositionAndExposure(t *testing.T) {
 		t.Fatal("tabs must stay limited to the projected view")
 	}
 }
+
+func TestDollyIdleUpperGlowRequiresContinuity(t *testing.T) {
+	src := idleTestSource(night)
+	lens := idleLens{dollyLens: dollyLens{x: 407, y: 210, radius: 8}, solid: true}
+	cx, y := src.Rect.Min.X+lens.x, src.Rect.Min.Y+lens.y-45
+	for _, sign := range []int{-1, 1} {
+		for dx := 12; dx <= 25; dx++ {
+			src.SetRGBA(cx+sign*dx, y, color.RGBA{0, 38, 20, 255})
+		}
+		src.SetRGBA(cx+sign*27, y, modelGreen)
+		if !lens.coversIdle(src, cx+sign*25, y) || lens.coversIdle(src, cx+sign*27, y) {
+			t.Fatalf("incorrect glow boundary: side=%d", sign)
+		}
+		src.SetRGBA(cx+sign*19, y, night)
+		if lens.coversIdle(src, cx+sign*20, y) {
+			t.Fatal("copied across dark gap")
+		}
+	}
+}

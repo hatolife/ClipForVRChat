@@ -305,7 +305,14 @@ func unlitStrip(src *image.RGBA, x, y, step, r int) int {
 	return -1
 }
 
-func (l idleLens) coversIdle(dx, dy int, c color.RGBA) bool {
+func idleGreen(c color.RGBA) bool {
+	g, b := int(c.G)-int(c.R), int(c.B)-int(c.R)
+	return c.A == 255 && c.R <= 36 && c.G <= 115 && g >= 3 && b >= -2 && b <= g+3
+}
+
+func (l idleLens) coversIdle(src *image.RGBA, x, y int) bool {
+	c := src.RGBAAt(x, y)
+	dx, dy := x-src.Rect.Min.X-l.x, y-src.Rect.Min.Y-l.y
 	if c.A != 255 {
 		return false
 	}
@@ -318,11 +325,28 @@ func (l idleLens) coversIdle(dx, dy int, c color.RGBA) bool {
 	if l.muted && (dy < -3*r || dy > r) && dx >= -3*r && dx <= 3*r && mutedGreen(c) {
 		return true
 	}
-	g, b := int(c.G)-int(c.R), int(c.B)-int(c.R)
-	if dy < -4*r && (dx < -2*r || dx > 2*r) {
+	if !idleGreen(c) {
 		return false
 	}
-	return c.R <= 36 && c.G <= 115 && g >= 3 && b >= -2 && b <= g+3
+	// An oblique view spreads the upper green glow to one side. Follow
+	// it only as far as it stays connected to the tab on this row.
+	if dy < -4*r && (dx < -2*r || dx > 2*r) {
+		if !l.solid || dx < -4*r || dx > 4*r {
+			return false
+		}
+		step := 1
+		if dx > 0 {
+			step = -1
+		}
+		for dx < -2*r || dx > 2*r {
+			x += step
+			dx += step
+			if !idleGreen(src.RGBAAt(x, y)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Keep all non-marker pixels, including foreground hair, even when
@@ -351,7 +375,7 @@ func (l idleLens) darkRows(src *image.RGBA) []image.Point {
 		right := unlitStrip(src, box.Max.X, y, 1, r)
 		if left < 0 && right < 0 {
 			for x := box.Min.X; x < box.Max.X; x++ {
-				if l.coversIdle(x-src.Rect.Min.X-l.x, y-src.Rect.Min.Y-l.y, src.RGBAAt(x, y)) {
+				if l.coversIdle(src, x, y) {
 					return nil
 				}
 			}
@@ -367,7 +391,7 @@ func (l idleLens) replace(src, out *image.RGBA, rows []image.Point) {
 	for j, v := range rows {
 		y := box.Min.Y + j
 		for x := box.Min.X; x < box.Max.X; x++ {
-			if !l.coversIdle(x-a.X, y-a.Y, src.RGBAAt(x, y)) {
+			if !l.coversIdle(src, x, y) {
 				continue
 			}
 			u := box.Min.X - 1 - v.X - (x-box.Min.X)%l.radius
