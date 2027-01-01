@@ -31,6 +31,7 @@ type Link struct {
 	cameraSequence        uint64
 	dollyHandler          func(DollyEvent) bool
 	lastDollyPlay         DollyEvent
+	previousDollyPlay     DollyEvent
 	latestAvatarOSCBasis  avatarOSCBasisState
 	avatarBeaconVersion   string
 	avatarOSCContext      avatarBasisContext

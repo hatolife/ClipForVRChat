@@ -157,19 +157,23 @@ func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, di
 			return writeErr
 		}
 		sendCameraMasks(c, v)
-		err = r.atStreamPose(ctx, c, route.Path, v.Pose, func() error {
+		err = r.atStreamPose(ctx, c, route.Path, v.Pose, func(move cameraMove) error {
 			settle := ac.Capture.SettleDelayMS
 			if v.SettleDelayMS > 0 {
 				settle = v.SettleDelayMS
 			}
-			if !sleepContext(ctx, time.Duration(settle)*time.Millisecond) || !r.waitCaptureDelay(ctx, v, item.name) {
+			// The arrival check includes the initial stable render interval.
+			if !sleepContext(ctx, max(0, time.Duration(settle)*time.Millisecond-streamRenderDelay)) || !r.waitCaptureDelay(ctx, v, item.name) || ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if _, _, arrived := r.Feedback.streamArrival(move); !arrived || r.Feedback.DollyStoppedSince(move.sent) {
+				return errors.New("撮影の直前にカメラの位置または再生状態が変わりました")
 			}
 			frame, e := session.Capture()
 			if e != nil {
 				return e
 			}
-			if !frame.OK || frame.Index != i+1 || !strings.EqualFold(frame.SenderName, "VRCSender1") {
+			if !frame.OK || frame.Index != i+1 || !strings.EqualFold(frame.SenderName, "VRCSender1") || r.Feedback.DollyStoppedSince(move.sent) {
 				return errors.New("再撮影の映像を確認できませんでした")
 			}
 			if r.OnSpoutFrame != nil {

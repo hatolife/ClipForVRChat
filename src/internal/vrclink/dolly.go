@@ -35,7 +35,7 @@ func (l *Link) handleDolly(address, tags string, payload []byte, now time.Time) 
 	}
 	l.mu.Lock()
 	if address == "/dolly/Play" {
-		l.lastDollyPlay = event
+		l.previousDollyPlay, l.lastDollyPlay = l.lastDollyPlay, event
 	}
 	handler := l.dollyHandler
 	l.mu.Unlock()
@@ -62,6 +62,12 @@ func (l *Link) CameraFeedback(cfg appcore.Config) appcore.CameraFeedback {
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			return !l.lastDollyPlay.Playing && !l.lastDollyPlay.At.Before(start) && !l.lastDollyPlay.At.After(time.Now())
+		},
+		DollyStopConfirmedSince: func(start time.Time) bool {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			first, last := l.previousDollyPlay, l.lastDollyPlay
+			return !first.Playing && !last.Playing && !first.At.Before(start) && !last.At.Before(first.At) && !last.At.After(time.Now())
 		},
 		Sequence: func() uint64 {
 			l.mu.Lock()

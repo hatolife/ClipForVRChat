@@ -38,6 +38,15 @@ func rotationGap(a, b CameraVector3Config) float64 {
 	return max(math.Abs(math.Remainder(a.X-b.X, 360)), math.Abs(math.Remainder(a.Y-b.Y, 360)), math.Abs(math.Remainder(a.Z-b.Z, 360)))
 }
 
+func (f CameraFeedback) streamArrival(move cameraMove) (float64, float64, bool) {
+	got, at, seq := f.Pose()
+	distance, angle := cameraDistance(got.Position, move.pose.Position), rotationGap(got.Rotation, move.pose.Rotation)
+	fresh := CameraReplyAfter(at, seq, move.sent, move.before) && !at.After(time.Now())
+	return distance, angle, fresh && distance <= .05 && angle <= 1.5
+}
+
+const streamRenderDelay = 90 * time.Millisecond
+
 // Require positive feedback for each replacement, including the first.
 // OSC stops repeating Pose once the camera comes to rest. A stable sample
 // from this play can still confirm the position after the render delay.
@@ -48,16 +57,18 @@ func (f CameraFeedback) waitStreamArrival(ctx context.Context, move cameraMove, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if f.DollyStoppedSince(move.sent) {
+		// A delayed notification for the previous stop may cross the next
+		// start. Never accept a position during that transition.
+		stopped := f.DollyStoppedSince(move.sent)
+		if stopped && time.Since(move.sent) > 450*time.Millisecond {
 			return errors.New("移動中にDollyの再生が停止しました")
 		}
-		got, at, seq := f.Pose()
-		distance, angle := cameraDistance(got.Position, move.pose.Position), rotationGap(got.Rotation, move.pose.Rotation)
-		if CameraReplyAfter(at, seq, move.sent, move.before) && !at.After(time.Now()) && distance <= .05 && angle <= 1.5 {
+		distance, angle, arrived := f.streamArrival(move)
+		if !stopped && arrived {
 			if near.IsZero() {
 				near = time.Now()
 			}
-			if time.Since(near) >= 90*time.Millisecond {
+			if time.Since(near) >= streamRenderDelay {
 				diagAutoCapture(log, "stream recovery arrival: error_m=%.4f angle_deg=%.2f elapsed_ms=%d", distance, angle, time.Since(move.sent).Milliseconds())
 				return nil
 			}
@@ -78,16 +89,25 @@ func (r *AutoCaptureRunner) stopRecovery(c oscClient) error {
 	if err := c.sendBool("/dolly/Play", false); err != nil {
 		return err
 	}
+	// A first OSC reply can precede VRChat's update by several frames.
+	// Do not import the next path during that window.
+	confirm := r.Feedback.DollyStopConfirmedSince
+	if confirm == nil {
+		confirm = r.Feedback.DollyStoppedSince
+	}
 	for time.Since(started) < 500*time.Millisecond {
-		if r.Feedback.DollyStoppedSince(started) {
+		if confirm(started) {
 			return nil
 		}
-		time.Sleep(12 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r.Feedback.DollyStoppedSince(started) && r.StreamRecovery != nil && r.StreamRecovery.Idle != nil && r.StreamRecovery.Idle(context.Background()) {
+		return nil
 	}
 	return errors.New("Dollyの停止を確認できませんでした")
 }
 
-func (r *AutoCaptureRunner) atStreamPose(ctx context.Context, c oscClient, path string, pose CameraPoseConfig, shot func() error) (err error) {
+func (r *AutoCaptureRunner) atStreamPose(ctx context.Context, c oscClient, path string, pose CameraPoseConfig, shot func(cameraMove) error) (err error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -106,7 +126,7 @@ func (r *AutoCaptureRunner) atStreamPose(ctx context.Context, c oscClient, path 
 		return err
 	}
 	if shot != nil {
-		return shot()
+		return shot(move)
 	}
 	return nil
 }

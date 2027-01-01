@@ -58,17 +58,17 @@ func TestRecoveryOnlyAcceptsExportedPark(t *testing.T) {
 }
 
 func TestRecoveryWaitsForPositionAndRotation(t *testing.T) {
-	now := time.Now()
-	move := cameraMove{sent: now, before: 7}
 	var pose CameraPoseConfig
 	pose.Rotation.Y = 359.9
-	if rotationGap(pose.Rotation, move.pose.Rotation) > .11 {
+	if rotationGap(pose.Rotation, CameraVector3Config{}) > .11 {
 		t.Fatal("yaw wrap")
 	}
-	for _, test := range []string{"old sequence", "stale", "wrong direction", "far", "interrupted", "arrived"} {
+	for _, test := range []string{"old sequence", "stale", "wrong direction", "far", "interrupted", "old stop", "arrived"} {
 		t.Run(test, func(t *testing.T) {
 			cfg := pose
 			seq := uint64(8)
+			now := time.Now()
+			move := cameraMove{sent: now, before: 7}
 			at := now
 			switch test {
 			case "old sequence":
@@ -80,10 +80,17 @@ func TestRecoveryWaitsForPositionAndRotation(t *testing.T) {
 			case "far":
 				cfg.Position.Z = .3
 			}
-			f := CameraFeedback{Pose: func() (CameraPoseConfig, time.Time, uint64) { return cfg, at, seq }, DollyStoppedSince: func(time.Time) bool { return test == "interrupted" }}
-			ctx, cancel := context.WithTimeout(t.Context(), 180*time.Millisecond)
+			f := CameraFeedback{Pose: func() (CameraPoseConfig, time.Time, uint64) { return cfg, at, seq }, DollyStoppedSince: func(time.Time) bool {
+				return test == "interrupted" || test == "old stop" && time.Since(now) < 50*time.Millisecond
+			}}
+			want := test == "arrived" || test == "old stop"
+			timeout := 180 * time.Millisecond
+			if want {
+				timeout = time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			if err := f.waitStreamArrival(ctx, move, ""); (err == nil) != (test == "arrived") {
+			if err := f.waitStreamArrival(ctx, move, ""); (err == nil) != want {
 				t.Fatalf("arrival %v", err)
 			}
 		})
