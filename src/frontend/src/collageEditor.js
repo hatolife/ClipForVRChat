@@ -1,7 +1,7 @@
 import { hasPlayerBasis, isLastKnownBasis } from './oscText.js'
 import { markRaw } from 'vue'
 import { api } from './appApi.js'
-import { centeredPanel, hasCustomCenter, collagePhotoPaths, photoLayout, distinctViewPlan, spoutViews, oppositeID, fillEmptyViews, followStep, preset, presets, remove, split, scheduledLayout, mapDollySenders, spoutSources } from './collageModel.js'
+import { collageSize, frameRatios, frameShape, centeredPanel, hasCustomCenter, collagePhotoPaths, photoLayout, distinctViewPlan, spoutViews, oppositeID, fillEmptyViews, followStep, preset, presets, remove, split, scheduledLayout, mapDollySenders, spoutSources } from './collageModel.js'
 import { schedulePlan, scheduledEditor, scheduleProblem, timingDraft } from './collageSchedule.js'
 import { webhookFor } from './automationRules.js'
 import { intervalLabel } from './connectionAdvice.js'
@@ -53,6 +53,7 @@ export const MultiCameraScreen = {
     const recent = (fromSchedule && scheduledEditor(config)) || saved
     const mode = request && !editSchedule ? request.mode : recent.mode || (editSchedule ? '順次撮影' : 'Spout')
     const initial = files.length ? photoLayout(files, recent.layout) : clone(recent.layout || preset('メイン＋2'))
+    Object.assign(initial, collageSize(initial, config.image))
     const timing = timingDraft(config.autoCapture?.schedule)
     const timingBase = JSON.stringify(timing)
     const manual = recent.manual ?? hasCustomSources(initial.panels)
@@ -73,7 +74,7 @@ export const MultiCameraScreen = {
       nativeLocal: recent.nativeLocal === true, autoLoop: recent.autoLoop !== false, monitoring: false, loopStatus: '', searching: false, setup: resume?.setup || null, dollyStatus: '', backupEnabled: recent.backupEnabled !== false, temporary: recent.temporary ?? !manual,
       recoverDark: recent.recoverDark !== false,
       live: false, busy: !!resume?.editing, metrics: '', parkingFeedback: resume?.parkingFeedback || '',
-      size: ['1280×720', '1920×1080', '1080×1920', '1080×1080', '3840×2160']
+      frameRatios
     }
   },
   computed: {
@@ -162,10 +163,7 @@ export const MultiCameraScreen = {
       const names = new Set(this.layout.panels.map(p => p.sender))
       return [...names].every(n => n && this.senders.includes(n))
     },
-    resolution: {
-      get() { return this.layout.width + '×' + this.layout.height },
-      set(v) { this.checkpoint(); [this.layout.width, this.layout.height] = v.split('×').map(Number) }
-    }
+    frameShape() { return frameShape(this.layout) }
   },
   watch: {
     navigationLocked: {
@@ -343,6 +341,7 @@ export const MultiCameraScreen = {
       const to = back ? this.redoStack : this.undoStack
       to.push(this.snapshot())
       Object.assign(this, from.pop())
+      Object.assign(this.layout, collageSize(this.layout, this.app.state.config.image))
       if (this.temporary) this.manual = false
       if (this.session.monitor) this.session.monitor.manual = this.manual
     },
@@ -437,7 +436,11 @@ export const MultiCameraScreen = {
       this.cancelOpening()
       this.picking = false
       this.active = this.divider = 0
-      this.layout = next
+      this.layout = Object.assign(next, collageSize(next, this.app.state.config.image))
+    },
+    setShape(shape) {
+      this.checkpoint()
+      Object.assign(this.layout, collageSize(this.layout, this.app.state.config.image, shape))
     },
     use(name) {
       this.checkpoint()
@@ -928,7 +931,6 @@ export const MultiCameraScreen = {
       </fieldset>
       <span class="cl-description">複数の構図や写真を1枚にまとめる</span>
       <small role="status" :class="{failure:storageError,notice:app.toast && !storageError}" :title="storageError || app.toast || ''">{{storageError || app.toast || '配置は自動保存'}}</small>
-      <select aria-label="解像度" v-model="resolution" :disabled="busy || live"><option v-for="s in size">{{s}}</option></select>
     </header>
     <div class="cl-body">
       <section class="cl-preview" aria-label="プレビューと撮影">
@@ -1132,7 +1134,12 @@ export const MultiCameraScreen = {
           <label>色<input type="color" v-model="line.color">{{line.color}}</label>
         </details>
         <details class="cl-options cl-saved">
-          <summary>レイアウトの保存・読込</summary>
+          <summary>縦横比・レイアウトの保存と読込</summary>
+          <label>縦横比<select :value="frameShape" @change="setShape($event.target.value)">
+            <option v-if="!frameShape" value="" disabled>保存した比率</option>
+            <option v-for="(_,shape) in frameRatios" :key="shape" :value="shape">{{shape}}</option>
+          </select></label>
+          <small>合成は {{layout.width}} × {{layout.height}} px。「自動化」の大きさの上限に合わせます。</small>
           <div class="cl-row"><input aria-label="レイアウト名" placeholder="レイアウト名" v-model="title" maxlength="48"><button @click="save" :disabled="!title.trim()">保存</button>
           <select aria-label="読込" @change="load"><option value="">読込</option><option v-for="(_,name) in saved">{{name}}</option></select></div>
         </details>

@@ -75,7 +75,6 @@
 .collage .cl-actions small { flex: 1 1 112px; text-align: right; }
 .collage .cl-backup { margin-block: 10px; }
 .collage .cl-row > label { margin: 0; }
-.collage .cl-toolbar select { flex: none; width: auto; }
 .collage :disabled:not(fieldset) { opacity: .55; cursor: default; }
 .collage input[type=range], .collage select, .collage input:not([type]) { min-width: 50px; flex: 1; accent-color: var(--accent); }
 .collage input[type=range] { padding: 0; }
@@ -203,7 +202,6 @@
   .collage .cl-toolbar { flex-wrap: wrap; gap: 4px 8px; }
   .collage .cl-toolbar small { order: 1; flex-basis: 100%; }
   .collage .cl-toolbar small:not(.notice, .failure) { display: none; }
-  .collage .cl-toolbar select { flex: 1; padding-inline: 4px; }
   .collage .cl-modes { gap: 0; }
   .collage .cl-modes button { padding-inline: 6px; }
   .collage .cl-timer-main { gap: 8px; }

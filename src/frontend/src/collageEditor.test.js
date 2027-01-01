@@ -420,3 +420,25 @@ test('前回の位置でDollyを準備し、同じ保持値による再起動は
   assert.match(ctx.followStatus, /前回の位置/)
   assert.equal(prepared.length, 1)
 })
+
+test('共通の出力上限を変えた後は復元、履歴、保存レイアウトでも現在の上限を使う', async t => {
+  const { app, enter, leave } = fixture(t)
+  app.state.config.image = { maxWidth: 1920, maxHeight: 1080 }
+  const screen = await enter()
+  assert.equal(screen.layout.width, 1920)
+  screen.title = '横長'
+  screen.save()
+  screen.setShape('9:16')
+  assert.equal(screen.layout.height, 1080)
+  leave()
+  app.state.config.image = { maxWidth: 1280, maxHeight: 720 }
+  const next = await enter()
+  assert.equal(next.layout.width, 405)
+  next.travel(true)
+  assert.equal(next.layout.width, 1280)
+  next.travel(false)
+  assert.equal(next.layout.width, 405)
+  next.load({ target: { value: '横長' } })
+  assert.equal(next.layout.width, 1280)
+  assert.equal(next.layout.height, 720)
+})

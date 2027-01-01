@@ -1,4 +1,4 @@
-import { centeredPanel, collagePhotoPaths, hasCustomCenter, photoLayout, scheduleViews } from './collageModel.js'
+import { collageSize, frameShape, centeredPanel, collagePhotoPaths, hasCustomCenter, photoLayout, scheduleViews } from './collageModel.js'
 import { panelRegions } from './collageGeometry.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -202,4 +202,26 @@ test('選んだ枚数に合わせて2〜7枠にし、前回の写真は混ぜな
   assert.throws(() => photoLayout(Array(8)), /7枚/)
   assert.deepEqual(previous.panels.map(p => p.file), ['a', 'b'])
   assert.deepEqual(scheduleViews({ panels: [{ view: 'a' }, { view: 'a' }, { view: 'b' }] }), ['a', 'b'])
+})
+
+test('合成サイズは自動化の上限内で縦横比を維持し、読込や再計算を繰り返しても変わらない', () => {
+  const limits = { maxWidth: 2048, maxHeight: 2048 }
+  const layout = preset('2列')
+  assert.deepEqual(collageSize(layout, limits), { width: 2048, height: 1152 })
+  assert.deepEqual(collageSize(layout, limits, '9:16'), { width: 1152, height: 2048 })
+  assert.deepEqual(collageSize(layout, limits, '1:1'), { width: 2048, height: 2048 })
+  assert.deepEqual(collageSize(layout, { maxWidth: 8192, maxHeight: 720 }), { width: 1280, height: 720 })
+  for (const shape of ['16:9', '9:16', '1:1']) {
+    for (const maxWidth of [1, 63, 64, 199, 511, 1024, 3840, 4096, 8192]) {
+      for (const maxHeight of [1, 113, 719, 1080, 1267, 2160, 8192]) {
+        const image = { maxWidth, maxHeight }
+        const size = collageSize(layout, image, shape)
+        assert.equal(frameShape(size), shape)
+        assert.deepEqual(collageSize(size, image), size)
+        assert.ok(size.width >= 64 && size.height >= 64 && Math.max(size.width, size.height) <= 4096)
+        assert.ok(size.width * size.height <= 4096 * 2160)
+        if (Math.min(maxWidth, maxHeight) >= 114) assert.ok(size.width <= maxWidth && size.height <= maxHeight)
+      }
+    }
+  }
 })

@@ -1,3 +1,4 @@
+import { collageSize } from './collageModel.js'
 import { actionEnabled, actionLocked, automationActions, automationSources, setAction, setValueAt, sourceEnabled, valueAt, webhookFor } from './automationRules.js'
 import { intervalLabel } from './connectionAdvice.js'
 
@@ -51,6 +52,11 @@ export const AutomationPanel = {
     },
     setValue(path, value) {
       setValueAt(this.config, path, value)
+      // 上限を変更したときだけ、適用済みの合成にも反映する。編集途中の構図は適用しない。
+      const layout = this.config.scheduledCollage
+      if (layout && (path === 'image.maxWidth' || path === 'image.maxHeight')) {
+        Object.assign(layout, collageSize(layout, this.config.image))
+      }
       this.commit()
     },
     setNumber(path, value, min, max) {
@@ -95,8 +101,9 @@ export const AutomationPanel = {
       </div>
       <div class="automation-details">
         <section>
-          <h3><app-icon name="resize" />縮小</h3>
+          <h3><app-icon name="resize" />画像サイズと形式</h3>
           <div class="line"><span>大きさの上限</span><div class="size-pair"><input type="number" min="1" max="8192" aria-label="幅の上限" :value="config.image.maxWidth" @change="setNumber('image.maxWidth', $event.target.value, 1, 8192)" />×<input type="number" min="1" max="8192" aria-label="高さの上限" :value="config.image.maxHeight" @change="setNumber('image.maxHeight', $event.target.value, 1, 8192)" /></div></div>
+          <p class="subtle">マルチカメラの合成にも使います。縦横比はレイアウトで選べます。</p>
           <label class="line"><span>形式</span><select :value="config.image.outputFormat" @change="setValue('image.outputFormat', $event.target.value)"><option value="png">PNG（きれい）</option><option value="jpg">JPG（軽い）</option></select></label>
           <label v-if="config.image.outputFormat === 'jpg'" class="line"><span>JPGの画質</span><input type="number" min="1" max="100" :value="config.image.jpegQuality" @change="setNumber('image.jpegQuality', $event.target.value, 1, 100)" /></label>
           <label class="line"><span>名前の末尾</span><input :value="config.image.suffix" :disabled="!anySave" @change="setValue('image.suffix', $event.target.value)" /></label>
