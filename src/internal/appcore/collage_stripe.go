@@ -30,13 +30,16 @@ func dollyColumn(src *image.RGBA, x int) (green int, black bool) {
 		if max(r, g, b) <= 4 {
 			dark++
 		}
-		if r <= max(4, g/8) && g >= 12 && b*4 >= g && b*5 <= g*4 {
+		// 明るいワールドでは帯のRGBが (93,202,165) 程度まで白くなる。
+		// 各成分に共通する明るさを除き、緑と青の差の割合で照合する。
+		chroma, blue := g-r, b-r
+		if g >= 12 && chroma >= max(10, g/4) && blue*4 >= chroma && blue*10 <= chroma*9 {
 			hits++
 			low, high = min(low, g), max(high, g)
 		}
 	}
 	// 緑の服や木々とは異なり、同じ列内では明るさがほぼ一定。
-	if hits >= samples-2 && high-low <= max(5, high/12) {
+	if hits >= samples-4 && high-low <= max(12, high/12) {
 		green = high
 	}
 	return green, dark >= samples-1

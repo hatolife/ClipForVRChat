@@ -33,7 +33,7 @@ func TestDollyStripeFromSpout(t *testing.T) {
 	} {
 		// Half-size copy of measured source geometry, without any player data.
 		m := stripeFrame(1920, 1080, color.RGBA{84, 67, 49, 255})
-		for _, green := range []color.RGBA{{0, 179, 131, 255}, {0, 66, 38, 255}} {
+		for _, green := range []color.RGBA{{0, 179, 131, 255}, {0, 66, 38, 255}, {93, 202, 165, 255}, {105, 204, 170, 255}, {0, 54, 45, 255}} {
 			addStripe(m, tc.left0/2, tc.left1/2, green)
 			addStripe(m, tc.right0/2, tc.right1/2, green)
 			inset := dollyStripeInset(m, tc.zoom, 0, m.Rect.Dx())
@@ -45,6 +45,27 @@ func TestDollyStripeFromSpout(t *testing.T) {
 				t.Errorf("zoom %.0f: inset %d for edge %d", tc.zoom, inset, want)
 			}
 		}
+	}
+}
+
+func TestDollyStripeMixedLightAndTranslucent(t *testing.T) {
+	m := stripeFrame(1920, 1080, color.RGBA{96, 85, 70, 255})
+	// A darker translucent edge over a light and a dark part of the scene.
+	for _, x := range []int{185, 1670} {
+		addStripe(m, x, x+66, color.RGBA{0, 54, 45, 255})
+		draw.Draw(m, image.Rect(x, 0, x+66, 270), image.NewUniform(color.RGBA{20, 63, 55, 255}), image.Point{}, draw.Src)
+		draw.Draw(m, image.Rect(x, 500, x+66, 624), image.NewUniform(color.RGBA{74, 73, 80, 255}), image.Point{}, draw.Src)
+	}
+	if inset := dollyStripeInset(m, 45, 200, 1720); inset <= 251 {
+		t.Fatalf("missed shaded edge: %d", inset)
+	}
+	// A light mint object shorter than the frame must not trigger a crop.
+	for _, x := range []int{185, 1670} {
+		addStripe(m, x, x+66, color.RGBA{93, 202, 165, 255})
+		draw.Draw(m, image.Rect(x, 0, x+66, 345), image.White, image.Point{}, draw.Src)
+	}
+	if inset := dollyStripeInset(m, 45, 200, 1720); inset != 0 {
+		t.Fatalf("short mint object: %d", inset)
 	}
 }
 
@@ -79,7 +100,7 @@ func TestDollyStripeOneDarkEdge(t *testing.T) {
 
 func TestDollyStripeRejectsOrdinaryGreen(t *testing.T) {
 	green := color.RGBA{0, 179, 131, 255}
-	for _, kind := range []string{"wall", "single", "green on black", "dim on black", "two thin lines", "wrong zoom", "short", "texture", "too wide", "plain green", "off center", "wide angle"} {
+	for _, kind := range []string{"wall", "single", "green on black", "dim on black", "two thin lines", "wrong zoom", "short", "texture", "too wide", "plain green", "cyan", "warm", "off center", "wide angle"} {
 		t.Run(kind, func(t *testing.T) {
 			m := stripeFrame(960, 540, color.RGBA{54, 36, 23, 255})
 			zoom := 45.
@@ -118,6 +139,10 @@ func TestDollyStripeRejectsOrdinaryGreen(t *testing.T) {
 				addStripe(m, 808, 960, green)
 			case "plain green":
 				addStripe(m, 92, 119, color.RGBA{0, 190, 0, 255})
+			case "cyan":
+				addStripe(m, 92, 119, color.RGBA{92, 202, 201, 255})
+			case "warm":
+				addStripe(m, 92, 119, color.RGBA{188, 202, 165, 255})
 			case "off center":
 				m = stripeFrame(960, 540, color.RGBA{0, 0, 0, 255})
 				addStripe(m, 138, 158, green)
