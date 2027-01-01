@@ -2,10 +2,6 @@ package vrclink
 
 import (
 	"context"
-	"encoding/json"
-	"io"
-	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
@@ -127,39 +123,14 @@ type avatarQueryNode struct {
 func (t avatarQueryTarget) read(parent context.Context, at time.Time) map[string]avatarOSCBasisSample {
 	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
 	defer cancel()
-	// No proxy, redirects, user-provided URLs or remote hosts.
-	transport := &http.Transport{DisableCompression: true}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	get := func(path string, out any) bool {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(t.port)+path, nil)
-		if err != nil {
-			return false
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			return false
-		}
-		const limit = 64 << 10
-		data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-		return err == nil && len(data) <= limit && json.Unmarshal(data, out) == nil
-	}
-	var info struct {
-		Name      string
-		IP        string `json:"OSC_IP"`
-		Port      int    `json:"OSC_PORT"`
-		Transport string `json:"OSC_TRANSPORT"`
-	}
-	if !get("/?HOST_INFO", &info) || info.Name != t.name || info.IP != "127.0.0.1" || info.Port != t.oscPort || info.Transport != "UDP" {
+	q, ok := t.localQuery(ctx)
+	if !ok {
 		return nil
 	}
+	defer q.transport.CloseIdleConnections()
 	const base = "/avatar/parameters/avatar_beacon"
 	var tree avatarQueryNode
-	if !get(base, &tree) || tree.FullPath != base {
+	if !q.get(base, &tree) || tree.FullPath != base {
 		return nil
 	}
 	samples := make(map[string]avatarOSCBasisSample, 6)
