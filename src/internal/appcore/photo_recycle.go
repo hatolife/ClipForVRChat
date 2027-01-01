@@ -69,8 +69,26 @@ func (b *photoRecycleBatch) contains(path string) bool {
 	if out, err := filepath.Rel(b.output, path); err == nil && filepath.IsLocal(out) {
 		return false
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	return err == nil && samePath(resolved, path)
+	// EvalSymlinks also expands Windows 8.3 names, so comparing its result
+	// with path would reject ordinary files. Inspect each component without
+	// following links and compare the output directory by its file identity.
+	file, err := os.Lstat(path)
+	if err != nil || !file.Mode().IsRegular() {
+		return false
+	}
+	output, err := os.Stat(b.output)
+	if err != nil && !os.IsNotExist(err) {
+		return false
+	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() || (output != nil && os.SameFile(info, output)) {
+			return false
+		}
+		if dir == filepath.Dir(dir) {
+			return true
+		}
+	}
 }
 
 var vrchatOriginalName = regexp.MustCompile(`(?i)^VRChat_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.\d{3})_(\d{1,5})x(\d{1,5})\.(png|jpe?g)$`)

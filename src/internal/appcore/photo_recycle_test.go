@@ -40,6 +40,29 @@ func syntheticPhotoName(at time.Time) string {
 	return "VRChat_" + at.Format("2006-01-02_15-04-05.000") + "_128x64.png"
 }
 
+func TestPhotoRecycleRejectsLinks(t *testing.T) {
+	root := t.TempDir()
+	b := photoRecycleBatch{root: root, output: filepath.Join(root, "output")}
+	dir := filepath.Join(root, "2027-01")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	photo := filepath.Join(dir, "original.png")
+	writeTestPNG(t, photo, 128, 64)
+	for _, target := range []string{dir, photo} {
+		link := filepath.Join(root, "link-"+filepath.Base(target))
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		if target == dir {
+			link = filepath.Join(link, filepath.Base(photo))
+		}
+		if b.contains(link) {
+			t.Fatal("link to an otherwise valid photo must not be accepted")
+		}
+	}
+}
+
 func TestPhotoRecycleGuards(t *testing.T) {
 	for _, name := range []string{"unique", "already existed", "other name", "wrong dimensions",
 		"wrong format", "old", "outside", "output", "multiple", "late", "cancelled", "disabled",

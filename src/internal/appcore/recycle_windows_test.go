@@ -6,7 +6,45 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
+
+func TestPhotoRecycleShortDirectoryName(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "photos with long names")
+	output := filepath.Join(root, "output")
+	if err := os.MkdirAll(output, 0700); err != nil {
+		t.Fatal(err)
+	}
+	full, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	n, err := windows.GetShortPathName(name, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || n >= uint32(len(buf)) {
+		t.Fatalf("GetShortPathName: %v, length %d", err, n)
+	}
+	short := windows.UTF16ToString(buf[:n])
+	if samePath(full, short) {
+		t.Skip("8.3 names are disabled on this volume")
+	}
+	b := photoRecycleBatch{root: short, output: filepath.Join(full, "output")}
+	photo := filepath.Join(short, "original.png")
+	writeTestPNG(t, photo, 128, 64)
+	if !b.contains(photo) {
+		t.Fatal("short directory name incorrectly treated as a link")
+	}
+	saved := filepath.Join(short, "output", "copy.png")
+	writeTestPNG(t, saved, 128, 64)
+	if b.contains(saved) {
+		t.Fatal("short directory name bypassed output exclusion")
+	}
+}
 
 // Run by explicit opt-in only. This creates a new throwaway image and leaves
 // that single file in the Windows Recycle Bin. Never operate on existing files.
