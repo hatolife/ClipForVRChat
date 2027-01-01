@@ -57,7 +57,11 @@ type dollyCheck func(*collage.Plan, []image.Image, int64, int, passInput) (int64
 
 func obstructed(src image.Image, light collage.PanelLight) bool {
 	// nil is possible only for an explicit opaque-black report from the helper.
-	return src == nil || (light.Samples >= 128 && light.Mean < 6 && light.DarkRatio >= .90)
+	// A dark surface against the lens can still be above the black
+	// threshold. Require a large, nearly featureless crop in all channels.
+	// The same in-place recheck and lit reference apply to both cases.
+	solid := light.Samples >= 1024 && light.Mean < 40 && light.StdDev < 1 && light.UniformColor
+	return src == nil || (light.Samples >= 128 && light.Mean < 6 && light.DarkRatio >= .90) || solid
 }
 
 // A lit edge outside the crop can keep the helper from reporting black.
@@ -258,7 +262,7 @@ func (r *dollyReshoot) candidates() (check, move []int) {
 		if !wellLit && r.images[i] != nil {
 			continue
 		}
-		AppendDiagnosticLog(r.log, "collage dark: panel=%d pass=%d mean=%.2f dark=%.3f black=%t", i+1, r.pass+1, lights[i].Mean, lights[i].DarkRatio, r.images[i] == nil)
+		AppendDiagnosticLog(r.log, "collage dark: panel=%d pass=%d mean=%.2f dark=%.3f black=%t uniform=%t stddev=%.2f", i+1, r.pass+1, lights[i].Mean, lights[i].DarkRatio, r.images[i] == nil, lights[i].UniformColor, lights[i].StdDev)
 		// A header-only report already required persistent black over
 		// multiple fresh copies. A normal image needs an in-place recheck.
 		if r.images[i] == nil {

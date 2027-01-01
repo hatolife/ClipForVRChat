@@ -151,6 +151,72 @@ func TestDollyDarkRetryPerPass(t *testing.T) {
 	}
 }
 
+func TestDollyDarkColoredObstruction(t *testing.T) {
+	// A flat crop behind an obstruction can be brighter on average than a
+	// clear night scene. Confirm it twice before moving the affected view.
+	surface := image.NewRGBA(image.Rect(0, 0, 160, 96))
+	for y := range 96 {
+		for x := range 160 {
+			v := uint8((x + y) % 3)
+			surface.SetRGBA(x, y, color.RGBA{R: 42 + v, G: 16 + v, B: 19 + v, A: 255})
+		}
+	}
+	for _, mode := range []string{"blocked", "transient", "detail", "same luminance", "bright", "no reference", "underexposed"} {
+		t.Run(mode, func(t *testing.T) {
+			shot, plan, images := fixedFixture(t, "abc")
+			images[0] = surface
+			want := 0
+			switch mode {
+			case "blocked":
+				want = 2
+			case "transient":
+				want = 1
+			case "detail":
+				images[0] = fixedImage(20, 26)
+			case "same luminance":
+				varied := image.NewRGBA(surface.Bounds())
+				for y := range 96 {
+					for x := range 160 {
+						c := color.RGBA{R: 100, A: 255}
+						if y > 47 {
+							c = color.RGBA{G: 30, A: 255}
+						}
+						varied.SetRGBA(x, y, c)
+					}
+				}
+				images[0] = varied
+			case "bright":
+				images[0] = fixedImage(65, 65)
+			case "no reference":
+				images[1], images[2] = fixedImage(0, 4), surface
+			case "underexposed":
+				negative := -1.
+				shot.Views[0].Exposure = &negative
+			}
+			initial := slices.Clone(images)
+			calls := 0
+			good := fixedImage(12, 54)
+			_, err := shot.recoverPanels(t.Context(), "", plan, images, 20, 0, func(path string, ids []int, after int64) (dollySamples, error) {
+				calls++
+				if !slices.Equal(ids, []int{0}) || (path == "") != (calls == 1) {
+					t.Fatal("unexpected route", ids, calls)
+				}
+				next := good
+				if calls == 1 && mode == "blocked" {
+					next = surface
+				}
+				return dollySamples{first: []image.Image{next}, second: []image.Image{next}, end: after + 30}, nil
+			})
+			if want > 0 {
+				initial[0] = good
+			}
+			if err != nil || want != calls || !slices.Equal(images, initial) {
+				t.Fatal(mode, err, calls, plan.PanelLight(0, images[0]))
+			}
+		})
+	}
+}
+
 func TestDollyDarkGuards(t *testing.T) {
 	dark := fixedImage(0, 6)
 	for _, tc := range []struct {
