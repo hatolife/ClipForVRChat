@@ -2,8 +2,11 @@ package appcore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,6 +25,7 @@ type DollyPair struct {
 	keep            func([]image.Image)
 	check           dollyCheck
 	spare           *dollySpare
+	holdMain        bool
 	unconfirmedZoom bool
 	waitFirst       func() error
 	mainMoved       func() bool
@@ -86,6 +90,22 @@ func (p DollyPair) WithPreview(keep func([]image.Image)) *DollyPair {
 	return &p
 }
 
+// Keep the physical camera at the first view. Unlike the other three
+// senders, it can spend a second travelling even on a stationary import.
+// Only the per-shot copy may change. Slots 5..7 denote senders 2..4.
+func (p *DollyPair) pinMain(l collage.Layout) {
+	p.Second = slices.Clone(p.First)
+	p.slots = slices.Clone(p.slots)
+	for i, slot := range p.slots {
+		if slot >= 4 {
+			sender := slot - 4 + 1
+			p.Second[sender] = p.ids[i]
+			p.slots[i] = 4 + sender
+			l.Panels[i].Sender = l.Panels[slices.Index(p.slots, sender)].Sender
+		}
+	}
+}
+
 type passInput interface {
 	readFrames(...string) ([]image.Image, int64, int64, error)
 	Close()
@@ -125,8 +145,14 @@ func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass
 		}
 		return e
 	}
-	// Prime both groups before sampling unless the first group stalled.
-	if !p.SeparateInputs {
+	// Seven distinct views use every secondary camera. If a first-pass
+	// correction needs one, retain the original order and its free sender.
+	// Only that decision needs to wait for the first pass.
+	decideLater := p.holdMain && p.spare != nil && slices.Contains(p.slots, 6)
+	if p.holdMain && !decideLater {
+		p.pinMain(l)
+	}
+	if !p.SeparateInputs && !decideLater {
 		if err = openSecond(); err != nil {
 			return nil, 0, err
 		}
@@ -161,12 +187,25 @@ func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass
 		// receiver from this group is needed while the next one starts.
 		first.Close()
 		first = nil
+	}
+	var starting sync.WaitGroup
+	var startupErr error
+	if decideLater {
+		if !p.spare.pending() {
+			p.pinMain(l)
+		}
+		// The sender list is now final. Start the three receivers while
+		// Stop/Import/Play is in flight, and join even on cancellation.
+		starting.Go(func() { startupErr = openSecond() })
+	} else if p.SeparateInputs {
 		if err = openSecond(); err != nil {
 			return nil, 0, err
 		}
 	}
-	if err = change(); err != nil {
-		return nil, 0, err
+	err = change()
+	starting.Wait()
+	if err != nil || startupErr != nil {
+		return nil, 0, errors.Join(err, startupErr)
 	}
 	extra, firstSecond, end, err := p.readNext(ctx, l, first, second, images, lastFirst)
 	if err != nil {
@@ -236,7 +275,7 @@ func (p *DollyPair) secondLayout(l collage.Layout) collage.Layout {
 	// deduplicates identical names; pass-one slots retain their original pixels.
 	next := l
 	next.Panels = slices.Clone(l.Panels)
-	firstNew := l.Panels[slices.Index(p.slots, 4)].Sender
+	firstNew := l.Panels[slices.IndexFunc(p.slots, func(slot int) bool { return slot >= 4 })].Sender
 	for i, slot := range p.slots {
 		if slot < 4 {
 			next.Panels[i].Sender = firstNew
@@ -245,11 +284,23 @@ func (p *DollyPair) secondLayout(l collage.Layout) collage.Layout {
 	return next
 }
 
-func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout, fast bool, keep func([]image.Image)) (*image.RGBA, int64, error) {
+func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout, fast bool, keep func([]image.Image)) (img *image.RGBA, span int64, err error) {
 	if err := shot.Plan.Validate(l); err != nil {
 		return nil, 0, err
 	}
 	p := shot.Plan.WithPreview(keep)
+	if fast && shot.Temporary && len(p.Second) > 0 {
+		// Corrections, zoom feedback and the preview must all follow the
+		// same mapping. Leave a failed attempt ready for sender discovery.
+		original, panels := shot.Plan, slices.Clone(l.Panels)
+		p.holdMain, shot.Plan = true, p
+		defer func() {
+			shot.Plan = original
+			if err != nil {
+				copy(l.Panels, panels)
+			}
+		}()
+	}
 	p.waitFirst = func() error {
 		return shot.waitMain(ctx, p.First[0], shot.FirstPlayedAt, cfg.DiagnosticLogPath)
 	}
@@ -276,8 +327,9 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		}
 		return stream.frame(keep, p.check)
 	}
+	secondPath := shot.SecondPath
 	switchSecond := func(quick bool) error {
-		path := shot.SecondPath
+		path := secondPath
 		if p.spare.pending() {
 			path = p.spare.path
 		}
@@ -296,6 +348,14 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		return shot.waitMain(ctx, p.Second[0], played, cfg.DiagnosticLogPath)
 	}
 	change := func() error {
+		if p.holdMain && p.Second[0] == p.First[0] {
+			held, err := WriteCollageDolly(filepath.Dir(shot.FirstPath), shot.Views, p.Second)
+			if err != nil {
+				return err
+			}
+			secondPath = held.Path
+			AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: hold_main=true parallel=%t", p.spare.pending())
+		}
 		shot.Switched = true
 		return switchSecond(fast)
 	}
@@ -307,6 +367,11 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 			return switchSecond(false)
 		}
 	}
+	defer func() {
+		if secondPath != shot.SecondPath {
+			os.Remove(secondPath)
+		}
+	}()
 	return p.capture(ctx, l, func(layout collage.Layout) (passInput, error) {
 		return openCollagePipes(ctx, cfg.AutoCapture.Stream, layout, nil, false, p.check != nil)
 	}, change, retry)

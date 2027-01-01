@@ -21,6 +21,7 @@ type DollyShot struct {
 	Plan                          *DollyPair
 	Views                         []CameraViewConfig
 	FirstPath, SecondPath         string
+	Temporary                     bool
 	ReadZoom                      func() (float64, time.Time, uint64)
 	Camera                        CameraFeedback
 	FirstPlayedAt                 time.Time
