@@ -230,11 +230,12 @@ func parseVRChatVisits(nextLine func() (string, bool)) []vrchatVisit {
 			current.worldID = parseVRChatWorldMetadata(line).WorldID
 		case strings.Contains(line, "] OnLeftRoom"):
 			finish(at)
-		case current != nil && strings.Contains(line, "OnPlayerJoined "):
+		// ワールドのスクリプトが出力する同名のイベントは同席者に含めない。
+		case current != nil && strings.Contains(line, "[Behaviour] OnPlayerJoined "):
 			if name := vrchatPlayerName(line, "OnPlayerJoined "); name != "" {
 				current.stays = append(current.stays, vrchatStay{name: name, from: at})
 			}
-		case current != nil && strings.Contains(line, "OnPlayerLeft "):
+		case current != nil && strings.Contains(line, "[Behaviour] OnPlayerLeft "):
 			name := vrchatPlayerName(line, "OnPlayerLeft ")
 			for i := len(current.stays) - 1; i >= 0; i-- {
 				if current.stays[i].name == name && current.stays[i].to.IsZero() {

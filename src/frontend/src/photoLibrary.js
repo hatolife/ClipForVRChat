@@ -89,10 +89,17 @@ export function filterPhotos(items, { query = '', kind = '', pinnedOnly = false 
   })
 }
 
+// 旧履歴にはワールドのログの「/ player=…」が入ることがある。
+// 実際の入退室は別に記録される。履歴ファイルは変更しない。
+function photoForDisplay(item) {
+  if (!item?.users?.some((name) => name.startsWith('/ player='))) return item
+  return { ...item, users: item.users.filter((name) => !name.startsWith('/ player=')) }
+}
+
 export function sortPhotos(items) {
   return (items || []).map((item, index) => ({ item, index, time: photoTime(item) }))
     .sort((a, b) => b.time - a.time || a.index - b.index)
-    .map(({ item }) => item)
+    .map(({ item }) => photoForDisplay(item))
 }
 
 // groupPhotos は同じ滞在で撮った写真をワールドごと、場所が分からない写真を日付ごとにまとめる。

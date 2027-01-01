@@ -16,6 +16,9 @@ const visitLog = `2026.07.10 21:00:00 Debug      -  User Authenticated: Me (usr_
 2026.07.10 21:10:02 Debug      -  [Behaviour] Joining or Creating Room: 夜明け前の屋上
 2026.07.10 21:10:03 Debug      -  [Behaviour] OnPlayerJoined Me (usr_00000000-0000-0000-0000-000000000000)
 2026.07.10 21:10:04 Debug      -  [Behaviour] OnPlayerJoined しらたま (usr_11111111-1111-1111-1111-111111111111)
+2026.07.10 21:10:05 Debug      -  [Udon] OnPlayerJoined / player=Me (local)
+2026.07.10 21:10:06 Debug      -  [Udon] OnPlayerJoined / player=しらたま
+2026.07.10 21:10:07 Debug      -  [Udon] OnPlayerLeft しらたま
 2026.07.10 21:20:00 Debug      -  [Behaviour] OnPlayerJoined Kinako
 2026.07.10 21:30:00 Debug      -  [Behaviour] OnPlayerLeft しらたま (usr_11111111-1111-1111-1111-111111111111)
 2026.07.10 21:40:00 Debug      -  [Behaviour] OnLeftRoom

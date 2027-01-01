@@ -55,3 +55,13 @@ test('定期撮影の保存先を写真詳細に表示し、通常保存の管�
   assert.equal(canDeleteHistoryLocal({ ...managed, pinned: true }), false)
   assert.equal(canDeleteHistoryLocal({ ...managed, localDeleted: true }), false)
 })
+
+test('旧履歴に混ざったワールドの入室ログは同席者の詳細・人数・検索から除く', () => {
+  const original = { ...items[0], users: ['しらたま', '/ player=しらたま', '/ player=Me (local)'] }
+  const history = PhotoScreen.computed.history.call({ app: { state: { history: [original] } } })
+  assert.deepEqual(history[0].users, ['しらたま'])
+  assert.equal(groupPhotos(history, now)[0].detail, '今日 22:10から、1人と一緒に')
+  assert.equal(filterPhotos(history, { query: 'player=' }).length, 0)
+  assert.equal(filterPhotos(history, { query: 'しらたま' }).length, 1)
+  assert.equal(original.users.length, 3)
+})
