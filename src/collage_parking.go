@@ -18,6 +18,7 @@ const (
 )
 
 func (a *App) setCollageParkingTarget(cfg appcore.Config, setup *appcore.DollySetup) {
+	setup.PreserveAnchor = true
 	setup.SetParkingTarget(func() *appcore.CameraPoseConfig {
 		return a.collageParkingPose(cfg)
 	}, cfg.AutoCapture.Idle, a.link.CameraFeedback(cfg), appcore.DiagnosticLogPath(a.configPath))
@@ -37,6 +38,11 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 	var notice string
 	position, flying := "本体位置は未確認", "飛行状態は未確認"
 	hasPosition := pose.HasPose && fresh(pose, setup.ParkingSentAt, setup.ParkingBefore)
+	// There is no destination to compare with when only the local path
+	// was loaded. Do not interpret a late handheld pose as a failed move.
+	if setup.PreserveAnchor && setup.DefaultPark {
+		hasPosition = false
+	}
 	hasFlight := flight.HasBool && fresh(flight, setup.FlyingOffSentAt, setup.FlyingOffBefore)
 	if hasPosition {
 		want := appcore.CameraVector3Config{Y: appcore.CollageParkingY}
@@ -67,11 +73,15 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 			notice += "飛行がオンのままです。"
 		}
 	}
-	if setup.DefaultPark {
+	if setup.PreserveAnchor && setup.DefaultPark {
+		flying += " ・ 退避先を取得できず経路だけを退避"
+	} else if setup.DefaultPark {
 		flying += fmt.Sprintf(" ・ 退避先を取得できず既定位置を指定（ワールドY %d m）", appcore.CollageParkingY)
 	}
 	if setup.DollyStoppedAfterArrival {
 		flying += " ・ 再生中は退避先に到着"
+	} else if setup.DollyMove && setup.PreserveAnchor {
+		flying += " ・ Dollyで退避を指示（到着は未確認）"
 	} else if setup.DollyMove {
 		flying += " ・ Dollyで位置を再指定"
 	}

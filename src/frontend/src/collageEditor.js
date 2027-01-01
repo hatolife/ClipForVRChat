@@ -934,7 +934,7 @@ export const MultiCameraScreen = {
                 <label v-if="!temporary"><input type="checkbox" v-model="follow" :disabled="nativeLocal">AvatarBeacon追従</label>
                 <small>{{pending ? '撮影準備を開始します…' : manual ? '送信元を手動指定中' : followStatus}}</small>
             </div>
-            <small v-if="temporary">映像確認・出力後は100m下の経路を読み込み、カメラ本体に退避位置を送ります。カメラは開いたままです。常時プレビュー・配信はチェックを外してください。</small>
+            <small v-if="temporary">撮影後は経路を100m下に退避し、停止を確認できたらDollyで本体を移して飛行を解除します。固定を外すにはVRChatで「アンカー → デフォルト」を選んでください。</small>
             <output v-if="temporary && parkingFeedback" class="cl-parking" aria-live="polite"><strong>直近の退避時</strong><br>{{parkingFeedback}}</output>
           </details>
         </template>

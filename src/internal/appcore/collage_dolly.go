@@ -79,6 +79,10 @@ func collagePoints(views []CameraViewConfig, ids []string) ([]dollyPoint, error)
 }
 
 type DollySetup struct {
+	// Use an acknowledged Dolly move instead of entering camera flight.
+	// A Pose message can force the user's anchor back to World even if
+	// Flying is immediately disabled. Lock controls a separate setting.
+	PreserveAnchor  bool              `json:"-"`
 	ParkingPose     *CameraPoseConfig `json:"-"`
 	ParkingSentAt   time.Time         `json:"-"`
 	FlyingOffSentAt time.Time         `json:"-"`
@@ -407,8 +411,14 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 		command.verticalDrop = setup.verticalDrop
 	}
 	setup.ParkingSentAt, setup.ParkingBefore = command.sent, command.before
-	move := sendCollageParkingPose(*c, &pose)
-	if move == nil {
+	var move error
+	if setup.PreserveAnchor {
+		if load == nil && stationary == nil && hide == nil && setup.needDollyMove(stopping, command) {
+			var final cameraMove
+			final, move = setup.moveWithDolly(*c, command)
+			setup.ParkingSentAt, setup.ParkingBefore = final.sent, final.before
+		}
+	} else if move = sendCollageParkingPose(*c, &pose); move == nil {
 		var final cameraMove
 		final, setup.ParkingMiss, setup.AlternatePark, move = setup.feedback.correctParking(*c, command, setup.parkingLog)
 		if move == nil && load == nil && stationary == nil && hide == nil && setup.needDollyMove(stopping, final) {

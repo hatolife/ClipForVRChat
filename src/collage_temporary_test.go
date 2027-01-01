@@ -305,8 +305,10 @@ func testCancelAfterPlay(t *testing.T, scheduled bool) {
 		err, produced = captureErr, img != nil
 	}
 	got := <-after
+	// There is no stop reply from this test receiver. Do not start
+	// another path or send a Pose that would enter flight on cancel.
 	want := []string{"/dolly/Play,F", "/usercamera/DollyPathsStayVisible,F", "/usercamera/Lock,F",
-		"/usercamera/LookAtMe,F", "/usercamera/SmoothMovement,F", "/dolly/Import,s", "/usercamera/Pose,ffffff", "/usercamera/Flying,F"}
+		"/usercamera/LookAtMe,F", "/usercamera/SmoothMovement,F", "/dolly/Import,s", "/usercamera/Flying,F"}
 	if !errors.Is(err, context.Canceled) || produced || !slices.Equal(got, want) {
 		t.Fatal("canceled capture did not park cleanly", err, got)
 	}

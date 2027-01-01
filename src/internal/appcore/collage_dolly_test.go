@@ -478,3 +478,78 @@ func TestCollageDollyParking(t *testing.T) {
 		t.Fatalf("unexpected command after parking: %q (%v)", extra[:n], err)
 	}
 }
+
+func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		resolved, acknowledged, wantMove bool
+	}{
+		{"confirmed stop", true, true, true},
+		{"no stop reply", true, false, false},
+		{"unresolved destination", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := retentionConfig(t).AutoCapture
+			s, err := WriteParkingDolly(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.PreserveAnchor = true
+			want := CameraPoseConfig{Position: CameraVector3Config{X: 1, Y: -98, Z: 2}}
+			var reply CameraPoseConfig
+			var at time.Time
+			s.SetParkingTarget(func() *CameraPoseConfig {
+				if !tc.resolved {
+					return nil
+				}
+				return &want
+			}, cfg.Idle, CameraFeedback{
+				Pose:                    func() (CameraPoseConfig, time.Time, uint64) { return reply, at, 1 },
+				DollyStoppedSince:       func(time.Time) bool { return tc.acknowledged },
+				DollyStopConfirmedSince: func(time.Time) bool { return tc.acknowledged },
+			}, "")
+			var events []string
+			t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
+				if e.Status != "ok" || e.Direction != "send" {
+					return
+				}
+				switch e.Address {
+				case "/usercamera/Pose", "/usercamera/Streaming", "/usercamera/Mode", "/usercamera/Close":
+					t.Fatal("unexpected camera change", e.Address)
+				case "/dolly/Import":
+					path, _, ok := readOSCString(e.Payload, 0)
+					if !ok {
+						t.Fatal("bad path")
+					}
+					if path == s.Path {
+						events = append(events, "local")
+						return
+					}
+					data, err := os.ReadFile(path)
+					var pts []dollyPoint
+					if err != nil || json.Unmarshal(data, &pts) != nil || len(pts) != 2 || pts[0] != pts[1] || pts[0].IsLocal || pts[0].Position != dollyVector(want.Position) {
+						t.Fatal("unexpected target", err)
+					}
+					events = append(events, "target")
+				case "/dolly/Play":
+					events = append(events, "play"+e.TypeTags)
+					if e.TypeTags == ",T" {
+						reply, at = want, time.Now()
+					}
+				case "/usercamera/Flying":
+					events = append(events, "flying"+e.TypeTags)
+				}
+			}))
+			if err := ParkCollageDolly(t.Context(), cfg.OSC, &s, nil); err != nil {
+				t.Fatal(err)
+			}
+			seq := "play,F local flying,F"
+			if tc.wantMove {
+				seq = "play,F local target play,T play,F local flying,F"
+			}
+			if strings.Join(events, " ") != seq || s.DollyMove != tc.wantMove || s.DollyStoppedAfterArrival != tc.wantMove || s.FlyingOffSentAt.IsZero() {
+				t.Fatal("unsafe release", events, s.DollyMove, s.DollyStoppedAfterArrival)
+			}
+		})
+	}
+}

@@ -43,7 +43,12 @@ func TestCollageParkingFeedbackUsesOnlyThisPark(t *testing.T) {
 	setup.DollyMove = false
 	setup.DefaultPark = true
 	check(true, "退避先を取得できず既定位置を指定", "ワールドY -100 m", "飛行オフ")
+	setup.PreserveAnchor = true
+	check(false, "退避先を取得できず経路だけを退避", "本体位置は未確認")
 	setup.DefaultPark = false
+	setup.DollyMove = true
+	check(true, "Dollyで退避を指示", "飛行オフ")
+	setup.PreserveAnchor, setup.DollyMove = false, false
 	setup.ParkingPose = &appcore.CameraPoseConfig{Position: appcore.CameraVector3Config{X: 3, Y: -96}}
 	flight.Bool = true
 	check(true, "目標Y -96.000 m", "位置差 5.00 m", "飛行オン")
