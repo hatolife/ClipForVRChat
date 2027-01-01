@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"io"
 	"net/http"
@@ -228,9 +229,19 @@ func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testin
 	var calls int
 	mockSimilarityDiscord(t, &cfg, &calls, false)
 	cfg.Normalize()
-	// 200 cells. The second image changes 0.5%, the third reaches the 2%
-	// threshold against the last saved photo, and the fourth repeats it.
-	changed := []int{0, 1, 4, 4}
+	// 200 cells. The last shot has a subtle change across 12% of the
+	// screen. It should skip posting without recycling the Photo original.
+	steps := []struct {
+		white                  int
+		display, skip, recycle bool
+		posts                  int
+	}{
+		{0, false, false, false, 1},
+		{1, false, true, true, 1},
+		{4, false, false, false, 2},
+		{4, false, true, true, 2},
+		{4, true, true, false, 2},
+	}
 	var paths []string
 	t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
 		if e.Direction != "send" || e.Address != "/usercamera/Capture" || e.Status != "ok" || e.TypeTags != ",T" {
@@ -239,7 +250,11 @@ func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testin
 		path := filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRChat_"+time.Now().Format("2006-01-02_15-04-05.000")+"_400x200.png")
 		img := image.NewRGBA(image.Rect(0, 0, 400, 200))
 		draw.Draw(img, img.Bounds(), image.Black, image.Point{}, draw.Src)
-		draw.Draw(img, image.Rect(0, 0, 20*changed[len(paths)], 20), image.White, image.Point{}, draw.Src)
+		step := steps[len(paths)]
+		draw.Draw(img, image.Rect(0, 0, 20*step.white, 20), image.White, image.Point{}, draw.Src)
+		if step.display {
+			draw.Draw(img, image.Rect(0, 20, 120, 100), image.NewUniform(color.Gray{Y: 40}), image.Point{}, draw.Src)
+		}
 		writeSyntheticShutterPhoto(t, path, img)
 		paths = append(paths, path)
 	}))
@@ -256,22 +271,50 @@ func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testin
 		}
 		return r.RunOnce(ctx)
 	}
-	for i, skip := range []bool{false, true, false, true} {
+	for i, step := range steps {
 		results, err := RunCollageBatch(t.Context(), r, run)
 		if err != nil || len(results) != 1 || len(paths) != i+1 {
 			t.Fatalf("batch %d: %v, %d results, %d photos", i, err, len(results), len(paths))
 		}
 		got := results[0]
-		if got.Error != "" || got.SkippedPost != skip || got.SkippedSave != skip || got.PhotoRecycled != skip ||
-			ResultHasUserVisibleWork(got) == skip || calls != 1+i/2 {
+		if got.Error != "" || got.SkippedPost != step.skip || got.SkippedSave != step.skip || got.PhotoRecycled != step.recycle ||
+			got.PhotoRetained != (step.skip && !step.recycle) || ResultHasUserVisibleWork(got) == step.skip || calls != step.posts {
 			t.Fatalf("batch %d: %q, skipped post=%t save=%t recycled=%t requests=%d", i, got.Error, got.SkippedPost, got.SkippedSave, got.PhotoRecycled, calls)
 		}
 	}
 	for i, path := range paths {
 		_, err := os.Stat(path)
-		if i%2 == 0 && err != nil || i%2 == 1 && !os.IsNotExist(err) {
+		if !steps[i].recycle && err != nil || steps[i].recycle && !os.IsNotExist(err) {
 			t.Fatalf("unexpected state of original %d: %v", i, err)
 		}
+	}
+}
+
+func TestSimilarityDiscordOnlyComparesWithLastPost(t *testing.T) {
+	cfg := similarityConfig(t)
+	cfg.AutoCapture.Similarity.Mode = SimilarityDiscord
+	cfg.DiagnosticLogPath = filepath.Join(t.TempDir(), "test.log")
+	calls := 0
+	mockSimilarityDiscord(t, &cfg, &calls, false)
+	session := &CaptureComparison{}
+	for i, level := range []uint8{0, 40, 70, 70} {
+		// A 12% block changes gradually. The middle picture is saved
+		// locally, but must not replace the comparison for Discord.
+		path := filepath.Join(cfg.AutoPhoto.PhotoDirectory, fmt.Sprintf("input-%d.png", i))
+		img := image.NewRGBA(image.Rect(0, 0, 400, 200))
+		draw.Draw(img, img.Bounds(), image.Black, image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(0, 0, 120, 80), image.NewUniform(color.Gray{Y: level}), image.Point{}, draw.Src)
+		writeImagePNG(t, path, img)
+		r := AutoCaptureRunner{Config: cfg, Comparison: session.ForBatch(cfg)}
+		got := r.finalizeAutoCaptureImage(path, "batch", fmt.Sprint(i), cfg.AutoCapture.Views[0], nil, nil, "", AutoCaptureVRChatMetadata{}, SpoutCaptureResult{})
+		wantPost := i == 0 || i == 2
+		if got.Error != "" || got.SkippedSave || got.OutputPath == "" || got.SkippedPost == wantPost || (got.URL != "") != wantPost || calls != 1+i/2 {
+			t.Fatalf("step %d: post=%t skip=%t calls=%d err=%s", i, got.URL != "", got.SkippedPost, calls, got.Error)
+		}
+	}
+	log, err := os.ReadFile(cfg.DiagnosticLogPath)
+	if err != nil || !strings.Contains(string(log), "target=post panel=1 score_pct=1.500 max_area_pct=12.000 threshold_pct=2.00 skip_save=false skip_post=true") {
+		t.Fatal("no diagnostic for suppressed background change")
 	}
 }
 

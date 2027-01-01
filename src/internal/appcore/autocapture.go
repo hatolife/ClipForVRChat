@@ -1365,6 +1365,9 @@ func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID st
 				// Photo has already been written by VRChat. Only a successful
 				// recycle operation after the batch can clear this flag.
 				skipped.PhotoRetained = r.Config.AutoCapture.Capture.Mode == "photo"
+				if r.photoRecycle != nil && !decision.recycleSafe {
+					delete(r.photoRecycle.candidates, photoPath)
+				}
 				return skipped
 			}
 			if decision.skipPost {

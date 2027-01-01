@@ -128,6 +128,7 @@ type captureDecision struct {
 	sample             collage.ImageSample
 	caption            [32]byte
 	verifySaved        bool
+	recycleSafe        bool
 	skipSave, skipPost bool
 }
 
@@ -151,11 +152,28 @@ func (s *CaptureComparison) compare(cfg Config, key string, img image.Image, pla
 	d := captureDecision{ref: ref, sample: collage.Sample(img, plan, threshold == 0), caption: sha256.Sum256([]byte(caption)),
 		verifySaved: plan == nil && ac.Similarity.recyclesPhoto(ac.Capture.Mode)}
 	upload := ac.Discord.Enabled && ac.Discord.IncludeImages
-	d.skipPost = upload && d.caption == ref.caption && d.sample.Similar(ref.posted, threshold)
+	var posted, saved collage.ImageComparison
+	if upload && d.caption == ref.caption {
+		posted = d.sample.Compare(ref.posted, threshold)
+		d.skipPost = posted.Similar
+	}
 	// Preserve this shot if we still need to send it or the earlier local
 	// copy disappeared (including a file replaced at the same path).
-	if ac.Similarity.Mode == SimilarityAll && (!upload || d.skipPost) && d.sample.Similar(ref.saved, threshold) {
-		d.skipSave = ref.savedFileExists()
+	if ac.Similarity.Mode == SimilarityAll && (!upload || d.skipPost) {
+		saved = d.sample.Compare(ref.saved, threshold)
+		d.skipSave = saved.Similar && ref.savedFileExists()
+		// VRChat already saved a Photo original. Never expand the set of
+		// originals eligible for recycling based on the weighted score.
+		d.recycleSafe = d.skipSave && (threshold == 0 || saved.AreaPercent < threshold)
+	}
+	// Log only measurements, never the photo, its caption or the destination.
+	measurement, target := saved, "save"
+	if upload {
+		measurement, target = posted, "post"
+	}
+	if threshold > 0 && measurement.Compared {
+		diagAutoCapture(cfg.DiagnosticLogPath, "similarity check: target=%s panel=%d score_pct=%.3f max_area_pct=%.3f threshold_pct=%.2f skip_save=%t skip_post=%t",
+			target, measurement.Panel, measurement.ChangePercent, measurement.AreaPercent, threshold, d.skipSave, d.skipPost)
 	}
 	return d
 }
