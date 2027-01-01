@@ -23,6 +23,7 @@ export const workspace = {
       postingConfirmation: null,
       captureStatus: null,
       multiCaptureStatus: null,
+      releasingParking: false,
       connection: null,
       connectionTimer: null,
       deleteRequest: null,
@@ -107,6 +108,19 @@ export const workspace = {
     updateCaptureStatus(status) {
       this.captureStatus = status?.camera ?? null
       this.multiCaptureStatus = status?.multiCamera ?? null
+    },
+    async releaseCameraParking() {
+      if (!this.multiCaptureStatus?.parkingHeld || this.releasingParking) return
+      this.releasingParking = true
+      try {
+        await api.ReleaseCameraParking()
+        this.showToast('退避用のDollyに停止を指示しました。定期撮影は続きます。', 3500)
+      } catch (error) {
+        this.showToast(String(error), 6000)
+      } finally {
+        this.releasingParking = false
+        await this.refreshCaptureStatus()
+      }
     },
     async refreshCaptureStatus() {
       if (!api?.GetAutoCaptureStatus) return

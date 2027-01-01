@@ -167,7 +167,7 @@ export const CaptureSchedule = {
       <p v-if="applied && source === 'draft'" class="schedule-hint unsaved-plan" role="status">編集中の配置を選択しています。{{ multi ? '現在の撮影は' + app.multiCaptureTarget + '。' : '' }}「保存」で反映します。</p>
       <p v-if="editor?.temporary" class="schedule-hint">
         <span class="schedule-plus">VRC+ 必須</span>
-        マルチカメラの固定Dollyは毎回{{ editor.backupEnabled ? '経路をバックアップしてから' : '経路を保存せずに' }}上書きし、撮影後に退避します。
+        マルチカメラの固定Dollyは毎回{{ editor.backupEnabled ? '経路をバックアップしてから' : '経路を保存せずに' }}上書きします。撮影の合間は静止経路で退避し、「カメラの退避を解除」で手元に戻せます。
       </p>
       <fieldset v-if="timingExpanded" class="schedule-initial" :disabled="app.multiCameraBusy">
         <div class="schedule-options">

@@ -56,6 +56,11 @@ export const AppNavigation = {
             <capture-progress shared bar />
           </div>
         </section>
+        <button v-if="app.multiCaptureStatus?.parkingHeld" type="button" class="nav-item park-release"
+          aria-label="カメラの退避を解除" title="Dollyを停止してカメラを手元に戻します。定期撮影は続き、次の撮影後に再び退避します。"
+          :disabled="app.releasingParking" @click="app.releaseCameraParking">
+          <app-icon name="undo" /><span>カメラの退避を解除</span>
+        </button>
         <button type="button" class="nav-item" :class="{ active: settingsOpen }" title="設定、使い方、情報" aria-label="設定、使い方、情報" :disabled="app.multiCameraBusy" @click="app.navigateTo('settings')">
           <app-icon name="settings" /><span>設定・使い方</span>
         </button>

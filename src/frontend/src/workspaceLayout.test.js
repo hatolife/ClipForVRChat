@@ -57,6 +57,18 @@ test('撮影画面ではカウントダウンを二重に表示せず、合成�
   assert.doesNotMatch(await navigation('main', { captureStatus: { enabled: false } }), /定期撮影の状況/)
 })
 
+test('静止経路で退避している間だけ各画面からカメラを手元に戻せる', async () => {
+  const label = 'aria-label="カメラの退避を解除"'
+  for (const screen of ['main', 'camera', 'multiCamera', 'automation', 'connection']) {
+    const multiCaptureStatus = { enabled: true, phase: 'waiting', parkingHeld: true }
+    const html = await navigation(screen, { multiCaptureStatus })
+    assert.ok(html.includes(label), screen)
+    assert.match(html, /定期撮影は続き/)
+    multiCaptureStatus.parkingHeld = false
+    assert.ok(!(await navigation(screen, { multiCaptureStatus })).includes(label), screen)
+  }
+})
+
 test('2つの撮影を1つの時計にまとめ、撮影中は順番待ちより優先して表示する', async () => {
   const pair = { multiCaptureStatus: { enabled: true, phase: 'queued' } }
   const both = await navigation('main', pair)

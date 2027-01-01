@@ -30,6 +30,7 @@
   text-align: left;
 }
 .app-navigation button.nav-item svg { color: var(--text-2); }
+.app-navigation button.park-release, .app-navigation button.park-release svg { color: var(--accent); }
 .app-navigation button.nav-item:hover:not(:disabled) { background: var(--nav-hover); }
 .app-navigation button.nav-item:is(.active, [aria-current]), .app-navigation button.nav-item[aria-current]:hover:not(:disabled) {
   background: var(--nav-active);
