@@ -109,6 +109,30 @@ func TestTimerEditsLeaveOtherCountdownRunning(t *testing.T) {
 	}
 }
 
+func TestStreamViewTestPreservesSpoutForMultiCameraTimer(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	cfg.AutoCapture.Capture.Mode = "stream"
+	cfg.AutoCapture.Schedule.Enabled = false
+	cfg.MultiCamera.Schedule.Enabled = true
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.NextAt != "" })
+	view := a.currentConfig()
+	view.ScheduledCollage = nil // TestAutoCaptureView narrows its copy to one view.
+	view.Normalize()
+	if view.MultiCamera.Schedule.Enabled || !a.captureRunner(view, nil).KeepStreaming {
+		t.Fatal("testing one view must leave Spout available to the active multi-camera timer")
+	}
+	cfg.MultiCamera.Schedule.Enabled = false
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if a.captureRunner(view, nil).KeepStreaming {
+		t.Fatal("view test retained an inactive timer")
+	}
+}
+
 func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
 	a, cfg := twoTimerApp(t)
 	cfg.AutoCapture.Schedule.Enabled = true

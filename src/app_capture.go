@@ -94,12 +94,17 @@ func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Confi
 
 // Capture source, feedback and camera ownership are shared by the timer and a manual run.
 func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCaptureRunner {
+	// A view test strips the multi-camera layout from its private config.
+	// The running timers still need Spout after the test releases the camera.
+	a.mu.Lock()
+	scheduled := a.timers[cameraTimer].cancel != nil || a.timers[multiTimer].cancel != nil
+	a.mu.Unlock()
 	return appcore.AutoCaptureRunner{
 		Config:                  cfg,
 		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
 		OnCameraReleased:        release,
 		OnSpoutFrame:            a.noteSpoutFrame,
-		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || cfg.MultiCamera != nil && cfg.MultiCamera.Schedule.Enabled || a.collageParked.Load(),
+		KeepStreaming:           scheduled || cfg.AutoCapture.Schedule.Enabled || a.collageParked.Load(),
 		CollageParkingPose:      a.collageParkingForBatch(cfg),
 		Feedback:                a.link.CameraFeedback(cfg),
 		StreamRecovery: &appcore.StreamRecovery{
