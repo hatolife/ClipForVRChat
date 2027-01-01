@@ -17,16 +17,21 @@ export function withAutoCaptureDefaults(config) {
   autoCapture.playerLocal.basisSource ||= 'avatar_osc'
   autoCapture.playerLocal.avatarOsc ||= {}
   autoCapture.capture ||= {}
+  autoCapture.capture.mode ??= 'stream'
   autoCapture.similarity ||= {}
   const similarity = autoCapture.similarity
-  if (!['off', 'discord', 'all'].includes(similarity.mode)) similarity.mode = 'off'
+  if (similarity.mode === undefined) similarity.mode = 'all'
+  if (similarity.thresholdPercent === undefined) similarity.thresholdPercent = 2
+  if (similarity.recyclePhotoOriginals === undefined) similarity.recyclePhotoOriginals = true
+  if (!['off', 'discord', 'all'].includes(similarity.mode)) {
+    similarity.mode = 'off'
+    similarity.recyclePhotoOriginals = false
+  }
   if (!Number.isFinite(similarity.thresholdPercent) || similarity.thresholdPercent < 0 || similarity.thresholdPercent > 10) {
     similarity.thresholdPercent = 2
     similarity.recyclePhotoOriginals = false
   }
-  if (similarity.mode !== 'all' || autoCapture.capture.mode !== 'photo' || similarity.recyclePhotoOriginals !== true) {
-    similarity.recyclePhotoOriginals = false
-  }
+  if (similarity.recyclePhotoOriginals !== true) similarity.recyclePhotoOriginals = false
   if (autoCapture.capture.preplacedLocalAnchor === undefined) autoCapture.capture.preplacedLocalAnchor = false
   if (autoCapture.capture.autoEnablePreplacedLocalAnchor === undefined) autoCapture.capture.autoEnablePreplacedLocalAnchor = false
   if (!Number.isFinite(Number(autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes)) || Number(autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes) <= 0) autoCapture.capture.autoEnablePreplacedLocalAnchorAfterMinutes = 5
