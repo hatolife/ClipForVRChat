@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,44 @@ func awaitTimers(t *testing.T, a *App, ok func(CaptureSchedulesStatus) bool) Cap
 	}
 	t.Fatalf("unexpected timer state: %+v", a.GetAutoCaptureStatus())
 	return CaptureSchedulesStatus{}
+}
+
+func TestTimerStateOnStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		camera, multi bool
+	}{
+		{"off", false, false},
+		{"camera", true, false},
+		{"multi", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous, cfg := twoTimerApp(t)
+			cfg.AutoCapture.Schedule.Enabled = tc.camera
+			cfg.MultiCamera.Schedule.Enabled = tc.multi
+			if err := appcore.SaveConfig(previous.configPath, cfg); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := appcore.LoadConfig(previous.configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := NewApp(previous.configPath, UIState{Mode: ModeResults, Config: loaded})
+			a.startup(t.Context())
+			defer a.link.StopTrace()
+			defer a.link.Stop()
+			defer a.stopScheduledCamera()
+			s := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
+				return (s.Camera.NextAt != "") == tc.camera && (s.MultiCamera.NextAt != "") == tc.multi
+			})
+			if s.Camera.Enabled != tc.camera || s.MultiCamera.Enabled != tc.multi ||
+				s.Camera.IntervalSec != 110 || s.MultiCamera.IntervalSec != 130 ||
+				s.Camera.ViewCount != 1 || s.MultiCamera.ViewCount != 2 {
+				t.Fatalf("unexpected startup schedules: %+v", s)
+			}
+		})
+	}
 }
 
 func TestTimerEditsLeaveOtherCountdownRunning(t *testing.T) {
@@ -133,8 +172,8 @@ func TestStreamViewTestPreservesSpoutForMultiCameraTimer(t *testing.T) {
 	}
 }
 
-func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
-	a, cfg := twoTimerApp(t)
+func startBothTimers(t *testing.T, a *App, cfg appcore.Config) CaptureSchedulesStatus {
+	t.Helper()
 	cfg.AutoCapture.Schedule.Enabled = true
 	cfg.AutoCapture.Schedule.CaptureOnStart = true
 	cfg.MultiCamera.Schedule.Enabled = true
@@ -159,9 +198,39 @@ func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
 	})
 	done()
 	release()
-	result := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
+	return awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
 		return s.Camera.Phase == appcore.AutoCapturePhaseWaiting && s.MultiCamera.Phase == appcore.AutoCapturePhaseWaiting
 	})
+}
+
+func TestMultiCameraInputFailureLeavesRegularPhotoAndCountdown(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	cfg.ScheduledCollage.Panels[1].Sender = "Missing"
+	timers := startBothTimers(t, a, cfg)
+	if timers.Camera.LastError != "" || !strings.Contains(timers.MultiCamera.LastError, "Missing") || timers.Camera.NextAt == "" || timers.MultiCamera.NextAt == "" {
+		t.Fatalf("expected one failed timer with both next shots scheduled: %+v", timers)
+	}
+	saved, err := a.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.MultiCamera.Schedule.Enabled = false
+	if _, err = a.ApplyConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetAutoCaptureStatus(); got.Camera != timers.Camera || got.MultiCamera.LastError != "" || got.MultiCamera.NextAt != "" {
+		t.Fatalf("stopping a failed timer changed the active timer: %+v", got)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.state.History) != 1 || len(a.state.Results) != 1 || a.state.Results[0].Width != 96 || a.state.Results[0].OutputPath == "" || a.cameraReleased != nil {
+		t.Fatal("missing ordinary photo or saved incomplete multi-camera image")
+	}
+}
+
+func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	result := startBothTimers(t, a, cfg)
 	if result.Camera.LastError != "" || result.MultiCamera.LastError != "" {
 		t.Fatalf("failed startup: %+v", result)
 	}
