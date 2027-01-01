@@ -44,6 +44,7 @@ type App struct {
 	photoWatcherCancel    context.CancelFunc
 	photoWatcherKey       string
 	watcherCtx            context.Context
+	clock                 captureClock
 	timers                [captureTimerCount]captureTimer
 	autoCaptureLiveConfig *appcore.Config
 	settingsDraftDirty    bool

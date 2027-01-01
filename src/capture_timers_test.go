@@ -29,7 +29,6 @@ func twoTimerApp(t *testing.T) (*App, appcore.Config) {
 	cfg.AutoCapture.Output.WriteEXIF = false
 	cfg.AutoCapture.Views = []appcore.CameraViewConfig{{ID: "sample", Name: "sample", Enabled: true, CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1}}
 	cfg.AutoCapture.Schedule.CaptureIntervalSec = 110
-	cfg.MultiCamera.Schedule.CaptureIntervalSec = 130
 	cfg.MultiCamera.UploadDiscord = false
 	cfg.ScheduledCollage = &collage.Layout{Width: 128, Height: 64, OnlyComposite: true,
 		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Right", Zoom: 1}},
@@ -94,7 +93,7 @@ func TestTimerStateOnStartup(t *testing.T) {
 				return (s.Camera.NextAt != "") == tc.camera && (s.MultiCamera.NextAt != "") == tc.multi
 			})
 			if s.Camera.Enabled != tc.camera || s.MultiCamera.Enabled != tc.multi ||
-				s.Camera.IntervalSec != 110 || s.MultiCamera.IntervalSec != 130 ||
+				s.Camera.IntervalSec != 110 || s.MultiCamera.IntervalSec != 110 || (tc.multi && tc.camera && s.Camera.NextAt != s.MultiCamera.NextAt) ||
 				s.Camera.ViewCount != 1 || s.MultiCamera.ViewCount != 2 {
 				t.Fatalf("unexpected startup schedules: %+v", s)
 			}
@@ -102,7 +101,7 @@ func TestTimerStateOnStartup(t *testing.T) {
 	}
 }
 
-func TestTimerEditsLeaveOtherCountdownRunning(t *testing.T) {
+func TestCameraTargetsJoinAndLeaveOneCountdown(t *testing.T) {
 	a, cfg := twoTimerApp(t)
 	apply := func() {
 		t.Helper()
@@ -116,14 +115,14 @@ func TestTimerEditsLeaveOtherCountdownRunning(t *testing.T) {
 	cfg.MultiCamera.Schedule.Enabled = true
 	apply()
 	both := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.NextAt != "" })
-	if both.Camera != before || both.MultiCamera.ViewCount != 2 || both.MultiCamera.IntervalSec != 130 || !both.MultiCamera.Enabled {
+	if both.Camera != before || both.MultiCamera.ViewCount != 2 || both.MultiCamera.IntervalSec != 110 || both.MultiCamera.NextAt != before.NextAt || !both.MultiCamera.Enabled {
 		t.Fatalf("start changed camera: %+v", both)
 	}
-	cfg.MultiCamera.Schedule.CaptureIntervalSec = 280
+	cfg.AutoCapture.Schedule.CaptureIntervalSec = 280
 	apply()
 	edited := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.NextAt != both.MultiCamera.NextAt })
-	if edited.Camera != before || edited.MultiCamera.IntervalSec != 280 || edited.MultiCamera.NextAt == "" {
-		t.Fatalf("edit changed the other timer: %+v", edited)
+	if edited.Camera.IntervalSec != 280 || edited.Camera.NextAt != edited.MultiCamera.NextAt || edited.MultiCamera.IntervalSec != 280 || edited.MultiCamera.NextAt == "" {
+		t.Fatalf("edit did not reschedule both targets: %+v", edited)
 	}
 	cfg.AutoCapture.Schedule.Enabled = false
 	apply()
@@ -133,7 +132,7 @@ func TestTimerEditsLeaveOtherCountdownRunning(t *testing.T) {
 	cfg.AutoCapture.Schedule.Enabled = true
 	apply()
 	restarted := waitForAutoCapturePhase(t, a, appcore.AutoCapturePhaseWaiting)
-	if a.GetAutoCaptureStatus().MultiCamera != edited.MultiCamera {
+	if a.GetAutoCaptureStatus().MultiCamera != edited.MultiCamera || restarted.NextAt != edited.MultiCamera.NextAt {
 		t.Fatal("starting camera reset multi")
 	}
 	cfg.MultiCamera.Schedule.Enabled = false
@@ -177,7 +176,6 @@ func startBothTimers(t *testing.T, a *App, cfg appcore.Config) CaptureSchedulesS
 	cfg.AutoCapture.Schedule.Enabled = true
 	cfg.AutoCapture.Schedule.CaptureOnStart = true
 	cfg.MultiCamera.Schedule.Enabled = true
-	cfg.MultiCamera.Schedule.CaptureOnStart = true
 	// Supply exactly one photo only when the normal camera releases its shutter.
 	original := filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRChat_"+time.Now().Format("2006-01-02_15-04-05.000")+"_96x48.png")
 	t.Cleanup(appcore.SetOSCTraceHandler(func(e appcore.OSCTraceEvent) {
@@ -231,7 +229,7 @@ func TestMultiCameraInputFailureLeavesRegularPhotoAndCountdown(t *testing.T) {
 func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
 	a, cfg := twoTimerApp(t)
 	result := startBothTimers(t, a, cfg)
-	if result.Camera.LastError != "" || result.MultiCamera.LastError != "" {
+	if result.Camera.LastError != "" || result.MultiCamera.LastError != "" || result.Camera.NextAt == "" || result.Camera.NextAt != result.MultiCamera.NextAt {
 		t.Fatalf("failed startup: %+v", result)
 	}
 	a.mu.Lock()
@@ -255,7 +253,7 @@ func TestTimerStopCancelsOnlyItsQueuedCapture(t *testing.T) {
 	a, cfg := twoTimerApp(t)
 	cfg.AutoCapture.Schedule.Enabled = true
 	cfg.MultiCamera.Schedule.Enabled = true
-	cfg.MultiCamera.Schedule.CaptureOnStart = true
+	cfg.AutoCapture.Schedule.CaptureOnStart = true
 	release, done, err := a.reserveCameraJob(t.Context(), cameraScheduledStream)
 	if err != nil {
 		t.Fatal(err)
@@ -266,22 +264,97 @@ func TestTimerStopCancelsOnlyItsQueuedCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
-		return s.Camera.NextAt != "" && s.MultiCamera.Phase == appcore.AutoCapturePhaseQueued
+		return s.Camera.Phase == appcore.AutoCapturePhaseQueued && s.MultiCamera.Phase == appcore.AutoCapturePhaseQueued
 	})
+	a.mu.Lock()
+	pending := a.timers[multiTimer].ctx
+	current := a.timers[cameraTimer].ctx
+	a.mu.Unlock()
 	cfg.MultiCamera.Schedule.Enabled = false
 	if _, err := a.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	release()
-	time.Sleep(60 * time.Millisecond)
+	if pending.Err() == nil || current.Err() != nil {
+		t.Fatal("only the departing target should be cancelled")
+	}
 	after := a.GetAutoCaptureStatus()
 	if after.Camera != before.Camera || after.MultiCamera.Phase != "stopped" || after.MultiCamera.LastError != "" {
 		t.Fatalf("cancel leaked: %+v", after)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.state.History) != 0 || a.cameraReleased != nil || a.autoCapturePending != 1 {
+	if len(a.state.History) != 0 || a.cameraReleased == nil || a.autoCapturePending != 1 {
 		t.Fatal("cancelled capture obtained the camera")
+	}
+}
+
+func TestJoinedTargetWaitsForNextTick(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.AutoCapture.Schedule.CaptureOnStart = true
+	release, done, err := a.reserveCameraJob(t.Context(), cameraScheduledStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	defer release()
+	apply := func() {
+		t.Helper()
+		if _, err := a.ApplyConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply()
+	awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.Camera.Phase == appcore.AutoCapturePhaseQueued })
+	// Simulate switching the selected target during the first shot.
+	cfg.MultiCamera.Schedule.Enabled = true
+	apply()
+	cfg.AutoCapture.Schedule.Enabled = false
+	apply()
+	release()
+	s := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.Phase == appcore.AutoCapturePhaseWaiting })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s.Camera.Enabled || s.MultiCamera.NextAt == "" || len(a.state.History) != 0 || s.MultiCamera.LastError != "" {
+		t.Fatalf("a late join replayed startup: %+v", s)
+	}
+}
+
+func TestSharedClockKeepsDeadlineAndComparisonOnJoin(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	cfg.AutoCapture.Schedule.CaptureOnStart = true
+	cfg.MultiCamera.Schedule.Enabled = true
+	apply := func() {
+		t.Helper()
+		if _, err := a.ApplyConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply()
+	first := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.NextAt != "" })
+	a.mu.Lock()
+	original := a.timers[multiTimer].comparison
+	a.mu.Unlock()
+	cfg.AutoCapture.Schedule.Enabled = true
+	apply()
+	both := a.GetAutoCaptureStatus()
+	if both.Camera.NextAt != first.MultiCamera.NextAt || both.MultiCamera != first.MultiCamera || !both.Camera.Enabled {
+		t.Fatalf("join changed deadline: %+v", both)
+	}
+	a.mu.Lock()
+	if original == nil || original == a.timers[cameraTimer].comparison || a.timers[multiTimer].comparison != original || len(a.state.History) != 1 {
+		t.Error("joining reset the active target or shared a comparison")
+	}
+	a.mu.Unlock()
+	cfg.MultiCamera.Schedule.Enabled = false
+	apply()
+	cfg.MultiCamera.Schedule.Enabled = true
+	apply()
+	again := a.GetAutoCaptureStatus()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.timers[multiTimer].comparison == original || again.MultiCamera.NextAt != both.Camera.NextAt || again.Camera != both.Camera || len(a.state.History) != 1 {
+		t.Fatal("rejoining reused prior comparison or changed the clock")
 	}
 }
 

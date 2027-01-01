@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/appcore"
@@ -22,12 +24,20 @@ func (id captureTimerID) String() string {
 	return "カメラ"
 }
 
-// Each timer has its own cancellation, timing updates, progress and comparison
-// history. Only the physical camera and the output destinations are shared.
+// A single scheduler owns all deadlines. Enabling or stopping one target
+// only changes its context and comparison history.
+type captureClock struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	updates  chan appcore.AutoCaptureScheduleConfig
+	schedule appcore.AutoCaptureScheduleConfig
+	progress appcore.AutoCaptureProgress
+}
+
 type captureTimer struct {
+	ctx            context.Context
 	cancel         context.CancelFunc
-	updates        chan appcore.AutoCaptureScheduleConfig
-	schedule       appcore.AutoCaptureScheduleConfig
+	comparison     *appcore.CaptureComparison
 	progress       appcore.AutoCaptureProgress
 	lastError      string
 	lastNotice     string
@@ -40,26 +50,26 @@ type CaptureSchedulesStatus struct {
 }
 
 func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
+	a.stopWatchersLocked()
+	a.applyWatcherConfigLocked(cfg)
+}
+
+func (a *App) stopWatchersLocked() {
 	if a.autoCancel != nil {
 		a.autoCancel()
 		a.autoCancel = nil
 	}
 	a.photoWatcherCancel = nil
+	a.clock = captureClock{}
 	a.timers = [captureTimerCount]captureTimer{}
-	a.applyWatcherConfigLocked(cfg)
 }
 
-// A timer update never restarts the other timer, or the photo watchers.
 func (a *App) applyWatcherConfigLocked(cfg appcore.Config) {
 	cfg.Normalize()
 	a.autoCaptureLiveConfig = &cfg
-	if a.ctx == nil || (!cfg.AutoPhoto.Enabled && !cfg.ScreenshotAutoPost.Enabled && !cfg.AutoCapture.Schedule.Enabled && !cfg.MultiCamera.Schedule.Enabled) {
-		if a.autoCancel != nil {
-			a.autoCancel()
-			a.autoCancel = nil
-		}
-		a.photoWatcherCancel = nil
-		a.timers = [captureTimerCount]captureTimer{}
+	schedule := cfg.SharedSchedule()
+	if a.ctx == nil || (!cfg.AutoPhoto.Enabled && !cfg.ScreenshotAutoPost.Enabled && !schedule.Enabled) {
+		a.stopWatchersLocked()
 		a.emitAutoCaptureStatusLocked()
 		return
 	}
@@ -72,41 +82,50 @@ func (a *App) applyWatcherConfigLocked(cfg appcore.Config) {
 		}
 		a.startPhotoWatchersLocked(a.watcherCtx, cfg)
 	}
-	for id := range captureTimerCount {
-		a.updateTimerLocked(id, cfg)
-	}
+	a.updateClockLocked(cfg, schedule)
 	a.emitAutoCaptureStatusLocked()
 }
 
-func (a *App) updateTimerLocked(id captureTimerID, cfg appcore.Config) {
-	t := &a.timers[id]
-	schedule := cfg.ForCameraSchedule(id == multiTimer).AutoCapture.Schedule
+func (a *App) updateClockLocked(cfg appcore.Config, schedule appcore.AutoCaptureScheduleConfig) {
+	c := &a.clock
 	if !schedule.Enabled {
-		if t.cancel != nil {
+		if c.cancel != nil {
+			c.cancel()
+		}
+		*c = captureClock{}
+		a.timers = [captureTimerCount]captureTimer{}
+		return
+	}
+	start := c.cancel == nil
+	if start {
+		c.ctx, c.cancel = context.WithCancel(a.watcherCtx)
+		c.updates = make(chan appcore.AutoCaptureScheduleConfig, 1)
+		c.schedule = schedule
+		c.progress = appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing}
+	}
+	for id := range captureTimerCount {
+		t := &a.timers[id]
+		enabled := cfg.ForCameraSchedule(id == multiTimer).AutoCapture.Schedule.Enabled
+		if !enabled && t.cancel != nil {
 			t.cancel()
+			*t = captureTimer{}
+		} else if enabled && t.cancel == nil {
+			t.ctx, t.cancel = context.WithCancel(c.ctx)
+			t.comparison = &appcore.CaptureComparison{}
+			t.progress = c.progress
 		}
-		*t = captureTimer{}
-		return
 	}
-	if t.cancel == nil {
-		ctx, cancel := context.WithCancel(a.watcherCtx)
-		*t = captureTimer{
-			schedule: schedule, cancel: cancel,
-			updates:  make(chan appcore.AutoCaptureScheduleConfig, 1),
-			progress: appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing},
-		}
-		appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "auto-capture scheduler launch: timer=%s", id)
-		go a.autoCaptureScheduler(ctx, id, cfg).Run(ctx)
-		return
-	}
-	if t.schedule != schedule {
-		t.schedule = schedule
-		// Only the most recent edit needs to reach a busy timer.
+	if start {
+		appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "auto-capture scheduler launch: camera=%t multi_camera=%t", cfg.AutoCapture.Schedule.Enabled, cfg.MultiCamera.Schedule.Enabled)
+		go a.autoCaptureScheduler(c.ctx, cfg).Run(c.ctx)
+	} else if c.schedule != schedule {
+		c.schedule = schedule
+		// Coalesce edits without replaying startup or adding another timer.
 		select {
-		case <-t.updates:
+		case <-c.updates:
 		default:
 		}
-		t.updates <- schedule
+		c.updates <- schedule
 	}
 }
 
@@ -179,26 +198,106 @@ func (a *App) GetAutoCaptureStatus() CaptureSchedulesStatus {
 	return a.autoCaptureStatusLocked()
 }
 
-func (a *App) autoCaptureScheduler(ctx context.Context, id captureTimerID, cfg appcore.Config) appcore.AutoCaptureScheduler {
-	cfg.Normalize()
-	comparison := &appcore.CaptureComparison{}
+type scheduledCapture struct {
+	id         captureTimerID
+	ctx        context.Context
+	comparison *appcore.CaptureComparison
+}
+
+// Snapshot membership once per tick. An addition during a capture joins
+// the next tick. A removed or restarted target cancels only its own job.
+func (a *App) capturesDue(ctx context.Context) []scheduledCapture {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil
+	}
+	a.clock.progress = appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing}
+	var jobs []scheduledCapture
+	for id := range captureTimerCount {
+		t := &a.timers[id]
+		if t.ctx != nil {
+			jobs = append(jobs, scheduledCapture{id, t.ctx, t.comparison})
+		}
+	}
+	return jobs
+}
+
+func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appcore.AutoCaptureScheduler {
+	var initial []scheduledCapture
 	return appcore.AutoCaptureScheduler{
-		Schedule: cfg.ForCameraSchedule(id == multiTimer).AutoCapture.Schedule,
-		Updates:  a.timers[id].updates,
+		Schedule: a.clock.schedule,
+		Updates:  a.clock.updates,
 		LogPath:  appcore.DiagnosticLogPath(a.configPath),
 		Ready: func(ctx context.Context) error {
-			return a.link.WaitForCaptureReady(ctx, a.scheduledConfig(id, cfg), 30*time.Second)
+			jobs := a.capturesDue(ctx)
+			// Named inputs need no VRChat signals. Check each target on its own
+			// so a missing signal doesn't discard the other target's first shot.
+			errs := make([]error, len(jobs))
+			var wg sync.WaitGroup
+			for i, j := range jobs {
+				wg.Go(func() { errs[i] = a.link.WaitForCaptureReady(j.ctx, a.scheduledConfig(j.id, cfg), 30*time.Second) })
+			}
+			wg.Wait()
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			for i, j := range jobs {
+				if j.ctx.Err() != nil {
+					continue
+				}
+				if errs[i] != nil {
+					a.timers[j.id].lastError = j.id.String() + "の開始時撮影を見送りました: " + errs[i].Error()
+				} else {
+					initial = append(initial, j)
+				}
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if len(initial) == 0 {
+				return errors.New("開始時撮影の準備ができた対象がありません")
+			}
+			return nil
 		},
 		StartSkipped: func(err error) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if ctx.Err() == nil {
-				a.state.Message = id.String() + "の開始時撮影を見送りました: " + err.Error()
-				a.timers[id].lastError = a.state.Message
+				a.state.Message = err.Error()
 				a.state.Mode = autoCaptureResultMode(a.state.Mode)
 			}
 		},
-		Capture:  func(ctx context.Context) { a.runAutoCaptureBatch(ctx, id, cfg, comparison) },
-		Progress: func(p appcore.AutoCaptureProgress) { a.setAutoCaptureProgress(ctx, id, p) },
+		Capture: func(ctx context.Context) {
+			jobs := initial
+			initial = nil
+			if len(jobs) == 0 {
+				jobs = a.capturesDue(ctx)
+			}
+			// reserveCamera serializes physical movement. The next target can
+			// start as soon as the camera is released, even during posting.
+			var wg sync.WaitGroup
+			for _, j := range jobs {
+				wg.Go(func() { a.runAutoCaptureBatch(j.ctx, j.id, cfg, j.comparison) })
+			}
+			wg.Wait()
+		},
+		Progress: func(p appcore.AutoCaptureProgress) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
+			a.clock.progress = p
+			for id := range captureTimerCount {
+				t := &a.timers[id]
+				if t.ctx != nil {
+					t.progress = p
+					if p.Phase == appcore.AutoCapturePhaseStopped {
+						t.unchangedViews = false
+					}
+				}
+			}
+			a.emitAutoCaptureStatusLocked()
+		},
 	}
 }

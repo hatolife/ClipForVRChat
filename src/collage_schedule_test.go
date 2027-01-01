@@ -268,7 +268,7 @@ func TestScheduledSpoutNoFallback(t *testing.T) {
 	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := a.autoCaptureScheduler(ctx, multiTimer, cfg).Ready(ctx); err != nil {
+	if err := a.link.WaitForCaptureReady(ctx, cfg.ForCameraSchedule(true), time.Second); err != nil {
 		t.Fatalf("named senders must not wait on AvatarBeacon or world information: %v", err)
 	}
 	for mode, reason := range map[string]string{appcore.ScheduledSpoutSenders: "入力", "invalid": "撮影方式"} {
@@ -350,9 +350,10 @@ func TestScheduledSpoutNamedInputs(t *testing.T) {
 		t.Fatal("named inputs changed editor or Dolly state")
 	}
 	cfg.MultiCamera.Schedule.Enabled = true
-	tick := a.autoCaptureScheduler(t.Context(), multiTimer, cfg).Capture
-	tick(t.Context())
-	tick(t.Context())
+	comparison := &appcore.CaptureComparison{}
+	for range 2 {
+		a.runAutoCaptureBatch(t.Context(), multiTimer, cfg, comparison)
+	}
 	if got := a.GetAutoCaptureStatus().MultiCamera; got.LastError != "" || got.LastNotice == "" || len(a.state.Results) != 3 || len(a.state.History) != 3 {
 		t.Fatalf("duplicate changed history: %+v results=%d history=%d", got, len(a.state.Results), len(a.state.History))
 	}
@@ -406,9 +407,10 @@ func TestScheduledPhotoKeepsOriginalWhenRecyclingDisabled(t *testing.T) {
 			photos = append(photos, p)
 		}
 	}))
-	tick := a.autoCaptureScheduler(t.Context(), cameraTimer, cfg).Capture
-	tick(t.Context())
-	tick(t.Context())
+	comparison := &appcore.CaptureComparison{}
+	for range 2 {
+		a.runAutoCaptureBatch(t.Context(), cameraTimer, cfg, comparison)
+	}
 	status := a.GetAutoCaptureStatus().Camera
 	if len(photos) != 2 || status.LastError != "" || !strings.Contains(status.LastNotice, "原本1枚を残しました") ||
 		len(a.state.Results) != 1 || len(a.state.History) != 1 {
@@ -420,7 +422,7 @@ func TestScheduledPhotoKeepsOriginalWhenRecyclingDisabled(t *testing.T) {
 		}
 	}
 	// Starting a new timer must capture a fresh first image.
-	a.autoCaptureScheduler(t.Context(), cameraTimer, cfg).Capture(t.Context())
+	a.runAutoCaptureBatch(t.Context(), cameraTimer, cfg, &appcore.CaptureComparison{})
 	if len(a.state.History) != 2 || a.GetAutoCaptureStatus().Camera.LastNotice != "" {
 		t.Fatal("restart retained comparison or notice")
 	}
