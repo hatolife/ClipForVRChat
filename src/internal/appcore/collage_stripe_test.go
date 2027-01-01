@@ -188,8 +188,11 @@ func TestDollyStripeOnlyWhereVisible(t *testing.T) {
 			t.Fatal("preview crop or unaffected frames differ")
 		}
 	})
-	pair.beforeRender = func(p *collage.Plan, in []image.Image) { shot.trimDollyStripes(p, in, "") }
-	img, span, err := pair.render(plan, append([]image.Image(nil), original...), 57)
+	pair.beforeRender = func(p *collage.Plan, in []image.Image, end int64) (int64, error) {
+		shot.trimDollyStripes(p, in, "")
+		return end, nil
+	}
+	img, span, err := pair.render(plan, append([]image.Image(nil), original...), 1000, 1057)
 	if err != nil || span != 57 || kept != 1 || img.Rect != before.Rect || !strings.Contains(shot.Feedback, "枠2の緑の帯") || !strings.HasPrefix(shot.Feedback, "暗転検出") {
 		t.Fatalf("render %v %v %v %s", err, span, kept, shot.Feedback)
 	}

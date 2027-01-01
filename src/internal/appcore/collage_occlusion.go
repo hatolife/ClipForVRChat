@@ -133,6 +133,10 @@ func (shot *DollyShot) checkPanels(ctx context.Context, cfg Config, l collage.La
 }
 
 func (shot *DollyShot) samplePanels(ctx context.Context, cfg Config, l collage.Layout, fast bool, active passInput) sampleDolly {
+	return shot.sampleAfterStop(ctx, cfg, l, fast, active, fastDollyStop)
+}
+
+func (shot *DollyShot) sampleAfterStop(ctx context.Context, cfg Config, l collage.Layout, fast bool, active passInput, stopWait time.Duration) sampleDolly {
 	return func(path string, indices []int, after int64) (dollySamples, error) {
 		var result dollySamples
 		if err := ctx.Err(); err != nil {
@@ -159,8 +163,8 @@ func (shot *DollyShot) samplePanels(ctx context.Context, cfg Config, l collage.L
 		if path != "" {
 			shot.Switched = true
 			if fast {
-				_, err = switchDollyPass(ctx, cfg, path, true, dollyZoomChange{})
-				wait = 0
+				err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, stopWait, fastDollyImport, nil)
+				wait = fastDollySettle
 			} else {
 				err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)
 				wait = 250 * time.Millisecond

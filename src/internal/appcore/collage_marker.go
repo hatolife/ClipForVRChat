@@ -11,6 +11,7 @@ import (
 // anywhere else in the scene must not cause a camera move.
 type dollyLens struct {
 	x, y, radius int
+	level        bool
 }
 
 func projectDollyLens(size image.Point, from, other CameraViewConfig, zoom float64, level bool) (dollyLens, bool) {
@@ -40,11 +41,19 @@ func projectDollyLens(size image.Point, from, other CameraViewConfig, zoom float
 	if !(r >= 2 && r <= float64(size.Y)/6 && x >= 0 && x < float64(size.X) && y >= 0 && y < float64(size.Y)) {
 		return dollyLens{}, false
 	}
-	return dollyLens{int(math.Round(x)), int(math.Round(y)), int(math.Round(r))}, true
+	return dollyLens{int(math.Round(x)), int(math.Round(y)), int(math.Round(r)), level}, true
 }
 
 func (d dollyLens) area() image.Rectangle {
 	return image.Rect(d.x-5*d.radius, d.y-7*d.radius, d.x+5*d.radius+1, d.y+4*d.radius+1)
+}
+
+func cyanLens(p []byte) bool {
+	return int(p[2])-int(p[1]) >= 5 && int(p[1])-int(p[0]) >= 16 && p[2] >= 50
+}
+
+func lensGlint(p []byte) bool {
+	return p[2] >= 145 && int(p[2])-int(p[1]) >= 32 && int(p[1])-int(p[0]) >= 43
 }
 
 func (d dollyLens) visible(src *image.RGBA) bool {
@@ -62,13 +71,13 @@ func (d dollyLens) visible(src *image.RGBA) bool {
 			if green-red >= 10 && green-blue >= 3 && (blue-red)*4 >= green-red {
 				body++
 			}
-			if blue-green < 5 || green-red < 16 || blue < 50 {
+			if !cyanLens(rgb) {
 				continue
 			}
 			dist := (x-d.x)*(x-d.x) + (y-d.y)*(y-d.y)
 			if dist*4 <= rr*9 {
 				rim++
-				if blue-green >= 32 && green-red >= 43 && blue >= 145 {
+				if lensGlint(rgb) {
 					glint++
 				}
 			} else if dist <= rr*9 {
@@ -134,6 +143,7 @@ func (r dollyRoute) markers(src *image.RGBA, id string, zoom float64) []dollyLen
 			d, ok := projectDollyLens(src.Rect.Size(), from, other, zoom, level)
 			if ok && d.visible(src) {
 				result = append(result, d)
+				result = append(result, d.nearby(src)...)
 				break
 			}
 			if from.Pose.Rotation.X == 0 && from.Pose.Rotation.Z == 0 {
@@ -142,4 +152,96 @@ func (r dollyRoute) markers(src *image.RGBA, id string, zoom float64) []dollyLen
 		}
 	}
 	return result
+}
+
+// A stopped camera can stay behind as the player turns. Its ring is about
+// half as wide as the live lens on the same housing. Restrict this search
+// to the vicinity of an already confirmed active camera. Do not scan faces
+// elsewhere in the photo for matching colours.
+func (d dollyLens) nearby(src *image.RGBA) []dollyLens {
+	r := d.radius
+	if r < 5 || r > src.Rect.Dy()/28 {
+		return nil
+	}
+	bounds := image.Rectangle{Max: src.Rect.Size()}
+	area := image.Rect(d.x-16*r, d.y-10*r, d.x+16*r, d.y+10*r).Intersect(bounds)
+	var found []dollyLens
+	var visited []image.Point
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		for x := area.Min.X; x < area.Max.X; x++ {
+			offset := y*src.Stride + x*4
+			rgb := src.Pix[offset : offset+3]
+			if !lensGlint(rgb) || (x-d.x)*(x-d.x)+(y-d.y)*(y-d.y) < 4*r*r {
+				continue
+			}
+			if slices.ContainsFunc(visited, func(p image.Point) bool { return (p.X-x)*(p.X-x)+(p.Y-y)*(p.Y-y) < 4*r*r }) {
+				continue
+			}
+			// A screen or a large, bright subject cannot be a collection of
+			// small cameras. Bound the cost of testing a complex scene.
+			if len(visited) == 12 {
+				return nil
+			}
+			visited = append(visited, image.Pt(x, y))
+			candidate, ok := d.smallRing(src, x, y)
+			if ok {
+				found = append(found, candidate)
+			}
+		}
+	}
+	return found
+}
+
+func (d dollyLens) smallRing(src *image.RGBA, x, y int) (dollyLens, bool) {
+	r := d.radius
+	half := r * 3 / 2
+	area := image.Rect(x-half, y-half, x+half+1, y+half+1).Intersect(image.Rectangle{Max: src.Rect.Size()})
+	var totalX, totalY, count int
+	for j := area.Min.Y; j < area.Max.Y; j++ {
+		for i := area.Min.X; i < area.Max.X; i++ {
+			off := j*src.Stride + i*4
+			p := src.Pix[off : off+3]
+			if cyanLens(p) {
+				totalX += i
+				totalY += j
+				count++
+			}
+		}
+	}
+	if count < max(6, r*r/10) || count > r*r {
+		return dollyLens{}, false
+	}
+	candidate := dollyLens{(totalX + count/2) / count, (totalY + count/2) / count, r, d.level}
+	var arcs uint8
+	var hole, ring int
+	for j := area.Min.Y; j < area.Max.Y; j++ {
+		for i := area.Min.X; i < area.Max.X; i++ {
+			off := j*src.Stride + i*4
+			p := src.Pix[off : off+3]
+			if !cyanLens(p) {
+				continue
+			}
+			dx, dy := i-candidate.x, j-candidate.y
+			dist := dx*dx + dy*dy
+			if dist*16 <= r*r {
+				hole++
+			}
+			if dist*10 >= r*r && dist*2 <= r*r {
+				ring++
+				if dx > 0 && dy > 0 {
+					arcs |= 1
+				}
+				if dx > 0 && dy < 0 {
+					arcs |= 2
+				}
+				if dx < 0 && dy > 0 {
+					arcs |= 4
+				}
+				if dx < 0 && dy < 0 {
+					arcs |= 8
+				}
+			}
+		}
+	}
+	return candidate, arcs == 15 && hole*8 < count && ring*3 >= count*2 && candidate.visible(src)
 }

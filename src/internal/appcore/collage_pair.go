@@ -23,7 +23,7 @@ type DollyPair struct {
 	// with one group of receivers at a time.
 	SeparateInputs  bool
 	keep            func([]image.Image)
-	beforeRender    func(*collage.Plan, []image.Image)
+	beforeRender    func(*collage.Plan, []image.Image, int64) (int64, error)
 	check           dollyCheck
 	spare           *dollySpare
 	fastTemporary   bool
@@ -294,18 +294,22 @@ func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass
 			return nil, 0, err
 		}
 	}
-	return p.render(plan, images, end-begin)
+	return p.render(plan, images, begin, end)
 }
 
-func (p *DollyPair) render(plan *collage.Plan, images []image.Image, span int64) (*image.RGBA, int64, error) {
+func (p *DollyPair) render(plan *collage.Plan, images []image.Image, begin, end int64) (*image.RGBA, int64, error) {
 	if p.beforeRender != nil {
-		p.beforeRender(plan, images)
+		var err error
+		end, err = p.beforeRender(plan, images, end)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	img, err := plan.Render(images)
 	if err == nil && p.keep != nil {
 		p.keep(images)
 	}
-	return img, span, err
+	return img, end - begin, err
 }
 
 func (p *DollyPair) secondLayout(l collage.Layout) collage.Layout {
@@ -327,9 +331,7 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		return nil, 0, err
 	}
 	p := shot.Plan.WithPreview(keep)
-	p.beforeRender = func(plan *collage.Plan, images []image.Image) {
-		shot.trimDollyStripes(plan, images, cfg.DiagnosticLogPath)
-	}
+	p.beforeRender = shot.finishViews(ctx, cfg, l, fast, nil)
 	if fast && shot.Temporary && len(p.Second) > 0 {
 		// Corrections, zoom feedback and the preview must all follow the
 		// same mapping. Leave a failed attempt ready for sender discovery.
@@ -365,6 +367,9 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 			return nil, 0, err
 		}
 		defer stream.Close()
+		if fast {
+			p.beforeRender = shot.finishViews(ctx, cfg, l, fast, stream)
+		}
 		if err = p.waitFirst(); err != nil {
 			return nil, 0, err
 		}
@@ -377,6 +382,15 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		images, first, last, err := stream.readFrames()
 		if err != nil {
 			return nil, 0, err
+		}
+		// The first frames from newly registered senders can still show
+		// the point editor. Refresh all panels together on warm pipes
+		// before isolating individual lenses.
+		if shot.FirstPath != "" && !slices.Contains(images, nil) && len(shot.markerExposures(plan, images)) != 0 {
+			if fresh, begin, end, e := stream.readFrames(); e == nil && begin > last && end >= begin && validMarkerRefresh(plan, images, fresh) {
+				AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage dolly marker: refreshed_ms=%d initial_ms=%d", end-begin, last-first)
+				images, first, last = fresh, begin, end
+			}
 		}
 		if err = shot.checkPlayer(cfg.DiagnosticLogPath, "received"); err != nil {
 			return nil, 0, err
@@ -397,7 +411,7 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		return p.render(plan, images, last-first)
+		return p.render(plan, images, first, last)
 	}
 	secondPath := shot.SecondPath
 	switchSecond := func(quick bool) error {

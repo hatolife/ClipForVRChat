@@ -1,0 +1,247 @@
+package appcore
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hatolife/ClipForVRChat/internal/collage"
+)
+
+// Keep the same sender, pose and optics. Sender 1 and additional senders
+// can render different views even with the same requested rotation.
+// Only the other lenses move, on an app-owned throwaway route.
+func (r dollyRoute) isolate(id string, level bool) ([]CameraViewConfig, int) {
+	target, ok := r.view(id)
+	if !ok {
+		return nil, -1
+	}
+	var active []string
+	for _, name := range r.ids {
+		if !slices.Contains(active, name) {
+			active = append(active, name)
+		}
+	}
+	views := slices.Clone(r.views)
+	for i := range views {
+		v := &views[i]
+		if v.ID == id && level {
+			v.Pose.Rotation.X, v.Pose.Rotation.Z = 0, 0
+		}
+		if v.ID == id || !slices.Contains(active, v.ID) {
+			continue
+		}
+		v.CoordinateSpace = target.CoordinateSpace
+		v.Pose.Position = target.Pose.Position
+		// A downward-facing lens can see directly below its own
+		// position. Keep the other cameras on the opposite side.
+		if !level && math.Sin(target.Pose.Rotation.X*math.Pi/180) > 0 {
+			v.Pose.Position.Y += 8
+		} else {
+			v.Pose.Position.Y -= 8
+		}
+	}
+	return views, slices.Index(active, id)
+}
+
+type markerExposure struct {
+	panels []int
+	lenses []dollyLens
+	route  dollyRoute
+}
+
+func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []markerExposure {
+	if s.Plan == nil || len(images) != len(s.Plan.ids) {
+		return nil
+	}
+	var jobs []markerExposure
+	for i, id := range s.Plan.ids {
+		if slices.Index(s.Plan.ids, id) != i {
+			continue
+		}
+		src, ok := images[i].(*image.RGBA)
+		if !ok || src == nil {
+			continue
+		}
+		job := markerExposure{route: s.markerRoute(i)}
+		lenses := job.route.markers(src, id, s.viewZoom(id))
+		if len(lenses) == 0 {
+			continue
+		}
+		for k, name := range s.Plan.ids {
+			if name != id {
+				continue
+			}
+			if slices.Contains(s.retained, k) {
+				job.panels = nil
+				break
+			}
+			job.panels = append(job.panels, k)
+			for _, d := range lenses {
+				if !slices.Contains(job.lenses, d) && plan.UsesSource(k, src.Rect, d.area().Add(src.Rect.Min)) {
+					job.lenses = append(job.lenses, d)
+				}
+			}
+		}
+		if len(job.panels) > 0 && len(job.lenses) > 0 {
+			jobs = append(jobs, job)
+		}
+	}
+	return jobs
+}
+
+// Both reads must be newer, stable, clear of the marker and close to the
+// original framing. A stopped path can still return a fresh Spout frame
+// showing the handheld camera or a Dolly point menu.
+func (job markerExposure) clean(plan *collage.Plan, original []image.Image, samples dollySamples) *image.RGBA {
+	if len(samples.first) != 1 || len(samples.second) != 1 {
+		return nil
+	}
+	a, ok := samples.first[0].(*image.RGBA)
+	b, ok2 := samples.second[0].(*image.RGBA)
+	if !ok || !ok2 || a == nil || b == nil || !dollyFrameWithin(a, b, 20, 8) {
+		return nil
+	}
+	base := original[job.panels[0]]
+	for _, frame := range []*image.RGBA{a, b} {
+		if !dollyFrameWithin(base, frame, 24, 14) {
+			return nil
+		}
+		for _, d := range job.lenses {
+			if d.visible(frame) {
+				return nil
+			}
+		}
+		for _, i := range job.panels {
+			before := plan.PanelLight(i, original[i])
+			after := plan.PanelLight(i, frame)
+			if after.Mean < before.Mean*.55 || after.Mean > before.Mean*1.6+4 ||
+				(obstructed(frame, after) && !obstructed(original[i], before)) {
+				return nil
+			}
+		}
+	}
+	return b
+}
+
+func (s *DollyShot) readIsolated(job markerExposure, after int64, read sampleDolly) (dollySamples, error) {
+	id := s.Plan.ids[job.panels[0]]
+	// A replay may lose horizon levelling. Retain the angle actually
+	// observed on the target sender, not just the requested pitch.
+	views, sender := job.route.isolate(id, job.lenses[0].level)
+	// A first-pass blackout can have been corrected on a spare sender.
+	// The layout still refers to its original sender, so match by slot.
+	index := slices.IndexFunc(s.Plan.slots, func(slot int) bool { return slot%4 == sender })
+	if index < 0 {
+		return dollySamples{}, fmt.Errorf("カメラの送信元を確認できません")
+	}
+	path, err := WriteCollageDolly(filepath.Dir(s.FirstPath), views, job.route.ids)
+	if err != nil {
+		return dollySamples{}, err
+	}
+	defer os.Remove(path.Path)
+	return read(path.Path, []int{index}, after)
+}
+
+// At most one shared background pass and one isolated exposure per
+// affected view. A failed check never discards an original or causes a
+// partial replacement of repeated panels.
+func (s *DollyShot) clearMarkers(ctx context.Context, plan *collage.Plan, images []image.Image, end int64, read sampleDolly, log string) (int64, error) {
+	if s.FirstPath == "" || len(s.Views) < 2 {
+		return end, ctx.Err()
+	}
+	jobs := s.markerExposures(plan, images)
+	if len(jobs) == 0 {
+		return end, ctx.Err()
+	}
+	if ctx.Err() != nil || s.checkPlayer(log, "marker_before") != nil {
+		return end, ctx.Err()
+	}
+	backgrounds, last := s.readBackground(jobs, images, end, read, log)
+	backgroundEnd := last
+	var cleared, restored, kept []string
+	for _, job := range jobs {
+		if ctx.Err() != nil {
+			return end, ctx.Err()
+		}
+		i := job.panels[0]
+		if frame := backgrounds[i]; frame != nil {
+			for _, panel := range job.panels {
+				images[panel] = frame
+				restored = append(restored, fmt.Sprint(panel+1))
+			}
+			AppendDiagnosticLog(log, "collage dolly marker: panel=%d lenses=%d background=true cleared=true", i+1, len(job.lenses))
+			end = max(end, backgroundEnd)
+			continue
+		}
+		var frame *image.RGBA
+		if s.checkPlayer(log, "marker_before") == nil {
+			samples, err := s.readIsolated(job, last, read)
+			if err == nil && samples.end > last && s.checkPlayer(log, "marker_after") == nil {
+				frame = job.clean(plan, images, samples)
+			}
+			last = max(last, samples.end)
+			AppendDiagnosticLog(log, "collage dolly marker: panel=%d lenses=%d cleared=%t error=%v", i+1, len(job.lenses), frame != nil, err)
+		}
+		if ctx.Err() != nil {
+			return end, ctx.Err()
+		}
+		for _, panel := range job.panels {
+			if frame != nil {
+				images[panel] = frame
+				end = last
+				cleared = append(cleared, fmt.Sprint(panel+1))
+			} else {
+				kept = append(kept, fmt.Sprint(panel+1))
+			}
+		}
+	}
+	if len(restored) > 0 {
+		s.Feedback = strings.TrimSpace(s.Feedback + "　枠" + strings.Join(restored, "・") + "のカメラの映り込みを別撮りの背景で補正")
+	}
+	if len(cleared) > 0 {
+		s.Feedback = strings.TrimSpace(s.Feedback + "　枠" + strings.Join(cleared, "・") + "はカメラの映り込みを避けて再撮影")
+	}
+	if len(kept) > 0 {
+		s.Feedback = strings.TrimSpace(s.Feedback + "　枠" + strings.Join(kept, "・") + "はカメラの映り込みを確認、元の画像を維持")
+	}
+	return end, ctx.Err()
+}
+
+func (s *DollyShot) finishViews(ctx context.Context, cfg Config, l collage.Layout, fast bool, active passInput) func(*collage.Plan, []image.Image, int64) (int64, error) {
+	return func(plan *collage.Plan, images []image.Image, end int64) (int64, error) {
+		// Give the extra reads a bounded budget independent of parking.
+		retry, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		// On a throttled VRChat client the 60 ms fast switch can fall
+		// within one frame. Allow the same stop interval as parking
+		// before replacing the current multi-camera paths.
+		read := s.sampleAfterStop(retry, cfg, l, fast, active, 200*time.Millisecond)
+		end, err := s.clearMarkers(ctx, plan, images, end, read, cfg.DiagnosticLogPath)
+		if err == nil {
+			s.trimDollyStripes(plan, images, cfg.DiagnosticLogPath)
+		}
+		return end, err
+	}
+}
+
+// A receiver reconnect can give a newer timestamp but a dark or
+// unrelated image. Do not trade away a valid set during the warm read.
+func validMarkerRefresh(plan *collage.Plan, before, after []image.Image) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for i, prev := range before {
+		next := after[i]
+		if !dollyFrameWithin(prev, next, 24, 20) || (obstructed(next, plan.PanelLight(i, next)) && !obstructed(prev, plan.PanelLight(i, prev))) {
+			return false
+		}
+	}
+	return true
+}

@@ -96,6 +96,7 @@ func (z dollyZoomChange) settle(ctx context.Context, played time.Time, log strin
 const (
 	fastDollyStop   = 60 * time.Millisecond
 	fastDollyImport = 110 * time.Millisecond
+	fastDollySettle = 170 * time.Millisecond
 )
 
 // Split the shot into two stationary routes. A four-point moving path can
@@ -106,7 +107,7 @@ func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zo
 	wait := 200 * time.Millisecond
 	if fast {
 		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, fastDollyStop, fastDollyImport, nil)
-		wait = 170 * time.Millisecond
+		wait = fastDollySettle
 	} else {
 		err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)
 	}

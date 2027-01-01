@@ -9,7 +9,7 @@ import (
 // Synthetic camera at the measured position of view 3 in the back view,
 // with the same lens proportion, without depending on a saved photo.
 func markerFixture(size image.Point, d dollyLens, housing, ring bool) *image.RGBA {
-	im := stripeFrame(size.X, size.Y, color.RGBA{33, 26, 22, 255})
+	im := stripeFrame(size.X, size.Y, color.RGBA{64, 58, 52, 255})
 	r := d.radius
 	for y := -4 * r; y <= 3*r; y++ {
 		for x := -3 * r; x <= 3*r; x++ {
@@ -38,10 +38,10 @@ func TestDollyLensProjection(t *testing.T) {
 		zoom float64
 		want dollyLens
 	}{
-		{1, 2, 45, dollyLens{2640, 1215, 23}},
-		{2, 1, 45, dollyLens{1107, 944, 23}},
-		{1, 2, 35, dollyLens{2480, 1185, 18}},
-		{1, 2, 60, dollyLens{2880, 1260, 30}},
+		{1, 2, 45, dollyLens{2640, 1215, 23, true}},
+		{2, 1, 45, dollyLens{1107, 944, 23, true}},
+		{1, 2, 35, dollyLens{2480, 1185, 18, true}},
+		{1, 2, 60, dollyLens{2880, 1260, 30, true}},
 	} {
 		got, ok := projectDollyLens(size, v[tc.i], v[tc.j], tc.zoom, true)
 		if !ok || got != tc.want {
