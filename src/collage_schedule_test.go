@@ -350,7 +350,6 @@ func TestScheduledSpoutNamedInputs(t *testing.T) {
 		t.Fatal("named inputs changed editor or Dolly state")
 	}
 	cfg.AutoCapture.Schedule.Enabled = true
-	cfg.AutoCapture.Similarity.Mode = appcore.SimilarityAll
 	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
 	tick(t.Context())
 	tick(t.Context())
@@ -380,7 +379,7 @@ func TestSimilarCaptureNoticeAndVisibility(t *testing.T) {
 	}
 }
 
-func TestScheduledPhotoKeepsOriginalByDefault(t *testing.T) {
+func TestScheduledPhotoKeepsOriginalWhenRecyclingDisabled(t *testing.T) {
 	a := newWorkspaceTestApp(t)
 	cfg := a.currentConfig()
 	sink, port := listenAppOSCPackets(t)
@@ -396,7 +395,7 @@ func TestScheduledPhotoKeepsOriginalByDefault(t *testing.T) {
 	ac.Restore.Enabled = false
 	ac.Output.WriteEXIF = false
 	ac.Views = []appcore.CameraViewConfig{{ID: "a", Name: "a", Enabled: true, CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1}}
-	ac.Similarity.Mode = appcore.SimilarityAll
+	ac.Similarity.RecyclePhotoOriginals = false
 	cfg.AutoPhoto.Enabled = true
 	a.state.Config = cfg
 	var photos []string

@@ -9,17 +9,18 @@ import (
 	"time"
 )
 
-func TestPhotoRecycleRequiresExplicitTimerOptIn(t *testing.T) {
+func TestPhotoRecycleDefaultsToScheduledPhotoOnly(t *testing.T) {
 	cfg := similarityConfig(t)
 	r := AutoCaptureRunner{Config: cfg, Comparison: &CaptureComparison{}, AllowPhotoRecycle: func() bool { return true }}
-	if r.newPhotoRecycleBatch() != nil {
-		t.Fatal("enabled by default")
-	}
-	r.Config.AutoCapture.Similarity.RecyclePhotoOriginals = true
 	if r.newPhotoRecycleBatch() == nil {
-		t.Fatal("opt-in not recognized")
+		t.Fatal("scheduled Photo should recycle eligible duplicates by default")
 	}
 	for name, change := range map[string]func(*AutoCaptureRunner){
+		"keep originals":    func(r *AutoCaptureRunner) { r.Config.AutoCapture.Similarity.RecyclePhotoOriginals = false },
+		"invalid threshold": func(r *AutoCaptureRunner) { r.Config.AutoCapture.Similarity.ThresholdPercent = 11 },
+		"named senders": func(r *AutoCaptureRunner) {
+			r.Config.ScheduledSpout = &ScheduledSpoutConfig{Mode: ScheduledSpoutSenders}
+		},
 		"no timer":            func(r *AutoCaptureRunner) { r.Config.AutoCapture.Schedule.Enabled = false },
 		"manual":              func(r *AutoCaptureRunner) { r.Comparison = nil },
 		"no permission check": func(r *AutoCaptureRunner) { r.AllowPhotoRecycle = nil },
@@ -45,7 +46,6 @@ func TestPhotoRecycleGuards(t *testing.T) {
 		"batch failure", "collage failure", "missing reference", "edited reference", "modified", "replaced", "unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			cfg := similarityConfig(t)
-			cfg.AutoCapture.Similarity.RecyclePhotoOriginals = true
 			allowed := true
 			r := AutoCaptureRunner{Config: cfg, Comparison: (&CaptureComparison{}).ForBatch(cfg),
 				AllowPhotoRecycle: func() bool { return allowed }}
@@ -162,7 +162,6 @@ func TestPhotoRecycleAfterSequentialComposition(t *testing.T) {
 	cfg := retentionConfig(t)
 	cfg.AutoCapture.Capture.Mode = "photo"
 	cfg.AutoCapture.Capture.ButtonReleaseDelayMS = 1
-	cfg.AutoCapture.Similarity = SimilarityConfig{Mode: SimilarityAll, RecyclePhotoOriginals: true}
 	cfg.AutoCapture.Output.WriteEXIF = false
 	cfg.AutoCapture.Views = []CameraViewConfig{
 		{ID: "a", Name: "a", CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1},

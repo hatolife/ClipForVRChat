@@ -32,9 +32,8 @@ type photoOriginal struct {
 
 func (r AutoCaptureRunner) newPhotoRecycleBatch() *photoRecycleBatch {
 	ac := r.Config.AutoCapture
-	ac.Similarity.normalize(ac.Capture.Mode)
-	if r.Comparison == nil || !ac.Schedule.Enabled || ac.Capture.Mode != "photo" ||
-		ac.Similarity.Mode != SimilarityAll || !ac.Similarity.RecyclePhotoOriginals ||
+	ac.Similarity.normalize()
+	if r.Comparison == nil || !ac.Schedule.Enabled || !ac.Similarity.recyclesPhoto(ac.Capture.Mode) ||
 		r.Config.ScheduledSpout != nil || r.AllowPhotoRecycle == nil {
 		return nil
 	}

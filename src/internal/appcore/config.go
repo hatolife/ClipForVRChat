@@ -383,7 +383,7 @@ func DefaultConfig() Config {
 
 func DefaultAutoCaptureConfig() AutoCaptureConfig {
 	return AutoCaptureConfig{
-		Similarity: SimilarityConfig{Mode: SimilarityOff, ThresholdPercent: 2},
+		Similarity: defaultSimilarityConfig(),
 		OSC: AutoCaptureOSCConfig{
 			Host:             "127.0.0.1",
 			SendPort:         9000,
@@ -597,7 +597,7 @@ func (c *AutoCaptureConfig) Normalize() {
 	default:
 		c.Capture.Mode = "stream"
 	}
-	c.Similarity.normalize(c.Capture.Mode)
+	c.Similarity.normalize()
 	switch c.Capture.ConcurrentMode {
 	case "sequential", "multi":
 	default:

@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func similarityConfig(t *testing.T) Config {
@@ -22,45 +24,62 @@ func similarityConfig(t *testing.T) Config {
 	cfg.AutoCapture.Schedule.Enabled = true
 	cfg.AutoCapture.Presence.WatchOutputLog = false
 	cfg.AutoCapture.Output.WriteEXIF = false
-	cfg.AutoCapture.Similarity.Mode = SimilarityAll
 	cfg.Normalize()
 	return cfg
 }
 
-func TestSimilarityConfigSafeDefaults(t *testing.T) {
+func TestSimilarityConfigDefaultsAndOverrides(t *testing.T) {
+	want := SimilarityConfig{Mode: SimilarityAll, ThresholdPercent: 2, RecyclePhotoOriginals: true}
+	cfg := DefaultConfig()
+	cfg.Normalize()
+	if got := cfg.AutoCapture.Similarity; got != want || got.recyclesPhoto("stream") ||
+		cfg.AutoCapture.Schedule.Enabled || cfg.AutoCapture.Discord.Enabled {
+		t.Fatalf("new config: %+v", got)
+	}
+	var draft AutoCaptureConfig
+	draft.Normalize()
+	if draft.Similarity != want {
+		t.Fatal("legacy draft default", draft.Similarity)
+	}
 	p := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(p, []byte(`{"autoCapture":{"capture":{"mode":"photo"},"schedule":{"enabled":true}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := LoadConfig(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cfg := range []Config{DefaultConfig(), legacy} {
-		if got := cfg.AutoCapture.Similarity; got.Mode != SimilarityOff || got.RecyclePhotoOriginals || got.ThresholdPercent != 2 {
-			t.Fatal(got)
+	for _, tc := range []struct {
+		input string
+		want  SimilarityConfig
+	}{
+		{`{"autoCapture":{"capture":{"mode":"photo"},"schedule":{"enabled":true}}}`, want},
+		{`{"autoCapture":{"similarity":{}}}`, want},
+		{`{"autoCapture":{"similarity":{"thresholdPercent":0}}}`, SimilarityConfig{SimilarityAll, 0, true}},
+		{`{"autoCapture":{"similarity":{"recyclePhotoOriginals":false}}}`, SimilarityConfig{SimilarityAll, 2, false}},
+		{`{"autoCapture":{"similarity":{"mode":"off","thresholdPercent":2,"recyclePhotoOriginals":false}}}`, SimilarityConfig{SimilarityOff, 2, false}},
+		{`{"autoCapture":{"similarity":{"mode":"discord","thresholdPercent":0.5,"recyclePhotoOriginals":false}}}`, SimilarityConfig{SimilarityDiscord, .5, false}},
+	} {
+		if err := os.WriteFile(p, []byte(tc.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(p)
+		if err != nil || cfg.AutoCapture.Similarity != tc.want {
+			t.Fatalf("load %s: %+v, %v", tc.input, cfg.AutoCapture.Similarity, err)
+		}
+		for _, mode := range []string{"stream", "photo"} {
+			cfg.AutoCapture.Capture.Mode = mode
+			if err := SaveConfig(p, cfg); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err = LoadConfig(p)
+			if err != nil || cfg.AutoCapture.Similarity != tc.want {
+				t.Fatalf("%s roundtrip %s: %+v, %v", mode, tc.input, cfg.AutoCapture.Similarity, err)
+			}
+			active := mode == "photo" && tc.want.Mode == SimilarityAll && tc.want.RecyclePhotoOriginals
+			if cfg.AutoCapture.Similarity.recyclesPhoto(mode) != active {
+				t.Fatalf("%s incorrectly applied recycling for %s", mode, tc.input)
+			}
 		}
 	}
-	cfg := similarityConfig(t)
-	cfg.AutoCapture.Similarity.RecyclePhotoOriginals = true
-	cfg.AutoCapture.Similarity.ThresholdPercent = 0
-	if err := SaveConfig(p, cfg); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := LoadConfig(p)
-	if err != nil || saved.AutoCapture.Similarity != cfg.AutoCapture.Similarity {
-		t.Fatalf("roundtrip: %v", err)
-	}
-	for _, s := range []SimilarityConfig{{"bad", 2, true}, {SimilarityDiscord, 2, true}, {SimilarityAll, 120, true}} {
-		s.normalize("photo")
-		if s.RecyclePhotoOriginals {
+	for _, s := range []SimilarityConfig{{"bad", 2, true}, {SimilarityOff, 2, true}, {SimilarityDiscord, 2, true}, {SimilarityAll, 120, true}} {
+		s.normalize()
+		if s.recyclesPhoto("photo") {
 			t.Fatal(s)
 		}
-	}
-	cfg.AutoCapture.Capture.Mode = "stream"
-	cfg.Normalize()
-	if cfg.AutoCapture.Similarity.RecyclePhotoOriginals {
-		t.Fatal("recycle persisted outside Photo")
 	}
 }
 
@@ -177,19 +196,87 @@ func TestSimilarityScheduledSpoutKeepsSmallPanelChanges(t *testing.T) {
 	run(false)
 }
 
-func TestSimilarityDiscordRetryAndSuppression(t *testing.T) {
-	// Intercept every request in this test. No network or live credentials.
+// Intercept every request in the test. No network or live credentials.
+func mockSimilarityDiscord(t *testing.T, calls *int, failFirst bool) {
+	t.Helper()
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
-	calls := 0
 	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-		calls++
+		(*calls)++
 		status := 200
-		if calls == 1 {
+		if failFirst && *calls == 1 {
 			status = 500
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"id":"test","attachments":[{"url":"https://cdn.discordapp.com/attachments/1/2/test.png"}]}`))}, nil
 	})
+}
+
+func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testing.T) {
+	cfg := retentionConfig(t)
+	cfg.AutoCapture.Capture.Mode = "photo"
+	cfg.AutoCapture.Capture.ButtonReleaseDelayMS = 1
+	cfg.AutoCapture.Discord.Enabled = true
+	cfg.AutoCapture.Discord.WebhookURL = "https://discord.com/api/webhooks/" + "test/unused"
+	cfg.Normalize()
+	var calls int
+	mockSimilarityDiscord(t, &calls, false)
+	// 200 cells. The second image changes 0.5%, the third reaches the 2%
+	// threshold against the last saved photo, and the fourth repeats it.
+	changed := []int{0, 1, 4, 4}
+	var paths []string
+	t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
+		if e.Direction != "send" || e.Address != "/usercamera/Capture" || e.Status != "ok" || e.TypeTags != ",T" {
+			return
+		}
+		path := filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRChat_"+time.Now().Format("2006-01-02_15-04-05.000")+"_400x200.png")
+		img := image.NewRGBA(image.Rect(0, 0, 400, 200))
+		draw.Draw(img, img.Bounds(), image.Black, image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(0, 0, 20*changed[len(paths)], 20), image.White, image.Point{}, draw.Src)
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(f, img)
+		if closeErr := f.Close(); err != nil || closeErr != nil {
+			t.Fatalf("test image: %v, close: %v", err, closeErr)
+		}
+		paths = append(paths, path)
+	}))
+	r := AutoCaptureRunner{Config: cfg, Comparison: &CaptureComparison{}, AllowPhotoRecycle: func() bool { return true }}
+	run := func(r AutoCaptureRunner, ctx context.Context) ([]Result, error) {
+		if r.photoRecycle == nil {
+			t.Fatal("missing default Photo recycling")
+		}
+		r.photoRecycle.recycle = func(path string, verify func() bool) error {
+			if path != paths[len(paths)-1] || !verify() {
+				t.Fatal("wrong original")
+			}
+			return os.Rename(path, path+".recycled")
+		}
+		return r.RunOnce(ctx)
+	}
+	for i, skip := range []bool{false, true, false, true} {
+		results, err := RunCollageBatch(t.Context(), r, run)
+		if err != nil || len(results) != 1 || len(paths) != i+1 {
+			t.Fatalf("batch %d: %v, %d results, %d photos", i, err, len(results), len(paths))
+		}
+		got := results[0]
+		if got.Error != "" || got.SkippedPost != skip || got.SkippedSave != skip || got.PhotoRecycled != skip ||
+			ResultHasUserVisibleWork(got) == skip || calls != 1+i/2 {
+			t.Fatalf("batch %d: %q, skipped post=%t save=%t recycled=%t requests=%d", i, got.Error, got.SkippedPost, got.SkippedSave, got.PhotoRecycled, calls)
+		}
+	}
+	for i, path := range paths {
+		_, err := os.Stat(path)
+		if i%2 == 0 && err != nil || i%2 == 1 && !os.IsNotExist(err) {
+			t.Fatalf("unexpected state of original %d: %v", i, err)
+		}
+	}
+}
+
+func TestSimilarityDiscordRetryAndSuppression(t *testing.T) {
+	calls := 0
+	mockSimilarityDiscord(t, &calls, true)
 	cfg := similarityConfig(t)
 	cfg.AutoCapture.Discord.Enabled = true
 	cfg.AutoCapture.Discord.WebhookURL = "https://discord.com/api/webhooks/" + "test/unused"
@@ -231,7 +318,6 @@ func TestSimilarityStreamStageAndSequentialComposition(t *testing.T) {
 		t.Run(format, func(t *testing.T) {
 			preserveBatchTestHooks(t)
 			cfg := retentionConfig(t)
-			cfg.AutoCapture.Similarity = SimilarityConfig{Mode: SimilarityAll, ThresholdPercent: 2}
 			cfg.AutoCapture.Output.ImageFormat = format
 			cfg.AutoCapture.Views = []CameraViewConfig{
 				{ID: "a", Name: "a", CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1},

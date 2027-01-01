@@ -22,17 +22,30 @@ type SimilarityConfig struct {
 	RecyclePhotoOriginals bool    `json:"recyclePhotoOriginals"`
 }
 
-func (s *SimilarityConfig) normalize(captureMode string) {
-	if s.Mode != SimilarityDiscord && s.Mode != SimilarityAll {
+func defaultSimilarityConfig() SimilarityConfig {
+	return SimilarityConfig{Mode: SimilarityAll, ThresholdPercent: 2, RecyclePhotoOriginals: true}
+}
+
+func (s *SimilarityConfig) normalize() {
+	// Old settings drafts can be decoded without going through LoadConfig.
+	if *s == (SimilarityConfig{}) {
+		*s = defaultSimilarityConfig()
+		return
+	}
+	if s.Mode != SimilarityOff && s.Mode != SimilarityDiscord && s.Mode != SimilarityAll {
 		s.Mode = SimilarityOff
+		s.RecyclePhotoOriginals = false
 	}
 	if !(s.ThresholdPercent >= 0 && s.ThresholdPercent <= 10) {
-		s.ThresholdPercent = 2
+		s.ThresholdPercent = defaultSimilarityConfig().ThresholdPercent
 		s.RecyclePhotoOriginals = false
 	}
-	if s.Mode != SimilarityAll || captureMode != "photo" {
-		s.RecyclePhotoOriginals = false
-	}
+}
+
+// Keep the user's preference when switching modes. Only Photo with local
+// saving suppressed can ever produce an original eligible for recycling.
+func (s SimilarityConfig) recyclesPhoto(captureMode string) bool {
+	return captureMode == "photo" && s.Mode == SimilarityAll && s.RecyclePhotoOriginals
 }
 
 // CaptureComparison belongs to a single, synchronous timer. Neither a manual
@@ -136,7 +149,7 @@ func (s *CaptureComparison) compare(cfg Config, key string, img image.Image, pla
 	}
 	threshold := ac.Similarity.ThresholdPercent
 	d := captureDecision{ref: ref, sample: collage.Sample(img, plan, threshold == 0), caption: sha256.Sum256([]byte(caption)),
-		verifySaved: plan == nil && ac.Similarity.RecyclePhotoOriginals && ac.Capture.Mode == "photo"}
+		verifySaved: plan == nil && ac.Similarity.recyclesPhoto(ac.Capture.Mode)}
 	upload := ac.Discord.Enabled && ac.Discord.IncludeImages
 	d.skipPost = upload && d.caption == ref.caption && d.sample.Similar(ref.posted, threshold)
 	// Preserve this shot if we still need to send it or the earlier local
