@@ -115,7 +115,8 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 	}
 }
 
-func (a *App) runAutoCaptureBatch(ctx context.Context, id captureTimerID, base appcore.Config, comparison *appcore.CaptureComparison) {
+func (a *App) runAutoCaptureBatch(job scheduledCapture, base appcore.Config, reserved chan<- struct{}) {
+	ctx, id, comparison := job.ctx, job.id, job.comparison
 	cfg := a.scheduledConfig(id, base)
 	timer := &a.timers[id]
 	kind := cameraScheduled
@@ -125,6 +126,10 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, id captureTimerID, base a
 	release, done, err := a.reserveCamera(ctx, kind, func() {
 		a.setAutoCaptureProgress(ctx, id, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseQueued})
 	})
+	// Even a failed or canceled reservation must unblock the second target.
+	if reserved != nil {
+		close(reserved)
+	}
 	if err != nil {
 		a.mu.Lock()
 		defer a.mu.Unlock()

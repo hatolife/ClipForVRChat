@@ -176,7 +176,7 @@ export const CaptureSchedule = {
         <template v-if="error || timingProblem">{{ error || timingProblem }}</template>
         <template v-else>
           <span v-if="running && timingChanged" class="unsaved-plan">現在は{{ interval }}。変更は「保存」で反映します。</span>
-          {{ firstShot }}{{ camera && multi ? '同じ時刻に予約し、カメラが空き次第、順に撮影します。' : running ? 'もう片方をオンにすると、次の撮影から一緒に撮ります。' : '撮影する対象をオンにしてください。両方を選ぶと同じ間隔で順に撮ります。' }}
+          {{ firstShot }}{{ camera && multi ? '同じ時刻に予約し、マルチカメラ、カメラの順に撮影します。' : running ? 'もう片方をオンにすると、次の撮影から一緒に撮ります。' : '撮影する対象をオンにしてください。両方を選ぶと同じ間隔で順に撮ります。' }}
         </template>
       </p>
       <div class="schedule-targets">

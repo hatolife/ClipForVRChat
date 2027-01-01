@@ -214,7 +214,8 @@ func (a *App) capturesDue(ctx context.Context) []scheduledCapture {
 	}
 	a.clock.progress = appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing}
 	var jobs []scheduledCapture
-	for id := range captureTimerCount {
+	// A fixed Dolly run leaves a known parking path for ordinary Stream recovery.
+	for _, id := range []captureTimerID{multiTimer, cameraTimer} {
 		t := &a.timers[id]
 		if t.ctx != nil {
 			jobs = append(jobs, scheduledCapture{id, t.ctx, t.comparison})
@@ -273,12 +274,22 @@ func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appc
 			if len(jobs) == 0 {
 				jobs = a.capturesDue(ctx)
 			}
-			// reserveCamera serializes physical movement. The next target can
-			// start as soon as the camera is released, even during posting.
-			var wg sync.WaitGroup
-			for _, j := range jobs {
-				wg.Go(func() { a.runAutoCaptureBatch(j.ctx, j.id, cfg, j.comparison) })
+			// Reserve the camera in a deterministic order, then let the next
+			// capture queue normally. It need not wait for file writes or uploads.
+			if len(jobs) == 0 {
+				return
 			}
+			if len(jobs) == 1 {
+				a.runAutoCaptureBatch(jobs[0], cfg, nil)
+				return
+			}
+			first, second := jobs[0], jobs[1]
+			a.setAutoCaptureProgress(second.ctx, second.id, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseQueued})
+			reserved := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Go(func() { a.runAutoCaptureBatch(first, cfg, reserved) })
+			<-reserved
+			a.runAutoCaptureBatch(second, cfg, nil)
 			wg.Wait()
 		},
 		Progress: func(p appcore.AutoCaptureProgress) {

@@ -237,6 +237,12 @@ func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
 	if len(a.state.History) != 2 || len(a.state.Results) != 2 || a.cameraReleased != nil {
 		t.Fatalf("wanted one composite and one ordinary image: history=%d results=%d", len(a.state.History), len(a.state.Results))
 	}
+	logData, err := os.ReadFile(appcore.DiagnosticLogPath(a.configPath))
+	multi := strings.Index(string(logData), "auto-capture batch begin: timer=マルチカメラ")
+	ordinary := strings.Index(string(logData), "auto-capture batch begin: timer=カメラ")
+	if err != nil || multi < 0 || ordinary <= multi {
+		t.Fatalf("unexpected camera order: multi=%d ordinary=%d read=%v", multi, ordinary, err)
+	}
 	widths := map[int]bool{}
 	for _, r := range a.state.Results {
 		if r.Error != "" || r.OutputPath == "" {
