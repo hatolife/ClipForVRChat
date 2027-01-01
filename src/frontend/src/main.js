@@ -2101,8 +2101,8 @@ const vueApp = createApp({
             <div v-if="autoCaptureSettings.similarity.mode !== 'off'" class="setting-row" :class="settingRowChangedClass('autoCapture.similarity.thresholdPercent')">
               <div>
                 <strong>画像の変化がどの程度なら省くか</strong>
-                <p>前回保存・投稿した写真と比べて、変化した範囲が指定値未満なら省きます。合成画像はすべての枠で判定します。</p>
-                <p>0%で画素が完全に一致したときだけ省きます。値を上げるほど多くの写真を省きます。</p>
+                <p>前回保存・投稿した写真と比べ、変化の範囲と色の差で判定します。合成画像は全枠が基準未満なら省きます。</p>
+                <p>値を上げると省く写真が増えます。小さな動きを残すには値を下げてください。0%では画素の完全一致だけを省きます。</p>
               </div>
               <label class="similarity-range">
                 <input type="range" min="0" max="10" step="0.1" aria-label="写真を省く変化の割合" :aria-valuetext="autoCaptureSettings.similarity.thresholdPercent + '%'" v-model.number="autoCaptureSettings.similarity.thresholdPercent" />
@@ -2112,7 +2112,7 @@ const vueApp = createApp({
             <div v-if="autoCaptureSettings.similarity.mode === 'all' && autoCaptureSettings.capture.mode === 'photo'" class="setting-row" :class="settingRowChangedClass('autoCapture.similarity.recyclePhotoOriginals')">
               <div>
                 <strong>見送ったPhoto原本をごみ箱に移す</strong>
-                <p>初期設定はオンです。VRChatが保存した今回の原本を特定できた場合だけ、合成などの処理後にWindowsのごみ箱に移します。</p>
+                <p>初期設定はオンです。今回の原本を特定できた場合だけ、合成などの処理後にごみ箱に移します。変化した範囲が基準以上なら、投稿を見送っても原本は残します。</p>
                 <p v-if="autoCaptureSettings.similarity.recyclePhotoOriginals" class="setting-note warning">手動撮影を同時に行うと、原本を取り違えるおそれがあります。併用する場合はオフにしてください。</p>
                 <p v-else>現在はVRChatが保存した原本を残します。</p>
               </div>

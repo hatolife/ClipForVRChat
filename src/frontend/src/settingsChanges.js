@@ -102,7 +102,7 @@ export function buildSensitiveSettingsConfirmationItems(before, after) {
   const ac = after?.autoCapture
   const current = ac?.similarity
   if (recyclesPhotoOriginals(ac) && (!recyclesPhotoOriginals(before?.autoCapture) || current.thresholdPercent > previous.thresholdPercent)) {
-    const condition = current.thresholdPercent === 0 ? '画素が完全に一致する' : `変化が${current.thresholdPercent}%未満の`
+    const condition = current.thresholdPercent === 0 ? '画素が完全に一致する' : `変化した範囲が${current.thresholdPercent}%未満の`
     items.push({
       key: 'autoCapture.similarity.recyclePhotoOriginals', tab: 'autoCapture', detail: '',
       text: `定期撮影で${condition}写真の保存を見送った場合、VRChatが保存した原本をWindowsのごみ箱に移します。`
