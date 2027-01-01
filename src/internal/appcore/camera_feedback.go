@@ -22,6 +22,7 @@ type cameraMove struct {
 	pose         CameraPoseConfig
 	sent         time.Time
 	before       uint64
+	requireReply bool
 	verticalDrop float64
 }
 

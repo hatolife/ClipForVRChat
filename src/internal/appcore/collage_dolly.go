@@ -168,6 +168,20 @@ func SetCollagePlayback(cfg AutoCaptureOSCConfig, playing bool) error {
 
 // A nil export channel is an explicit user choice for an empty or already saved Dolly.
 func StartCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *DollySetup, exports <-chan string) error {
+	return startCollageDolly(ctx, cfg, setup, exports, nil)
+}
+
+// Start records the position sequence immediately before Play. A loopback
+// reply can arrive before the send call returns.
+func (s *DollyShot) Start(ctx context.Context, cfg AutoCaptureOSCConfig, setup *DollySetup, exports <-chan string) error {
+	return startCollageDolly(ctx, cfg, setup, exports, s.markPlay)
+}
+
+func (s *DollyShot) markPlay() {
+	s.FirstPlayedAt, s.firstBefore = s.Camera.mark()
+}
+
+func startCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *DollySetup, exports <-chan string, beforePlay func()) error {
 	c, err := localDollyClient(cfg)
 	if err != nil {
 		return err
@@ -208,16 +222,26 @@ func StartCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Dol
 	if !sleepContext(ctx, 800*time.Millisecond) {
 		return ctx.Err()
 	}
+	if beforePlay != nil {
+		beforePlay()
+	}
 	return c.sendBool("/dolly/Play", true)
 }
 
 // Reload only our current generated path. The first preparation has already
 // backed up the original route and configured the stream camera.
 func ReloadCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string) error {
-	return reloadDolly(ctx, cfg, path, 200*time.Millisecond, 800*time.Millisecond)
+	return reloadDolly(ctx, cfg, path, 200*time.Millisecond, 800*time.Millisecond, nil)
 }
 
-func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, stopWait, importWait time.Duration) error {
+// ReloadAfterMove starts a new evidence window only when the world-space
+// targets have changed. Stop/import may themselves trigger pose replies.
+func (s *DollyShot) ReloadAfterMove(ctx context.Context, cfg AutoCaptureOSCConfig) error {
+	s.rebased = true
+	return reloadDolly(ctx, cfg, s.FirstPath, 200*time.Millisecond, 800*time.Millisecond, s.markPlay)
+}
+
+func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, stopWait, importWait time.Duration, beforePlay func()) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -237,6 +261,9 @@ func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, sto
 	}
 	if !sleepContext(ctx, importWait) {
 		return ctx.Err()
+	}
+	if beforePlay != nil {
+		beforePlay()
 	}
 	return c.sendBool("/dolly/Play", true)
 }

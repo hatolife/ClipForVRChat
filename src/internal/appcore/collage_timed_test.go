@@ -430,3 +430,48 @@ func TestCollageTimedSameView(t *testing.T) {
 		t.Fatal("distinct views rejected")
 	}
 }
+
+func TestDollyRetryRequiresArrivalAfterNewPlay(t *testing.T) {
+	cfg := retentionConfig(t)
+	shot, _, _ := fixedFixture(t, "ab")
+	view := shot.Views[0]
+	shot.FirstPath = "test.json"
+	var at time.Time
+	var seq uint64
+	shot.Camera.Sequence = func() uint64 { return seq }
+	shot.Camera.Pose = func() (CameraPoseConfig, time.Time, uint64) { return view.Pose, at, seq }
+	t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
+		if e.Direction == "send" && e.Address == "/dolly/Import" {
+			seq++
+			at = time.Now()
+		}
+	}))
+	if err := shot.ReloadAfterMove(t.Context(), cfg.AutoCapture.OSC); err != nil {
+		t.Fatal(err)
+	}
+	if seq == 0 || !shot.FirstPlayedAt.After(at) {
+		t.Fatal("Play mark taken before import")
+	}
+	wait := func(ctx context.Context) error { return shot.waitMain(ctx, view.ID, shot.FirstPlayedAt, "") }
+	// A matching position before Play and one cached in the same clock
+	// tick with the previous receive sequence are both stale.
+	for _, when := range []time.Time{at, shot.FirstPlayedAt} {
+		at = when
+		ctx, cancel := context.WithTimeout(t.Context(), 35*time.Millisecond)
+		err := wait(ctx)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("accepted old position", err)
+		}
+	}
+	seq++
+	if err := wait(t.Context()); err != nil {
+		t.Fatal("rejected current position", err)
+	}
+	shot.Camera.Pose = nil
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Millisecond)
+	defer cancel()
+	if err := wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("accepted missing position", err)
+	}
+}

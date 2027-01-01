@@ -99,7 +99,7 @@ func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zo
 	var err error
 	wait := 200 * time.Millisecond
 	if fast {
-		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, 60*time.Millisecond, 110*time.Millisecond)
+		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, 60*time.Millisecond, 110*time.Millisecond, nil)
 		wait = 170 * time.Millisecond
 	} else {
 		err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)
@@ -124,12 +124,15 @@ var ErrDollyMoved = errors.New("撮影中にカメラ本体が指定位置から
 // The common case (already there, no reply, or local path) costs no delay.
 // Wait before requesting any frames so all panels keep the same time window.
 func (s *DollyShot) waitMain(ctx context.Context, id string, played time.Time, log string) error {
-	if played.IsZero() || s.Camera.Pose == nil {
+	if played.IsZero() || (s.Camera.Pose == nil && !s.rebased) {
 		return ctx.Err()
 	}
 	for _, v := range s.Views {
 		if v.ID == id && v.CoordinateSpace == "world" {
 			move := cameraMove{pose: v.Pose, sent: played}
+			if played.Equal(s.FirstPlayedAt) {
+				move.before, move.requireReply = s.firstBefore, s.rebased
+			}
 			return s.Camera.waitDollyPosition(ctx, move, s.AttemptStartedAt, log)
 		}
 	}
@@ -144,7 +147,9 @@ func (f CameraFeedback) waitDollyPosition(ctx context.Context, move cameraMove, 
 		started = replayed
 	}
 	deadline := started.Add(2200 * time.Millisecond)
-	waited, settled := false, false
+	// A regenerated route must prove arrival, even when the first
+	// available position is from just before this Play.
+	waited, settled := move.requireReply, false
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -197,7 +202,7 @@ func (s *DollyShot) watchMain(id string, log string) func() bool {
 		}
 		move := s.Camera.beginMove(v.Pose)
 		if id == s.Plan.First[0] && !s.FirstPlayedAt.IsZero() {
-			move.sent, move.before = s.FirstPlayedAt, 0
+			move.sent, move.before = s.FirstPlayedAt, s.firstBefore
 		}
 		// VRChat may send nothing on a reload at the same wrong position.
 		// Only an actual matching reply can clear a known displacement.
