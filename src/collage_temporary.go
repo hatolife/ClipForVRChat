@@ -188,7 +188,7 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 		shot := appcore.DollyShot{Plan: plan, Temporary: true, Views: views, FirstPath: setup.Path, SecondPath: second.Path, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg), FirstPlayedAt: firstPlayedAt, AttemptStartedAt: started}
 		img, delta, err = shot.Capture(ctx, cfg, l, fast, keep)
 		frame.DollyFeedback = shot.Feedback
-		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: attempt=%d cameras=%d elapsed_ms=%d fast=%t span_ms=%d error=%v", attempt, setup.Count, time.Since(started).Milliseconds(), paired && fast, delta, err)
+		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: attempt=%d cameras=%d elapsed_ms=%d fast=%t span_ms=%d error=%v", attempt, setup.Count, time.Since(started).Milliseconds(), fast, delta, err)
 		if err == nil || ctx.Err() != nil || errors.Is(err, appcore.ErrDollyUnchanged) || errors.Is(err, appcore.ErrDollyBlack) {
 			return
 		}
