@@ -60,6 +60,10 @@ func (band dollyStripe) oppositeBlack(src *image.RGBA, side int) bool {
 	return dark*3 >= (band.end-band.start)*2
 }
 
+func (band dollyStripe) dimSlope() bool {
+	return band.peak <= 40 && band.peak-band.low >= 10
+}
+
 // 3840x2160・ズーム45で中心から約1495px。40と50でも
 // 高さ×ズームに比例して移動した。対応する左右の狭い範囲だけを調べる。
 func dollyStripeInset(src *image.RGBA, zoom float64, left, right int) int {
@@ -97,6 +101,15 @@ func dollyStripeInset(src *image.RGBA, zoom float64, left, right int) int {
 			}
 		}
 	}
+	minWidth, maxStart := w/125, center+radius/2
+	// Very dim paired bands can be black at the expected centre.
+	// Accept just the narrow inner gradients only if we see a black
+	// core and a range of greens at both predicted positions.
+	core := dollyStripe{start: max(0, center-radius/3), end: center}
+	if core.end > core.start && bands[0].dimSlope() && bands[1].dimSlope() &&
+		core.oppositeBlack(src, 0) && core.oppositeBlack(src, 1) {
+		minWidth, maxStart = max(5, w/256), center+radius*2/3
+	}
 	margin, visible := 0, false
 	for side, b := range bands {
 		// 暗い部屋では一方の帯が完全に黒くなる場合がある。
@@ -105,7 +118,7 @@ func dollyStripeInset(src *image.RGBA, zoom float64, left, right int) int {
 		if b.end == 0 && other.peak <= 70 && other.peak-other.low >= 12 && other.oppositeBlack(src, side) {
 			continue
 		}
-		if b.end-b.start < w/125 || b.end-b.start > w/18 || b.end == last || b.start > center+radius/2 || b.end < center-radius/2 {
+		if b.end-b.start < minWidth || b.end-b.start > w/18 || b.end == last || b.start > maxStart || b.end < center-radius/2 {
 			return 0
 		}
 		lo, hi := b.start, b.end

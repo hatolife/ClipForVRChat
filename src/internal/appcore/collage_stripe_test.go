@@ -227,3 +227,34 @@ func TestDollyStripeOnlyWhereVisible(t *testing.T) {
 		t.Fatal("modified a retained dark frame")
 	}
 }
+
+func TestDollyStripePairedDimSlopes(t *testing.T) {
+	// At 4K the remaining gradients were only 18–21 and 40 pixels wide.
+	m := stripeFrame(3840, 2160, color.RGBA{51, 39, 36, 255})
+	for side, b := range [][2]int{{490, 508}, {480, 520}} {
+		for i := b[0]; i < b[1]; i++ {
+			x := i
+			if side == 1 {
+				x = 3839 - x
+			}
+			g := byte(16 + 11*(i-b[0])/(b[1]-b[0]-1))
+			addStripe(m, x, x+1, color.RGBA{0, g, g / 2, 255})
+		}
+	}
+	if got := dollyStripeInset(m, 45, 0, 3840); got != 0 {
+		t.Fatalf("no black edge, cropped %d", got)
+	}
+	for _, x := range []int{378, 3840 - 450} {
+		addStripe(m, x, x+72, color.RGBA{A: 255})
+	}
+	if got := dollyStripeInset(m, 45, 0, 3840); got < 551 || got > 565 {
+		t.Fatalf("missed dim bands %d", got)
+	}
+	if got := dollyStripeInset(m, 45, 600, 3240); got != 0 {
+		t.Fatalf("cropped hidden slopes %d", got)
+	}
+	addStripe(m, 490, 508, color.RGBA{0, 24, 12, 255})
+	if got := dollyStripeInset(m, 45, 0, 3840); got != 0 {
+		t.Fatalf("accepted flat green columns %d", got)
+	}
+}
