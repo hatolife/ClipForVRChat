@@ -58,6 +58,22 @@ type markerExposure struct {
 	zoom      float64
 }
 
+// A repeated source must stay identical across panels. A retained
+// blackout means the original must be preserved for all of them.
+func (s *DollyShot) markerPanels(id string) []int {
+	var panels []int
+	for k, name := range s.Plan.ids {
+		if name != id {
+			continue
+		}
+		if slices.Contains(s.retained, k) {
+			return nil
+		}
+		panels = append(panels, k)
+	}
+	return panels
+}
+
 func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []markerExposure {
 	if s.Plan == nil || len(images) != len(s.Plan.ids) {
 		return nil
@@ -78,15 +94,8 @@ func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []
 		if len(lenses) == 0 {
 			continue
 		}
-		for k, name := range s.Plan.ids {
-			if name != id {
-				continue
-			}
-			if slices.Contains(s.retained, k) {
-				job.panels = nil
-				break
-			}
-			job.panels = append(job.panels, k)
+		job.panels = s.markerPanels(id)
+		for _, k := range job.panels {
 			for _, d := range lenses {
 				if !slices.Contains(job.lenses, d) && plan.UsesSource(k, src.Rect, d.area().Add(src.Rect.Min)) {
 					job.lenses = append(job.lenses, d)
@@ -280,6 +289,7 @@ func (s *DollyShot) finishViews(ctx context.Context, cfg Config, l collage.Layou
 		read := s.sampleAfterStop(retry, cfg, l, dollyReload{fast: fast, marker: &s.Camera}, active)
 		end, err := s.clearMarkers(ctx, plan, images, end, read, cfg.DiagnosticLogPath)
 		if err == nil {
+			s.clearIdleMarkers(plan, images, cfg.DiagnosticLogPath)
 			s.trimDollyStripes(plan, images, cfg.DiagnosticLogPath)
 		}
 		return end, err
