@@ -170,6 +170,8 @@ func TestSimilaritySlowChangesAndCaptions(t *testing.T) {
 
 func TestSimilarityScheduledSpoutKeepsSmallPanelChanges(t *testing.T) {
 	cfg := similarityConfig(t)
+	var posts int
+	mockSimilarityDiscord(t, &cfg, &posts, false)
 	l := testLayout()
 	l.Width, l.Height, l.Cuts[0].Position = 960, 540, .9
 	for i := range l.Panels {
@@ -182,9 +184,16 @@ func TestSimilarityScheduledSpoutKeepsSmallPanelChanges(t *testing.T) {
 	session := &CaptureComparison{}
 	run := func(shouldSkip bool) {
 		t.Helper()
+		wantPosts := posts
+		if !shouldSkip {
+			wantPosts++
+		}
 		r := session.ForBatch(cfg).ProcessCollage(cfg, img)
 		if r.Error != "" || r.SkippedSave != shouldSkip || (r.OutputPath != "") == shouldSkip || r.PhotoRetained {
 			t.Fatalf("unexpected composite output: skipped=%t err=%s", r.SkippedSave, r.Error)
+		}
+		if r.SkippedPost != shouldSkip || (r.URL == "") != shouldSkip || posts != wantPosts {
+			t.Fatalf("unexpected composite upload: skipped=%t posts=%d want=%d", r.SkippedPost, posts, wantPosts)
 		}
 	}
 	run(false)
@@ -197,8 +206,10 @@ func TestSimilarityScheduledSpoutKeepsSmallPanelChanges(t *testing.T) {
 }
 
 // Intercept every request in the test. No network or live credentials.
-func mockSimilarityDiscord(t *testing.T, calls *int, failFirst bool) {
+func mockSimilarityDiscord(t *testing.T, cfg *Config, calls *int, failFirst bool) {
 	t.Helper()
+	cfg.AutoCapture.Discord.Enabled = true
+	cfg.AutoCapture.Discord.WebhookURL = "https://discord.com/api/webhooks/" + "test/unused"
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -215,11 +226,9 @@ func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testin
 	cfg := retentionConfig(t)
 	cfg.AutoCapture.Capture.Mode = "photo"
 	cfg.AutoCapture.Capture.ButtonReleaseDelayMS = 1
-	cfg.AutoCapture.Discord.Enabled = true
-	cfg.AutoCapture.Discord.WebhookURL = "https://discord.com/api/webhooks/" + "test/unused"
-	cfg.Normalize()
 	var calls int
-	mockSimilarityDiscord(t, &calls, false)
+	mockSimilarityDiscord(t, &cfg, &calls, false)
+	cfg.Normalize()
 	// 200 cells. The second image changes 0.5%, the third reaches the 2%
 	// threshold against the last saved photo, and the fourth repeats it.
 	changed := []int{0, 1, 4, 4}
@@ -276,10 +285,8 @@ func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testin
 
 func TestSimilarityDiscordRetryAndSuppression(t *testing.T) {
 	calls := 0
-	mockSimilarityDiscord(t, &calls, true)
 	cfg := similarityConfig(t)
-	cfg.AutoCapture.Discord.Enabled = true
-	cfg.AutoCapture.Discord.WebhookURL = "https://discord.com/api/webhooks/" + "test/unused"
+	mockSimilarityDiscord(t, &cfg, &calls, true)
 	cfg.AutoCapture.Similarity.Mode = SimilarityDiscord
 	session := &CaptureComparison{}
 	run := func(id string) Result {

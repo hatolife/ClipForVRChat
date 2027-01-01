@@ -160,6 +160,8 @@ func TestPhotoRecycleGuards(t *testing.T) {
 
 func TestPhotoRecycleAfterSequentialComposition(t *testing.T) {
 	cfg := retentionConfig(t)
+	var posts int
+	mockSimilarityDiscord(t, &cfg, &posts, false)
 	cfg.AutoCapture.Capture.Mode = "photo"
 	cfg.AutoCapture.Capture.ButtonReleaseDelayMS = 1
 	cfg.AutoCapture.Output.WriteEXIF = false
@@ -193,6 +195,11 @@ func TestPhotoRecycleAfterSequentialComposition(t *testing.T) {
 		results, err := RunCollageBatch(t.Context(), r, mock)
 		if err != nil || len(results) != 3 || len(recycled) != 2*i {
 			t.Fatalf("batch %d: %v, results=%d recycled=%d", i, err, len(results), len(recycled))
+		}
+		// OnlyComposite applies to both batches. Only the first composite
+		// should reach Discord, even though both pairs are used to render.
+		if posts != 1 || (results[2].URL != "") != (i == 0) || results[2].SkippedPost != (i == 1) {
+			t.Fatalf("batch %d: posts=%d, skipped post=%v, error=%s", i, posts, results[2].SkippedPost, results[2].Error)
 		}
 		for j, result := range results {
 			if result.Error != "" || result.SkippedSave != (i == 1) || result.PhotoRecycled != (i == 1 && j < 2) {
