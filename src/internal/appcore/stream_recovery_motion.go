@@ -50,10 +50,10 @@ const streamRenderDelay = 90 * time.Millisecond
 var errStreamArrivalTimeout = errors.New("VRChatから指定したカメラ位置と向きの応答がありませんでした")
 
 // Require positive feedback for each replacement, including the first.
-// OSC stops repeating Pose once the camera comes to rest. A stable sample
-// from this play can still confirm the position after the render delay.
-func (f CameraFeedback) waitStreamArrival(ctx context.Context, move cameraMove, log string) error {
-	deadline := move.sent.Add(3 * time.Second)
+// VRChat stops repeating Pose at rest. The freshness threshold for Pose
+// can precede playback during restoration, but never for a shot.
+func (f CameraFeedback) waitStreamArrival(ctx context.Context, move cameraMove, playStart time.Time, log string) error {
+	deadline := playStart.Add(3 * time.Second)
 	var near time.Time
 	for {
 		if err := ctx.Err(); err != nil {
@@ -61,8 +61,8 @@ func (f CameraFeedback) waitStreamArrival(ctx context.Context, move cameraMove, 
 		}
 		// A delayed notification for the previous stop may cross the next
 		// start. Never accept a position during that transition.
-		stopped := f.DollyStoppedSince(move.sent)
-		if stopped && time.Since(move.sent) > 450*time.Millisecond {
+		stopped := f.DollyStoppedSince(playStart)
+		if stopped && time.Since(playStart) > 450*time.Millisecond {
 			return errors.New("移動中にDollyの再生が停止しました")
 		}
 		distance, angle, arrived := f.streamArrival(move)
@@ -71,7 +71,7 @@ func (f CameraFeedback) waitStreamArrival(ctx context.Context, move cameraMove, 
 				near = time.Now()
 			}
 			if time.Since(near) >= streamRenderDelay {
-				diagAutoCapture(log, "stream recovery arrival: error_m=%.4f angle_deg=%.2f elapsed_ms=%d", distance, angle, time.Since(move.sent).Milliseconds())
+				diagAutoCapture(log, "stream recovery arrival: error_m=%.4f angle_deg=%.2f elapsed_ms=%d", distance, angle, time.Since(playStart).Milliseconds())
 				return nil
 			}
 		} else {
@@ -114,13 +114,22 @@ func (r *AutoCaptureRunner) atStreamPose(ctx context.Context, c oscClient, path 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// A parking pose can arrive as soon as Import is processed, with
+	// no second OSC sample when Play starts at that same point.
+	var move cameraMove
+	if shot == nil {
+		move = r.Feedback.beginMove(pose)
+	}
 	if err = c.sendString("/dolly/Import", path); err != nil {
 		return err
 	}
 	if !sleepContext(ctx, 220*time.Millisecond) {
 		return ctx.Err()
 	}
-	move := r.Feedback.beginMove(pose)
+	if shot != nil {
+		move = r.Feedback.beginMove(pose)
+	}
+	playStart := time.Now()
 	if err = c.sendBool("/dolly/Play", true); err != nil {
 		return err
 	}
@@ -129,7 +138,7 @@ func (r *AutoCaptureRunner) atStreamPose(ctx context.Context, c oscClient, path 
 			err = errors.Join(err, stopErr)
 		}
 	}()
-	if err = r.Feedback.waitStreamArrival(ctx, move, r.Config.DiagnosticLogPath); err != nil {
+	if err = r.Feedback.waitStreamArrival(ctx, move, playStart, r.Config.DiagnosticLogPath); err != nil {
 		return err
 	}
 	if shot != nil {

@@ -90,7 +90,7 @@ func TestRecoveryWaitsForPositionAndRotation(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			if err := f.waitStreamArrival(ctx, move, ""); (err == nil) != want {
+			if err := f.waitStreamArrival(ctx, move, move.sent, ""); (err == nil) != want {
 				t.Fatalf("arrival %v", err)
 			}
 		})
@@ -131,7 +131,7 @@ func TestRecoveryViewUsesCurrentBasisAndKeepsExactOffsets(t *testing.T) {
 // Model the VRChat failure: OSC acknowledges other controls but Pose never
 // gets a response, and five numbered frames all show the same viewpoint.
 func TestStuckStreamRecovery(t *testing.T) {
-	for _, stage := range []string{"recover", "arrival retry", "still displaced", "off target", "partial after park", "partial with arrival", "two changed after park", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
+	for _, stage := range []string{"recover", "park on import", "arrival retry", "still displaced", "off target", "partial after park", "partial with arrival", "two changed after park", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
 		t.Run(stage, func(t *testing.T) {
 			preserveBatchTestHooks(t)
 			cfg := retentionConfig(t)
@@ -171,6 +171,9 @@ func TestStuckStreamRecovery(t *testing.T) {
 			var seq uint64
 			sessions, exports, imports, aborts, finishes, shots := 0, 0, 0, 0, 0, 0
 			var flying string
+			importOnly := func() bool {
+				return stage == "park on import" && imports == 6 || stage == "arrival retry" && imports == 2
+			}
 			r.StreamRecovery = &StreamRecovery{
 				Idle:   func(context.Context) bool { return stage != "already playing" && !playing },
 				Listen: func() (<-chan string, func()) { listening = true; return export, func() { listening = false } },
@@ -234,11 +237,19 @@ func TestStuckStreamRecovery(t *testing.T) {
 						t.Fatal("expected a stationary path", err)
 					}
 					route = CameraPoseConfig{Position: CameraVector3Config(p[0].Position), Rotation: CameraVector3Config(p[0].Rotation)}
+					// VRChat sometimes reports a stationary point only on
+					// import. That is valid for parking but not a photo.
+					if importOnly() {
+						pose, at, seq = route, time.Now(), seq+1
+					}
 				case "/dolly/Play":
 					playing = e.TypeTags == ",T"
 					if playing {
+						if importOnly() {
+							return
+						}
 						pose, at, seq = route, time.Now(), seq+1
-						if stage == "arrival retry" && imports == 2 || stage == "still displaced" && imports <= 2 {
+						if stage == "still displaced" && imports <= 2 {
 							pose.Position.X++
 						}
 						if stage == "cancel" && imports == 2 {
@@ -310,7 +321,7 @@ func TestStuckStreamRecovery(t *testing.T) {
 				t.Fatal("left playback, listener or flying active")
 			}
 			switch stage {
-			case "recover", "arrival retry", "animated", "unrelated pose", "off target", "partial after park":
+			case "recover", "park on import", "arrival retry", "animated", "unrelated pose", "off target", "partial after park":
 				wantShots, wantImports := 10, 6
 				if stage == "arrival retry" {
 					wantImports++
