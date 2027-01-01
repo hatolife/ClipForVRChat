@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"testing"
 )
 
@@ -167,6 +168,40 @@ func TestTrapezoidMiddleWidth(t *testing.T) {
 				}
 			} else if x < []int{476, 1436}[i] || x > []int{484, 1444}[i] || int(c.y) != 540 {
 				t.Fatal("trapezoid", tilt, x, c.y)
+			}
+		}
+	}
+}
+
+func TestUsesSourceMatchesTiltedAndZoomedRender(t *testing.T) {
+	l := Layout{Width: 96, Height: 64, Panels: []Panel{
+		{Path: "0", Zoom: 2, X: -1, Y: .3}, {Path: "1", Zoom: 1.2, X: 1, Y: -.8},
+	}, Cuts: []Cut{{Position: .5, Tilt: .31, Width: 6, Color: "#000000"}}}
+	p, err := l.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := image.Rect(13, 7, 173, 97)
+	for i := range l.Panels {
+		for y := b.Min.Y - 12; y < b.Max.Y+12; y += 12 {
+			for x := b.Min.X - 10; x < b.Max.X+10; x += 10 {
+				area := image.Rect(x, y, x+10, y+12)
+				inputs := []image.Image{image.NewRGBA(b), image.NewRGBA(b)}
+				draw.Draw(inputs[i].(*image.RGBA), area, image.White, image.Point{}, draw.Src)
+				out, err := p.Render(inputs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				visible := false
+				for off := 0; off < len(out.Pix); off += 4 {
+					if out.Pix[off] == 255 {
+						visible = true
+						break
+					}
+				}
+				if p.UsesSource(i, b, area) != visible {
+					t.Fatalf("panel %d area %v, expected %t", i, area, visible)
+				}
 			}
 		}
 	}

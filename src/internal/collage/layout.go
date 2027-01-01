@@ -285,6 +285,39 @@ func (p *Plan) SourceColumns(i int, b image.Rectangle) (start, end int) {
 	return int(left + .5*step), int(left+(float64(p.boxes[i].Dx())-.5)*step) + 1
 }
 
+// UsesSource reports whether any visible pixel of panel i samples area.
+// Both rectangles are in source coordinates. Account for diagonal dividers,
+// focus and zoom so a hidden camera does not trigger a second exposure.
+func (p *Plan) UsesSource(i int, bounds, area image.Rectangle) bool {
+	area = area.Intersect(bounds).Sub(bounds.Min)
+	if area.Empty() {
+		return false
+	}
+	left, top, step := p.crop(i, bounds)
+	box := p.boxes[i]
+	firstX := max(0, int((float64(area.Min.X)-left)/step)-1)
+	firstY := max(0, int((float64(area.Min.Y)-top)/step)-1)
+	for y := firstY; y < box.Dy(); y++ {
+		sy := int(top + (float64(y)+.5)*step)
+		if sy >= area.Max.Y {
+			break
+		}
+		if sy < area.Min.Y {
+			continue
+		}
+		for x := firstX; x < box.Dx(); x++ {
+			sx := int(left + (float64(x)+.5)*step)
+			if sx >= area.Max.X {
+				break
+			}
+			if sx >= area.Min.X && int(p.mask[(box.Min.Y+y)*p.size.Dx()+box.Min.X+x]) == i {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *Plan) Mapping(i int, b image.Rectangle) Mapping {
 	left, top, step := p.crop(i, b)
 	x, y := float64(p.boxes[i].Min.X), float64(p.boxes[i].Min.Y)
