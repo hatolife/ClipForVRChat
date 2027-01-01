@@ -13,6 +13,7 @@ type avatarOSCBasisState struct {
 	Status    string
 	Pose      appcore.CameraPoseConfig
 	UpdatedAt time.Time
+	Restored  bool // 起動時の記録を受信中の信号として扱わない。
 }
 
 type avatarBasisContext struct {
@@ -121,7 +122,11 @@ func (l *Link) avatarBasisFromSamplesLocked(cfg appcore.Config, now time.Time) P
 			err = fmt.Errorf("AvatarBeaconの座標が送信範囲の端にあります。ワールドの読み込み後にもう一度お試しください")
 		}
 		if err == nil && !sample.ReceivedAt.Before(last.UpdatedAt) {
-			last.Pose, last.UpdatedAt = pose, sample.ReceivedAt
+			newValue := sample.ReceivedAt.After(last.UpdatedAt) || last.Pose != pose || last.Restored
+			if newValue && l.avatarCache.worldKnown && cfg.AutoCapture.PlayerLocal.BasisSource == appcore.PlayerLocalBasisSourceAvatarOSC {
+				l.avatarCache.pending = avatarBasisSave{context: l.avatarOSCContext, pose: pose, at: sample.ReceivedAt}
+			}
+			last.Pose, last.UpdatedAt, last.Restored = pose, sample.ReceivedAt, false
 		}
 	}
 	if !last.UpdatedAt.IsZero() {
@@ -187,9 +192,12 @@ func (l *Link) resetAvatarOSCSessionIfContextChangedLocked(cfg appcore.Config, n
 	changed := prev.decoder.ParameterPrefix != "" && prev.decoder != decoder
 	prev.decoder = decoder
 	var avatarChanged bool
+	instanceWasMissing := prev.instanceID == ""
+	l.avatarCache.worldKnown = false
 	if cfg.AutoCapture.Presence.WatchOutputLog {
 		meta := l.avatarWorldLog.Snapshot(cfg.AutoCapture.Presence.OutputLogDirectory)
 		if meta.WorldID != "" {
+			l.avatarCache.worldKnown = true
 			if prev.worldID != "" && (meta.WorldID != prev.worldID || (meta.InstanceID != "" && prev.instanceID != "" && meta.InstanceID != prev.instanceID)) {
 				changed = true
 				prev.instanceID = ""
@@ -204,6 +212,7 @@ func (l *Link) resetAvatarOSCSessionIfContextChangedLocked(cfg appcore.Config, n
 			prev.avatarID = meta.AvatarID
 		}
 	}
+	l.restoreAvatarCacheLocked(now, changed, instanceWasMissing && prev.instanceID != "")
 	if !changed && !avatarChanged {
 		return
 	}

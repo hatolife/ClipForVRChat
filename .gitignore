@@ -8,3 +8,5 @@ src/frontend/node_modules/
 src/frontend/wailsjs/
 src/frontend/package.json.md5
 *.log
+avatar-beacon-last.json
+.avatar-beacon-*.tmp

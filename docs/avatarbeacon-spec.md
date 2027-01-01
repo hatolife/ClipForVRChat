@@ -297,7 +297,7 @@ v0.1.8では、不要機能を追加しないことよりも、YL-ATGで成立�
 - VRChat OSCで `/avatar/parameters/avatar_beacon/coord/*` と `/avatar/parameters/avatar_beacon/forward/*` が更新される。
 - 前後左右移動で `avatar_beacon/coord/*` が変化する。
 - Headのyaw回転で `avatar_beacon/forward/*` が変化する。
-- アバター切り替えや受信停止時に、ClipForVRChatが最後の正常値を「前回の位置」として保持する。位置と向きの受信が再開すると現在値に戻る。
+- アバター切り替えや受信停止時に、ClipForVRChatが最後の正常値を「前回の位置」として保持する。位置と向きの受信が再開すると現在値に戻る。ログ監視でワールドを識別できる場合は最新の1件を別ファイルに保存する。再起動後にワールドが一致し、インスタンス移動が検出されていない場合は、受信時刻を変えずに復元する。
 
 ## OSC送信されない場合の確認
 

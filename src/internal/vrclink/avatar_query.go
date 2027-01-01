@@ -53,7 +53,7 @@ func (l *Link) queryTargetLocked(cfg appcore.Config, seq uint64) (avatarQueryTar
 		return avatarQueryTarget{}, false
 	}
 	l.resetAvatarOSCSessionIfContextChangedLocked(cfg, time.Now())
-	if !l.latestAvatarOSCBasis.UpdatedAt.IsZero() || l.avatarOSCBasisHasAnySignSampleLocked(position, forward, sign) {
+	if (!l.latestAvatarOSCBasis.Restored && !l.latestAvatarOSCBasis.UpdatedAt.IsZero()) || l.avatarOSCBasisHasAnySignSampleLocked(position, forward, sign) {
 		return avatarQueryTarget{}, false
 	}
 	name, port := l.avatarWorldLog.LocalOSCQuery()

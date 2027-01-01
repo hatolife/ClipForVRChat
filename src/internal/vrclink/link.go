@@ -35,6 +35,7 @@ type Link struct {
 	latestAvatarOSCBasis  avatarOSCBasisState
 	avatarBeaconVersion   string
 	avatarOSCContext      avatarBasisContext
+	avatarCache           avatarBasisCache
 	avatarWorldLog        appcore.VRChatWorldCache
 	avatarOSCContextAt    time.Time
 	avatarOSCBasisSamples map[string]avatarOSCBasisSample
@@ -43,7 +44,9 @@ type Link struct {
 
 // New は停止した状態のLinkを作る。onLogは記録が増えたときに、間隔を空けて呼ばれる。
 func New(configPath string, config func() appcore.Config, onLog func(send bool, entries []LogEntry)) *Link {
-	return &Link{configPath: configPath, config: config, log: newMessageLog(configPath, onLog)}
+	l := &Link{configPath: configPath, config: config, log: newMessageLog(configPath, onLog)}
+	l.loadAvatarCache()
+	return l
 }
 
 // Listening は受信処理が動いているかを返す。

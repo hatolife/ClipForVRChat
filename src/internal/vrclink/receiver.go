@@ -43,8 +43,9 @@ func (l *Link) Restart(parent context.Context, cfg appcore.Config) {
 // Stop は受信を止める。
 func (l *Link) Stop() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.stopLocked()
+	l.mu.Unlock()
+	l.flushAvatarCache()
 }
 
 func (l *Link) stopLocked() {
@@ -112,8 +113,17 @@ func (l *Link) runReceiver(ctx context.Context, seq uint64, host string, port in
 	forwarder := newOSCForwarder(cfg.OSC, addr, logPath, l.log.record)
 	defer forwarder.Close()
 	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		defer conn.Close()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				l.flushAvatarCache()
+			}
+		}
 	}()
 	buf := make([]byte, 2048)
 	summary := summaryLogTimes{}
