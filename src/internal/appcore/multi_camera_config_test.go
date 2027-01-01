@@ -70,7 +70,59 @@ func TestLegacyScheduleIsAssignedToOnlyItsOriginalCamera(t *testing.T) {
 	}
 }
 
-func TestIndependentSchedulesRoundTrip(t *testing.T) {
+func TestReadTwoSchedulesWithoutStartingOrPostingMore(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		camera, multi, immediate bool
+		interval, delay, limit   int
+	}{
+		{"off", false, false, true, 61, 25, 3},
+		{"camera", true, false, true, 61, 25, 3},
+		{"multi", false, true, false, 90, 10, 0},
+		{"both", true, true, false, 90, 25, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.AutoCapture.Schedule = AutoCaptureScheduleConfig{Enabled: tc.camera, CaptureIntervalSec: 61, InitialDelaySec: 25, CaptureOnStart: true, MaxBatches: 3}
+			cfg.ScheduledCollage = &collage.Layout{Width: 1536}
+			cfg.MultiCamera = &MultiCameraConfig{Schedule: AutoCaptureScheduleConfig{Enabled: tc.multi, CaptureIntervalSec: 90, InitialDelaySec: 10, SkipIfPreviousBatchRunning: true}, UploadDiscord: true}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(file, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			for n := range 2 {
+				got, err := LoadConfig(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if actual, err := os.ReadFile(file); n == 0 && (err != nil || !bytes.Equal(actual, data)) {
+					t.Fatal("load modified the file")
+				}
+				clock := got.SharedSchedule()
+				if clock.Enabled != (tc.camera || tc.multi) || clock.CaptureIntervalSec != tc.interval || clock.InitialDelaySec != tc.delay || clock.CaptureOnStart != tc.immediate || clock.MaxBatches != tc.limit || clock.SkipIfPreviousBatchRunning != tc.multi {
+					t.Fatalf("unexpected common schedule: %+v", clock)
+				}
+				clock.Enabled = tc.camera
+				if got.AutoCapture.Schedule != clock {
+					t.Fatal("camera changed")
+				}
+				clock.Enabled = tc.multi
+				if got.MultiCamera.Schedule != clock || !got.MultiCamera.UploadDiscord || got.AutoCapture.Discord.Enabled {
+					t.Fatal("multi-camera or posting changed")
+				}
+				if err := SaveConfig(file, got); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestSharedTimingAndIndependentOutputsRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.json")
 	cfg, err := LoadConfig(file)
 	if err != nil {
@@ -82,9 +134,8 @@ func TestIndependentSchedulesRoundTrip(t *testing.T) {
 	cfg.Automation.AutoCapture.CopyURL = true
 	cfg.ScheduledCollage = &collage.Layout{Width: 1536}
 	cfg.ScheduledSpout = &ScheduledSpoutConfig{Mode: ScheduledSpoutDolly, Fast: true}
-	cfg.MultiCamera.Schedule.CaptureIntervalSec = 90
-	cfg.MultiCamera.Schedule.CaptureOnStart = false
-	cfg.MultiCamera.Schedule.InitialDelaySec = 21
+	cfg.AutoCapture.Schedule.CaptureOnStart = false
+	cfg.AutoCapture.Schedule.InitialDelaySec = 21
 	cfg.MultiCamera.Actions.DetectQR = true
 	for _, flags := range []int{0, 1, 3, 2, 0} {
 		cfg.AutoCapture.Schedule.Enabled = flags&1 != 0
@@ -97,7 +148,9 @@ func TestIndependentSchedulesRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, m := got.ForCameraSchedule(false), got.ForCameraSchedule(true)
-		if c.AutoCapture.Schedule != cfg.AutoCapture.Schedule || m.AutoCapture.Schedule != cfg.MultiCamera.Schedule || c.ScheduledCollage != nil || c.ScheduledSpout != nil ||
+		wantMulti := cfg.AutoCapture.Schedule
+		wantMulti.Enabled = cfg.MultiCamera.Schedule.Enabled
+		if c.AutoCapture.Schedule != cfg.AutoCapture.Schedule || m.AutoCapture.Schedule != wantMulti || got.MultiCamera.Schedule != wantMulti || c.ScheduledCollage != nil || c.ScheduledSpout != nil ||
 			m.ScheduledCollage == nil || m.ScheduledCollage.Width != 1536 || m.ScheduledSpout == nil || !m.ScheduledSpout.Fast {
 			t.Fatalf("lost independence: flags=%d", flags)
 		}
@@ -108,9 +161,9 @@ func TestIndependentSchedulesRoundTrip(t *testing.T) {
 		}
 	}
 	cfg.MultiCamera.Schedule.Enabled = true
-	cfg.MultiCamera.Schedule.CaptureIntervalSec = 2
-	cfg.MultiCamera.Schedule.InitialDelaySec = -3
-	cfg.MultiCamera.Schedule.MaxBatches = -2
+	cfg.AutoCapture.Schedule.CaptureIntervalSec = 2
+	cfg.AutoCapture.Schedule.InitialDelaySec = -3
+	cfg.AutoCapture.Schedule.MaxBatches = -2
 	cfg.ScheduledCollage = nil
 	cfg.Normalize()
 	s := cfg.MultiCamera.Schedule

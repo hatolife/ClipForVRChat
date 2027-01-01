@@ -498,6 +498,7 @@ func LoadConfig(path string) (Config, error) {
 		return cfg, err
 	}
 	cfg.DiagnosticLogPath = DiagnosticLogPath(path)
+	cfg.restoreCaptureTiming()
 	cfg.Normalize()
 	return cfg, nil
 }

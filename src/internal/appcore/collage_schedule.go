@@ -9,6 +9,38 @@ type MultiCameraConfig struct {
 	UploadDiscord bool                      `json:"uploadDiscord"`
 }
 
+// restoreCaptureTiming imports settings saved by versions with two clocks.
+// Prefer the active target. If both were running, don't increase either
+// posting rate or introduce a new startup capture. Reading never writes.
+func (c *Config) restoreCaptureTiming() {
+	if c.MultiCamera == nil || c.ScheduledCollage == nil || !c.MultiCamera.Schedule.Enabled {
+		return
+	}
+	camera, multi := &c.AutoCapture.Schedule, c.MultiCamera.Schedule
+	if !camera.Enabled {
+		*camera = multi
+		camera.Enabled = false
+		return
+	}
+	camera.normalize()
+	multi.normalize()
+	camera.CaptureIntervalSec = max(camera.CaptureIntervalSec, multi.CaptureIntervalSec)
+	camera.InitialDelaySec = max(camera.InitialDelaySec, multi.InitialDelaySec)
+	camera.CaptureOnStart = camera.CaptureOnStart && multi.CaptureOnStart
+	camera.SkipIfPreviousBatchRunning = camera.SkipIfPreviousBatchRunning || multi.SkipIfPreviousBatchRunning
+	if multi.MaxBatches > 0 && (camera.MaxBatches == 0 || multi.MaxBatches < camera.MaxBatches) {
+		camera.MaxBatches = multi.MaxBatches
+	}
+}
+
+// SharedSchedule uses one clock for the selected targets. The two enable
+// flags still control which captures and destinations participate.
+func (c Config) SharedSchedule() AutoCaptureScheduleConfig {
+	s := c.AutoCapture.Schedule
+	s.Enabled = s.Enabled || (c.ScheduledCollage != nil && c.MultiCamera != nil && c.MultiCamera.Schedule.Enabled)
+	return s
+}
+
 // 旧設定はタイマーが1つ。配置があるときだけ、そのタイマーが合成用だった。
 // 入力時の補完にとどめ、設定を読み込むだけではファイルを書き換えない。
 func (c *Config) normalizeMultiCamera() {
@@ -22,7 +54,10 @@ func (c *Config) normalizeMultiCamera() {
 		}
 	} else {
 		multi = *c.MultiCamera
-		multi.Schedule.normalize()
+		// Keep the existing JSON shape for older versions. Only enabled is per target.
+		enabled := multi.Schedule.Enabled
+		multi.Schedule = c.AutoCapture.Schedule
+		multi.Schedule.Enabled = enabled
 	}
 	if c.ScheduledCollage == nil {
 		multi.Schedule.Enabled = false
@@ -30,13 +65,13 @@ func (c *Config) normalizeMultiCamera() {
 	c.MultiCamera = &multi
 }
 
-// ForCameraSchedule はタイマー1本分の実行設定を取り出す。
+// ForCameraSchedule は同じ予定で撮る対象1つ分の実行設定を取り出す。
 // 合成の有無を、通常カメラの構図選択や重複判定に持ち込まない。
 func (c Config) ForCameraSchedule(multi bool) Config {
 	if !multi {
 		c.ScheduledCollage, c.ScheduledSpout = nil, nil
 	} else if m := c.MultiCamera; m != nil {
-		c.AutoCapture.Schedule = m.Schedule
+		c.AutoCapture.Schedule.Enabled = m.Schedule.Enabled
 		c.AutoCapture.Discord.Enabled = m.UploadDiscord
 		actions := m.Actions
 		c.Automation.AutoCapture = &actions
