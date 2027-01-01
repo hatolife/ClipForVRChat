@@ -33,6 +33,7 @@ type DollyShot struct {
 	Switched                      bool
 	Feedback                      string
 	adjusted, refreshed, retained []int
+	correctedRoutes               map[string]dollyRoute
 }
 
 func (shot *DollyShot) report(log string) {
@@ -476,7 +477,10 @@ func (r *dollyReshoot) tryPosition(indices []int, firstMove bool) []int {
 		return nil
 	}
 	defer os.Remove(trial.Path)
-	return r.retry(trial.Path, indices, vertical, firstMove)
+	previous := len(r.shot.adjusted)
+	pending := r.retry(trial.Path, indices, vertical, firstMove)
+	r.shot.rememberRoute(dollyRoute{views, route}, r.shot.adjusted[previous:])
+	return pending
 }
 
 func (r *dollyReshoot) recover(ctx context.Context) (int64, error) {

@@ -20,6 +20,7 @@ type dollySpare struct {
 	indices  []int
 	path     string
 	previous int
+	route    dollyRoute
 	samples  dollySamples
 	err      error
 }
@@ -60,6 +61,7 @@ func (s *dollySpare) prepare(r *dollyReshoot, views []CameraViewConfig, indices 
 	if err != nil {
 		return false
 	}
+	s.route = dollyRoute{views, route}
 	s.first, s.indices, s.path = r, indices, trial.Path
 	s.previous = slices.Index(p.slots, slot)
 	return true
@@ -100,6 +102,7 @@ func (s *dollySpare) accept() bool {
 			r.images[i] = s.samples.second[0]
 		}
 		r.shot.adjusted = append(r.shot.adjusted, s.indices...)
+		r.shot.rememberRoute(s.route, s.indices)
 	}
 	return ok
 }
