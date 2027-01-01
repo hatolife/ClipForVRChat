@@ -1,0 +1,296 @@
+package appcore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func exportedParkingData(t *testing.T, edit func([]map[string]any)) []byte {
+	t.Helper()
+	var points []map[string]any
+	for i := 0; i < 2; i++ {
+		points = append(points, map[string]any{
+			"Index": i, "PathIndex": 0, "Position": dollyVector{X: 2, Y: -99}, "Rotation": dollyVector{Y: 12},
+			"IsLocal": false, "Zoom": 45, "Exposure": 0, "Speed": 3, "Duration": 60, "FocalDistance": 1.5, "Aperture": 15, "Hue": 120, "Saturation": 100, "Lightness": 50,
+			"LookAtMeXOffset": 0, "LookAtMeYOffset": 0,
+		})
+	}
+	if edit != nil {
+		edit(points)
+	}
+	b, err := json.Marshal(points)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestRecoveryOnlyAcceptsExportedPark(t *testing.T) {
+	head := CameraVector3Config{Y: 1}
+	if p, ok := streamParkingPath(exportedParkingData(t, nil), head); !ok || p.Position.Y != -99 {
+		t.Fatal("park not recognized")
+	}
+	for name, v := range map[string]any{"Position": dollyVector{X: 2, Y: -98}, "Rotation": dollyVector{X: 20}, "Duration": 59, "Speed": 2, "Index": 0, "PathIndex": 1, "IsLocal": true, "Zoom": 33, "LookAtMeXOffset": 1, "NewProperty": true} {
+		data := exportedParkingData(t, func(p []map[string]any) { p[1][name] = v })
+		if _, ok := streamParkingPath(data, head); ok {
+			t.Fatalf("accepted edited %s", name)
+		}
+	}
+	for _, p := range []dollyVector{{Y: 0}, {X: 20, Y: -99}, {Y: -150}} {
+		data := exportedParkingData(t, func(points []map[string]any) {
+			for _, pt := range points {
+				pt["Position"] = p
+			}
+		})
+		if _, ok := streamParkingPath(data, head); ok {
+			t.Fatalf("accepted unrelated stationary path %v", p)
+		}
+	}
+}
+
+func TestRecoveryWaitsForPositionAndRotation(t *testing.T) {
+	now := time.Now()
+	move := cameraMove{sent: now, before: 7}
+	var pose CameraPoseConfig
+	pose.Rotation.Y = 359.9
+	if rotationGap(pose.Rotation, move.pose.Rotation) > .11 {
+		t.Fatal("yaw wrap")
+	}
+	for _, test := range []string{"old sequence", "stale", "wrong direction", "far", "interrupted", "arrived"} {
+		t.Run(test, func(t *testing.T) {
+			cfg := pose
+			seq := uint64(8)
+			at := now
+			switch test {
+			case "old sequence":
+				seq = 7
+			case "stale":
+				at = now.Add(-time.Millisecond)
+			case "wrong direction":
+				cfg.Rotation.Y = 45
+			case "far":
+				cfg.Position.Z = .3
+			}
+			f := CameraFeedback{Pose: func() (CameraPoseConfig, time.Time, uint64) { return cfg, at, seq }, DollyStoppedSince: func(time.Time) bool { return test == "interrupted" }}
+			ctx, cancel := context.WithTimeout(t.Context(), 180*time.Millisecond)
+			defer cancel()
+			if err := f.waitStreamArrival(ctx, move, ""); (err == nil) != (test == "arrived") {
+				t.Fatalf("arrival %v", err)
+			}
+		})
+	}
+}
+
+func TestRecoveryViewUsesCurrentBasisAndKeepsExactOffsets(t *testing.T) {
+	r := AutoCaptureRunner{Config: DefaultConfig()}
+	local := &r.Config.AutoCapture.PlayerLocal
+	local.BasisSource = PlayerLocalBasisSourceAvatarOSC
+	r.RefreshPlayerLocalBasis = func() (CameraPoseConfig, string, error) {
+		return CameraPoseConfig{Position: CameraVector3Config{X: 5, Y: 1}, Rotation: CameraVector3Config{Y: 90}}, "current", nil
+	}
+	v := CameraViewConfig{ID: "test", CoordinateSpace: "player_local"}
+	v.Pose.Position = CameraVector3Config{Z: 1, Y: 1}
+	v.Pose.Rotation.Y = 15
+	for _, tracking := range []bool{false, true} {
+		got, err := r.recoveryView(v, tracking)
+		if err != nil || got.CoordinateSpace != "world" || cameraDistance(got.Pose.Position, CameraVector3Config{X: 6, Y: 2}) > 1e-4 {
+			t.Fatalf("position %v %v", got.Pose, err)
+		}
+		if tracking && rotationGap(got.Pose.Rotation, CameraVector3Config{X: 45, Y: -90}) > .001 {
+			t.Fatal("wrong look direction")
+		}
+		if !tracking && math.Abs(got.Pose.Rotation.Y-105) > .001 {
+			t.Fatal("overrode explicit direction")
+		}
+	}
+	state := AutoCaptureUserCameraState{Zoom: floatStatePtr(67), Aperture: floatStatePtr(15)}
+	v.Aperture = floatStatePtr(5)
+	trial := v
+	inheritStreamLens(&trial, &state)
+	if v.Zoom != nil || *trial.Zoom != 67 || *state.Aperture != 5 {
+		t.Fatal("lens settings lost or mutated")
+	}
+}
+
+// Model the VRChat failure: OSC acknowledges other controls but Pose never
+// gets a response, and five numbered frames all show the same viewpoint.
+func TestStuckStreamRecovery(t *testing.T) {
+	for _, stage := range []string{"recover", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
+		t.Run(stage, func(t *testing.T) {
+			preserveBatchTestHooks(t)
+			cfg := retentionConfig(t)
+			ac := &cfg.AutoCapture
+			ac.Restore.Enabled = false
+			for i := 1; i < 5; i++ {
+				v := ac.Views[0]
+				v.ID = fmt.Sprint(i)
+				if stage != "same target" {
+					v.Pose.Position.X = float64(i)
+				}
+				ac.Views = append(ac.Views, v)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := AutoCaptureRunner{Config: cfg, RequireSession: true}
+			export := make(chan string, 1)
+			listening, playing, released := false, false, false
+			var route, pose CameraPoseConfig
+			var at, stop time.Time
+			var seq uint64
+			sessions, exports, imports, aborts, finishes, shots := 0, 0, 0, 0, 0, 0
+			var flying string
+			r.StreamRecovery = &StreamRecovery{
+				Idle:   func(context.Context) bool { return stage != "already playing" && !playing },
+				Listen: func() (<-chan string, func()) { listening = true; return export, func() { listening = false } },
+			}
+			r.Feedback = CameraFeedback{
+				Sequence:          func() uint64 { return seq },
+				Head:              func() (CameraPoseConfig, bool) { return CameraPoseConfig{}, true },
+				Pose:              func() (CameraPoseConfig, time.Time, uint64) { return pose, at, seq },
+				DollyStoppedSince: func(start time.Time) bool { return !stop.Before(start) },
+			}
+			r.OnCameraReleased = func() { released = true }
+			path := filepath.Join(t.TempDir(), "VRChat", "CameraPaths", "VRChat_CameraPath_World_test.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
+				if e.Direction != "send" || e.Status != "ok" {
+					return
+				}
+				switch e.Address {
+				case "/usercamera/Streaming", "/usercamera/Close":
+					t.Error("unexpected stream transition")
+				case "/usercamera/Flying":
+					flying = e.TypeTags
+				case "/usercamera/Pose":
+					if stage == "fresh pose" {
+						seq++
+						at = time.Now()
+					}
+				case "/dolly/Export":
+					if !listening || playing {
+						t.Fatal("export when not reserved")
+					}
+					exports++
+					data := exportedParkingData(t, func(pts []map[string]any) {
+						if stage == "user path" {
+							pts[1]["Zoom"] = 61
+						}
+					})
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					export <- path
+				case "/dolly/Import":
+					if playing || listening {
+						t.Fatal("replaced playing path or while awaiting export")
+					}
+					imports++
+					name := strings.TrimRight(string(e.Payload), "\x00")
+					b, err := os.ReadFile(name)
+					var p []dollyPoint
+					if err != nil || json.Unmarshal(b, &p) != nil || len(p) != 2 || p[0].Position != p[1].Position {
+						t.Fatal("expected a stationary path", err)
+					}
+					route = CameraPoseConfig{Position: CameraVector3Config(p[0].Position), Rotation: CameraVector3Config(p[0].Rotation)}
+				case "/dolly/Play":
+					playing = e.TypeTags == ",T"
+					if playing {
+						pose, at, seq = route, time.Now(), seq+1
+						if stage == "cancel" && imports == 2 {
+							cancel()
+						}
+					} else {
+						stop = time.Now()
+					}
+				}
+			}))
+			autoCaptureListSpoutSenders = func(context.Context, AutoCaptureStreamConfig, string) (SpoutListResult, error) {
+				return SpoutListResult{OK: true, Senders: []SpoutSenderInfo{{Name: "VRCSender1"}}}, nil
+			}
+			autoCaptureStartSpoutSession = func(_ context.Context, _ AutoCaptureStreamConfig, dir, _ string) (autoCaptureSpoutSession, error) {
+				sessions++
+				captures := 0
+				return &retentionSession{&batchTestSession{
+					capture: func() (spoutCaptureSessionResponse, error) {
+						if sessions == 2 && (!playing || pose.Position.X != float64(captures)) {
+							t.Fatalf("wrong view at capture %d", captures)
+						}
+						captures++
+						shots++
+						same := captures > 1 && (sessions == 1 || stage == "still frozen")
+						if stage == "scene changed" && captures == 2 || stage == "helper without comparison" {
+							same = false
+						}
+						sender := "VRCSender1"
+						if stage == "wrong sender" {
+							sender = "other"
+						}
+						return spoutCaptureSessionResponse{SpoutCaptureResult: SpoutCaptureResult{OK: true, SenderName: sender, Frame: int64(300 + shots)}, Index: captures, SameAsFirst: same}, nil
+					},
+					abort: func() { aborts++ },
+					finish: func() (map[int]SpoutCaptureResult, error) {
+						finishes++
+						if !released || playing || flying != ",F" {
+							t.Fatal("output before camera release")
+						}
+						out := map[int]SpoutCaptureResult{}
+						for i := 1; i <= captures; i++ {
+							file := filepath.Join(dir, fmt.Sprintf("frame-%04d.png", i))
+							f, err := os.Create(file)
+							if err != nil {
+								t.Fatal(err)
+							}
+							err = png.Encode(f, streamComparisonImage(i*9, 0))
+							if e := f.Close(); err != nil || e != nil {
+								t.Fatal(err, e)
+							}
+							out[i] = SpoutCaptureResult{OK: true, OutputPath: file, Width: 128, Height: 72}
+						}
+						return out, nil
+					},
+				}}, nil
+			}
+			res, err := r.RunOnce(ctx)
+			if playing || listening || flying != ",F" {
+				t.Fatal("left playback, listener or flying active")
+			}
+			switch stage {
+			case "recover":
+				if err != nil || len(res) != 5 || shots != 10 || aborts != 1 || finishes != 1 || exports != 1 || imports != 6 || route.Position.Y != -99 {
+					t.Fatalf("retry failed: %v, shots=%d aborts=%d finishes=%d exports=%d imports=%d pose=%+v", err, shots, aborts, finishes, exports, imports, route)
+				}
+				for _, x := range res {
+					if x.Error != "" || x.SourcePath == "" {
+						t.Fatalf("missing image: %+v", x)
+					}
+				}
+			case "cancel", "still frozen":
+				if err == nil || len(res) != 0 || finishes != 0 || aborts != 2 || route.Position.Y != -99 {
+					t.Fatalf("partial output or park missing after %v, imports %d", err, imports)
+				}
+				if stage == "cancel" && !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+			case "user path", "already playing":
+				if !errors.Is(err, errStreamStuck) || imports != 0 || len(res) != 0 || finishes != 0 || stage == "already playing" && exports != 0 {
+					t.Fatalf("unsafe retry: %v", err)
+				}
+			default:
+				if err != nil || len(res) != 5 || sessions != 1 || exports+imports != 0 || shots != 5 || finishes != 1 {
+					t.Fatalf("normal session changed: %v", err)
+				}
+			}
+		})
+	}
+}

@@ -1,0 +1,200 @@
+package appcore
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// StreamRecovery is supplied only for an ordinary multi-view Stream batch.
+// A successful export and an exact parked route are required for any import.
+type StreamRecovery struct {
+	Idle        func(context.Context) bool
+	Listen      func() (<-chan string, func())
+	OnRecovered func()
+}
+
+var errStreamStuck = errors.New("カメラ位置の応答がなく、離れた構図の映像も同じだったため保存・投稿を見送りました。VRChatでStreamカメラの操作パネルを開いたままにしてください")
+
+func (r *AutoCaptureRunner) repeatedStream(pending []pendingSpoutSessionShot) bool {
+	if r.StreamRecovery == nil || r.Config.AutoCapture.Capture.Mode != "stream" || len(pending) < 2 || r.Config.ScheduledCollage != nil || r.Config.ScheduledSpout != nil ||
+		r.Config.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
+		return false
+	}
+	for i, item := range pending {
+		if item.captureErr != nil || item.sessionIndex != i+1 || !item.primarySender || i > 0 && !item.sameAsFirst {
+			return false
+		}
+	}
+	return true
+}
+
+// A world export of WriteParkingDolly has two coincident points just below
+// the player, with VRChat renumbering them 0 and 1. Never substitute a user's
+// path, even when an export is available or the last capture used Dolly.
+func streamParkingPath(data []byte, head CameraVector3Config) (CameraPoseConfig, bool) {
+	type point struct {
+		dollyPoint
+		Hue, Saturation, Lightness, LookAtMeXOffset, LookAtMeYOffset float64
+	}
+	var points []point
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&points) != nil || len(points) != 2 {
+		return CameraPoseConfig{}, false
+	}
+	p, q := points[0], points[1]
+	if p.Index != 0 || q.Index != 1 {
+		return CameraPoseConfig{}, false
+	}
+	q.Index = 0
+	pose := CameraPoseConfig{Position: CameraVector3Config(p.Position), Rotation: CameraVector3Config(p.Rotation)}
+	d := pose.Position
+	return pose, p == q && !p.IsLocal && p.PathIndex == 0 && p.Duration == CollagePathDuration.Seconds() && p.Speed == 3 &&
+		p.Hue == 120 && p.Saturation == 100 && p.Lightness == 50 && p.LookAtMeXOffset == 0 && p.LookAtMeYOffset == 0 &&
+		p.Zoom == userCameraZoomDefault && p.Exposure == userCameraExposureDefault && p.FocalDistance == 1.5 && p.Aperture == 15 &&
+		math.Abs(math.Remainder(p.Rotation.X, 360)) < .01 && math.Abs(math.Remainder(p.Rotation.Z, 360)) < .01 &&
+		math.Abs(d.Y-head.Y-CollageParkingY) < 3 && math.Hypot(d.X-head.X, d.Z-head.Z) < 8
+}
+
+func (r *AutoCaptureRunner) recoveryHead() (CameraVector3Config, bool) {
+	if r.Feedback.Head != nil {
+		if h, ok := r.Feedback.Head(); ok {
+			return h.Position, true
+		}
+	}
+	local := r.Config.AutoCapture.PlayerLocal
+	return local.BasisPose.Position, local.BasisSource == PlayerLocalBasisSourceAvatarOSC && local.Calibrated
+}
+
+// Inspect an export before touching playback. The immutable session copy
+// is used for restoration, not the OSC-supplied filename.
+func (r *AutoCaptureRunner) exportParkedStream(ctx context.Context, c oscClient, dir string) (string, CameraPoseConfig, error) {
+	recovery := r.StreamRecovery
+	var none CameraPoseConfig
+	head, ok := r.recoveryHead()
+	if !ok || !strings.EqualFold(c.host, "localhost") && c.host != "127.0.0.1" || recovery == nil || recovery.Idle == nil || recovery.Listen == nil ||
+		r.Feedback.Pose == nil || r.Feedback.DollyStoppedSince == nil || !recovery.Idle(ctx) {
+		return "", none, errStreamStuck
+	}
+	replies, release := recovery.Listen()
+	if replies == nil {
+		return "", none, errStreamStuck
+	}
+	defer release()
+	start := time.Now()
+	if err := c.send("/dolly/Export", ",", func(b []byte) []byte { return b }); err != nil {
+		return "", none, err
+	}
+	select {
+	case <-ctx.Done():
+		return "", none, ctx.Err()
+	case <-time.After(1500 * time.Millisecond):
+		return "", none, errStreamStuck
+	case path := <-replies:
+		setup := DollySetup{Path: filepath.Join(dir, "park.json")}
+		if backupDollySince(path, &setup, start) != nil {
+			return "", none, errStreamStuck
+		}
+		data, err := os.ReadFile(setup.Backup)
+		pose, valid := streamParkingPath(data, head)
+		if err != nil || !valid || !recovery.Idle(ctx) {
+			return "", none, errStreamStuck
+		}
+		return setup.Backup, pose, nil
+	}
+}
+
+// A stuck batch is still entirely in the helper's memory. Discard it before
+// starting a fresh session so that no failed frame can reach output, history,
+// similarity comparisons or uploads. Each replacement still uses sender 1.
+func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, dir string, session autoCaptureSpoutSession, pending []pendingSpoutSessionShot) (err error) {
+	log := r.Config.DiagnosticLogPath
+	backup, park, err := r.exportParkedStream(ctx, c, dir)
+	if err != nil {
+		return err
+	}
+	if err = errors.Join(prepareParkingMotion(c), c.sendBool("/usercamera/Flying", false)); err != nil {
+		return err
+	}
+	r.keepCameraFlying = false
+	defer func() {
+		restore := r.restoreStreamPark(c, dir, backup, park)
+		diagAutoCapture(log, "stream recovery restore: ok=%t", restore == nil)
+		if restore != nil {
+			err = errors.Join(err, fmt.Errorf("カメラの退避に失敗しました。%w", restore))
+		}
+	}()
+	ac := r.Config.AutoCapture
+	state := ac.Restore.Snapshot
+	tracking := state.LookAtMe != nil && *state.LookAtMe
+	changed := false
+	for i := range pending {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		item := &pending[i]
+		if item.view.LookAtMe != nil {
+			tracking = *item.view.LookAtMe
+		}
+		v, resolveErr := r.recoveryView(item.view, tracking)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		inheritStreamLens(&v, &state)
+		route, writeErr := WriteCollageDolly(dir, []CameraViewConfig{v}, []string{v.ID, v.ID})
+		if writeErr != nil {
+			return writeErr
+		}
+		sendCameraMasks(c, v)
+		err = r.atStreamPose(ctx, c, route.Path, v.Pose, func() error {
+			settle := ac.Capture.SettleDelayMS
+			if v.SettleDelayMS > 0 {
+				settle = v.SettleDelayMS
+			}
+			if !sleepContext(ctx, time.Duration(settle)*time.Millisecond) || !r.waitCaptureDelay(ctx, v, item.name) {
+				return ctx.Err()
+			}
+			frame, e := session.Capture()
+			if e != nil {
+				return e
+			}
+			if !frame.OK || frame.Index != i+1 || !strings.EqualFold(frame.SenderName, "VRCSender1") {
+				return errors.New("再撮影の映像を確認できませんでした")
+			}
+			if r.OnSpoutFrame != nil {
+				r.OnSpoutFrame()
+			}
+			changed = changed || i > 0 && !frame.SameAsFirst
+			item.sessionIndex = frame.Index
+			item.outputConfig = r.Config.AutoCapture
+			diagAutoCapture(log, "stream recovery shot: index=%d tracking=%t same_as_first=%t", i+1, tracking, frame.SameAsFirst)
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("構図%dを再撮影できませんでした。%w", i+1, err)
+		}
+	}
+	if !changed {
+		return errors.New("カメラの移動後も映像が切り替わらず、保存・投稿を見送りました。Spoutの送信元を確認してください")
+	}
+	return nil
+}
+
+// A path always has concrete lens values. Carry over omitted per-view
+// settings just as the direct controls do.
+func inheritStreamLens(v *CameraViewConfig, state *AutoCaptureUserCameraState) {
+	overlayFloatState(&state.Zoom, v.Zoom)
+	overlayFloatState(&state.Exposure, v.Exposure)
+	overlayFloatState(&state.FocalDistance, v.FocalDistance)
+	overlayFloatState(&state.Aperture, v.Aperture)
+	v.Zoom, v.Exposure = state.Zoom, state.Exposure
+	v.FocalDistance, v.Aperture = state.FocalDistance, state.Aperture
+}

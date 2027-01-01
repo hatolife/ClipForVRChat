@@ -258,6 +258,10 @@ func localDollyExportPath(raw string) string {
 }
 
 func backupDolly(path string, setup *DollySetup) error {
+	return backupDollySince(path, setup, time.Time{})
+}
+
+func backupDollySince(path string, setup *DollySetup, start time.Time) error {
 	path = localDollyExportPath(path)
 	// Only accept an export from the local VRChat CameraPaths directory.
 	dir := filepath.Dir(path)
@@ -271,6 +275,9 @@ func backupDolly(path string, setup *DollySetup) error {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
 		return fmt.Errorf("書き出しファイルを確認できません")
+	}
+	if !start.IsZero() && (info.ModTime().Before(start.Add(-time.Second)) || info.ModTime().After(time.Now().Add(time.Second))) {
+		return fmt.Errorf("今回のDolly書き出しファイルを確認できません")
 	}
 	data, err := os.ReadFile(path)
 	var points []json.RawMessage
