@@ -295,3 +295,4 @@
 | 331 | [GUIの実装とそれ以外の実装を分離する](unreleased/331-separate-gui-from-core-logic.md) | 完了 | 未定 | `App` からOSC処理、自動撮影の時間管理、Wails呼び出しを切り離し、役割別に分割。 |
 | 341 | [マルチカメラを写真・カメラと並ぶ独立タブにする](unreleased/341-collage-camera.md) | 完了 | 未定 | 分割・中央復帰と定期撮影を実装。固定Dollyでの暗転補正、Spout維持、退避と飛行解除を検証した。 |
 | 342 | [自動撮影で似た画像の保存・Discord投稿を省けるか調べる](investigation-only/342-auto-capture-similarity.md) | 完了 | 未定 | 通常のカメラとマルチカメラの判定箇所を特定し、枠別比較と投稿のみの見送りを検証。 |
+| 343 | [定期撮影で似た写真の保存・投稿を既定で省き、Photo原本をごみ箱に移す](unreleased/343-similar-captures.md) | 完了 | 未定 | 変化の範囲と色の差から定期撮影の重複を省く。Photo原本を移すときは変化の範囲も別に確認する。 |
