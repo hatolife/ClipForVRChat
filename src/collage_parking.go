@@ -78,7 +78,9 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 	} else if setup.DefaultPark {
 		flying += fmt.Sprintf(" ・ 退避先を取得できず既定位置を指定（ワールドY %d m）", appcore.CollageParkingY)
 	}
-	if setup.DollyStoppedAfterArrival {
+	if setup.DollyHeld {
+		flying += " ・ 静止経路で退避先に到着"
+	} else if setup.DollyStoppedAfterArrival {
 		flying += " ・ 再生中は退避先に到着"
 	} else if setup.DollyMove && setup.PreserveAnchor {
 		flying += " ・ Dollyで退避を指示（到着は未確認）"
@@ -103,7 +105,7 @@ func parkingDirection(value float64, negative, positive, zero string) string {
 	return fmt.Sprintf("%s %.1f m", positive, value)
 }
 
-func (a *App) reportCollageParking(setup appcore.DollySetup) string {
+func (a *App) reportCollageParking(setup appcore.DollySetup) parkingReport {
 	deadline := setup.FlyingOffSentAt.Add(parkingReplyWindow)
 	var pose, flight vrclink.CameraSample
 	for {
@@ -123,7 +125,7 @@ func (a *App) reportCollageParking(setup appcore.DollySetup) string {
 			if !listening || remaining <= 0 || (report.complete && !flight.Bool) {
 				appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(report.message, "\n", " ・ "))
 				a.emit("collage:parking", report.message)
-				return report.notice
+				return report
 			}
 		}
 		time.Sleep(min(10*time.Millisecond, remaining))

@@ -55,6 +55,7 @@ func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
 }
 
 func (a *App) stopWatchersLocked() {
+	a.releaseParkingLocked("watchers stopped")
 	if a.autoCancel != nil {
 		a.autoCancel()
 		a.autoCancel = nil
@@ -89,6 +90,9 @@ func (a *App) applyWatcherConfigLocked(cfg appcore.Config) {
 
 func (a *App) updateClockLocked(cfg appcore.Config, schedule appcore.AutoCaptureScheduleConfig) {
 	c := &a.clock
+	if h := a.parkingHold; h != nil && (!schedule.Enabled || a.parkingTimerLocked(h.osc) == nil) {
+		a.releaseParkingLocked("schedule changed")
+	}
 	if !schedule.Enabled {
 		if c.cancel != nil {
 			c.cancel()
@@ -187,6 +191,7 @@ func (a *App) autoCaptureStatusLocked() CaptureSchedulesStatus {
 	}
 	camera := a.timers[cameraTimer].status(cfg.ForCameraSchedule(false))
 	multi := a.timers[multiTimer].status(cfg.ForCameraSchedule(true))
+	multi.ParkingHeld = a.parkingHold != nil
 	if cfg.ScheduledCollage == nil {
 		multi.Enabled, multi.ViewCount = false, 0
 	}
@@ -300,6 +305,9 @@ func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appc
 				return
 			}
 			a.clock.progress = p
+			if p.Phase == appcore.AutoCapturePhaseStopped {
+				a.releaseParkingLocked("clock stopped")
+			}
 			for id := range captureTimerCount {
 				t := &a.timers[id]
 				if t.ctx != nil {

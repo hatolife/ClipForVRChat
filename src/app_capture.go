@@ -12,6 +12,7 @@ import (
 
 // AutoCaptureStatus は自動撮影の進み具合を画面へ渡す。
 type AutoCaptureStatus struct {
+	ParkingHeld    bool   `json:"parkingHeld,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	Phase          string `json:"phase"`
 	NextAt         string `json:"nextAt,omitempty"`

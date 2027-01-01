@@ -50,6 +50,7 @@ type App struct {
 	clock                 captureClock
 	timers                [captureTimerCount]captureTimer
 	autoCaptureLiveConfig *appcore.Config
+	parkingHold           *parkingHold
 	settingsDraftDirty    bool
 	allowClose            bool
 	mu                    sync.Mutex
@@ -151,6 +152,7 @@ func (a *App) stopScheduledCamera() {
 		a.autoCancel()
 		a.autoCancel = nil
 	}
+	a.releaseParkingLocked("shutdown")
 	var released <-chan struct{}
 	if a.cameraOwner == cameraScheduledStream || a.cameraOwner == cameraScheduled {
 		released = a.cameraReleased

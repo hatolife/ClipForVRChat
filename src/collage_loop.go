@@ -61,6 +61,9 @@ func (a *App) EndCollageLoop() {
 }
 
 func (a *App) observeDolly(e vrclink.DollyEvent) bool {
+	if e.ExportPath == "" {
+		a.observeParkingPlayback(e)
+	}
 	a.dollyMu.Lock()
 	defer a.dollyMu.Unlock()
 	if e.ExportPath != "" {

@@ -102,6 +102,11 @@ func (a *App) reserveCamera(ctx context.Context, kind cameraJobKind, queued func
 		a.autoCaptureRunMu.Unlock()
 		return nil, nil, fmt.Errorf("2回分の保存・投稿を処理中です。完了後に再実行してください。")
 	}
+	if err := a.releaseParkingLocked("camera reservation"); err != nil {
+		a.mu.Unlock()
+		a.autoCaptureRunMu.Unlock()
+		return nil, nil, err
+	}
 	a.autoCapturePending++
 	pending := a.autoCapturePending
 	a.cameraOwner = kind

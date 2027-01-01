@@ -43,6 +43,14 @@ func (l *Link) handleDolly(address, tags string, payload []byte, now time.Time) 
 	return handler != nil && handler(event)
 }
 
+// LastDollyPlayback identifies the last local playback event, even before
+// its handler can obtain the application lock.
+func (l *Link) LastDollyPlayback() DollyEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lastDollyPlay
+}
+
 func (l *Link) CameraReply(address string) CameraSample {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -161,7 +161,11 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	if err != nil {
 		return
 	}
-	// Keep both attempts on disk until parking has stopped playback.
+	// A schedule enabled or restarted during a shot must not inherit it.
+	a.mu.Lock()
+	timer := a.parkingTimerLocked(cfg.AutoCapture.OSC)
+	a.mu.Unlock()
+	// Keep both attempts until the separate parking route takes over.
 	generated := []temporaryDollyRoutes{routes}
 	defer func() {
 		for _, paths := range generated {
@@ -186,11 +190,18 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	}
 	defer func() {
 		a.setCollageParkingTarget(cfg, &park)
+		park.HoldAfterArrival = err == nil && img != nil && ctx.Err() == nil && timer != nil && timer.Err() == nil
 		if parkErr := appcore.ParkCollageDolly(context.Background(), cfg.AutoCapture.OSC, &park, nil); parkErr != nil {
 			err = errors.Join(err, fmt.Errorf("Dollyの退避に失敗しました: %w", parkErr))
 		} else {
 			a.collageParked.Store(true)
-			frame.parkingNotice = a.reportCollageParking(park)
+			report := a.reportCollageParking(park)
+			frame.parkingNotice = report.notice
+			if park.DollyHeld {
+				if holdErr := a.finishParkingHold(timer, cfg.AutoCapture.OSC, park, ctx.Err() == nil && report.complete && report.notice == ""); holdErr != nil {
+					err = errors.Join(err, holdErr)
+				}
+			}
 		}
 	}()
 	if err != nil {

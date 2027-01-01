@@ -900,6 +900,11 @@ func readAppOSCPackets(t *testing.T, conn net.PacketConn) []appOSCPacket {
 		if !ok {
 			t.Fatalf("failed to parse OSC packet: %v", buf[:n])
 		}
+		// The process sends a single version greeting before its first
+		// camera command, whichever test happens to run first.
+		if address == "/avatar/parameters/AvatarBeacon/version" && typeTags == ",s" {
+			continue
+		}
 		packet := appOSCPacket{Address: address, TypeTags: typeTags}
 		payloadOffset := 0
 		for _, tag := range strings.TrimPrefix(typeTags, ",") {
@@ -918,7 +923,7 @@ func readAppOSCPackets(t *testing.T, conn net.PacketConn) []appOSCPacket {
 				payloadOffset += 4
 			case 'T', 'F':
 			default:
-				t.Fatalf("unsupported OSC type tag %q in %q", tag, typeTags)
+				t.Fatalf("unsupported OSC type tag %q in %q at %q", tag, typeTags, address)
 			}
 		}
 		packets = append(packets, packet)
