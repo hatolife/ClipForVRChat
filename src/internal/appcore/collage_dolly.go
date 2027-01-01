@@ -423,6 +423,9 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 		s.DollyMove = true
 		time.Sleep(260 * time.Millisecond)
 	}
+	// Reaching the target during playback does not prove the camera stayed
+	// there. A stop can return the body to its previous handheld position.
+	stopped := s.feedback.beginMove(target.pose)
 	stop := c.sendBool("/dolly/Play", false)
 	time.Sleep(200 * time.Millisecond)
 	restore := c.sendString("/dolly/Import", s.Path)
@@ -433,9 +436,9 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 		// The body can keep moving after the stationary path stops.
 		// A miss belongs in parking feedback, not a discarded photo.
 		_ = s.feedback.waitDollyPosition(context.Background(), start, time.Time{}, s.parkingLog)
-		s.feedback.logParkingResult(s.parkingLog, start)
+		s.feedback.logParkingResult(s.parkingLog, stopped)
 	}
-	return start, errors.Join(play, stop, restore)
+	return stopped, errors.Join(play, stop, restore)
 }
 
 // A pose in the same VRChat frame as LookAtMe=false can retain the old

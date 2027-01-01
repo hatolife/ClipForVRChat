@@ -295,7 +295,7 @@ func testCancelAfterPlay(t *testing.T, scheduled bool) {
 		cfg.AutoCapture.Views = views
 		cfg.ScheduledCollage = &l
 		cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutDolly, NativeLocal: true, SkipBackup: true, Fast: true}
-		results, captureErr := app.runScheduledSpout(ctx, cfg, func() {}, nil)
+		results, _, captureErr := app.runScheduledSpout(ctx, cfg, func() {}, nil)
 		err, produced = captureErr, len(results) != 0
 	} else {
 		app.ctx = ctx

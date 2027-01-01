@@ -158,7 +158,7 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 			err = errors.Join(err, fmt.Errorf("Dollyの退避に失敗しました: %w", parkErr))
 		} else {
 			a.collageParked.Store(true)
-			a.reportCollageParking(park)
+			frame.parkingNotice = a.reportCollageParking(park)
 		}
 	}()
 	if err != nil {

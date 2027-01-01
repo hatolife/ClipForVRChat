@@ -149,10 +149,11 @@ func (a *App) runAutoCaptureBatch(job scheduledCapture, base appcore.Config, res
 	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin: timer=%s", id)
 	var results []appcore.Result
 	var stream streamViewStatus
+	var parkingNotice string
 	if id == multiTimer && cfg.ScheduledCollage == nil {
 		err = fmt.Errorf("マルチカメラの配置がありません")
 	} else if cfg.ScheduledSpout != nil {
-		results, err = a.runScheduledSpout(ctx, cfg, release, comparison)
+		results, parkingNotice, err = a.runScheduledSpout(ctx, cfg, release, comparison)
 	} else {
 		results, stream, err = a.runScheduledViews(ctx, id, cfg, release, comparison)
 	}
@@ -164,6 +165,7 @@ func (a *App) runAutoCaptureBatch(job scheduledCapture, base appcore.Config, res
 	}
 	if err != nil {
 		timer.lastError = err.Error()
+		timer.lastNotice = parkingNotice
 		appcore.AppendDiagnosticLog(logPath, "auto-capture batch error: %v", err)
 		a.state.Message = id.String() + "の定期撮影でエラーが発生しました: " + err.Error()
 		a.state.Mode = autoCaptureResultMode(a.state.Mode)
@@ -191,7 +193,7 @@ func (a *App) runAutoCaptureBatch(job scheduledCapture, base appcore.Config, res
 	// 停止前に出力済みの写真は履歴に残し、再開後の状態は上書きしない。
 	if ctx.Err() == nil {
 		timer.unchangedViews = stream.unchanged && errorCount == 0
-		timer.lastNotice = notice
+		timer.lastNotice = parkingNotice + notice
 	}
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {

@@ -141,6 +141,7 @@ func (a *App) StopCollageStream() {
 }
 
 type CollageFrame struct {
+	parkingNotice string          // Local timer feedback. Never sent with an image.
 	Senders       []string        `json:"senders,omitempty"`
 	Backup        string          `json:"backup,omitempty"`
 	Preview       string          `json:"preview"`

@@ -22,7 +22,8 @@ func TestCollageParkingFeedbackUsesOnlyThisPark(t *testing.T) {
 	flight.HasBool = true
 	check := func(complete bool, parts ...string) {
 		t.Helper()
-		s, ok := parkingFeedback(setup, pose, flight)
+		report := parkingFeedback(setup, pose, flight)
+		s, ok := report.message, report.complete
 		if ok != complete {
 			t.Fatalf("unexpected completeness %t for %s", ok, s)
 		}
@@ -78,8 +79,39 @@ func TestCollageParkingFeedbackUsesOnlyThisPark(t *testing.T) {
 	check(true, "前後差 0.0 m・高低差 0.0 m")
 	pose.Sequence = 19
 	check(false, "本体位置は未確認")
-	if msg, _ := parkingFeedback(setup, pose, flight); strings.Contains(msg, "水平基準") {
+	if strings.Contains(parkingFeedback(setup, pose, flight).message, "水平基準") {
 		t.Fatal("reported a direction for a stale body position")
+	}
+}
+
+func TestParkingNoticeOnlyUsesMeasuredMissAfterDollyStop(t *testing.T) {
+	now := time.Now()
+	setup := appcore.DollySetup{
+		DollyMove: true, ParkingSentAt: now, ParkingBefore: 4,
+		FlyingOffSentAt: now.Add(time.Second), FlyingOffBefore: 7,
+	}
+	flight := vrclink.CameraSample{ReceivedAt: setup.FlyingOffSentAt, Sequence: 8}
+	flight.HasBool = true
+	pose := vrclink.CameraSample{ReceivedAt: now.Add(-time.Millisecond), Sequence: 4}
+	pose.HasPose = true
+	pose.Pose.Position.Y = -100
+	report := parkingFeedback(setup, pose, flight)
+	if report.complete || report.notice != "" || !strings.Contains(report.message, "本体位置は未確認") {
+		t.Fatal("playback pose counted as parked", report)
+	}
+	pose.Sequence, pose.ReceivedAt = 6, now.Add(50*time.Millisecond)
+	pose.Pose.Position.Y = 0
+	report = parkingFeedback(setup, pose, flight)
+	if !report.complete || !strings.Contains(report.notice, "100.00 m") {
+		t.Fatal("missing warning for returned camera", report)
+	}
+	pose.Pose.Position.Y = -99.5
+	if got := parkingFeedback(setup, pose, flight); got.notice != "" || !got.complete {
+		t.Fatal("near target", got)
+	}
+	flight.Bool = true
+	if got := parkingFeedback(setup, pose, flight); !strings.Contains(got.notice, "飛行") {
+		t.Fatal("unreleased camera", got)
 	}
 }
 

@@ -331,7 +331,7 @@ func TestDollyMoveOnIgnoredPose(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "play,F park body play,T play,F park flying,F"
-	if strings.Join(events, " ") != want || !s.DollyMove || at.Before(s.ParkingSentAt) || at.After(s.FlyingOffSentAt) {
+	if strings.Join(events, " ") != want || !s.DollyMove || !at.Before(s.ParkingSentAt) || !s.FlyingOffSentAt.After(s.ParkingSentAt) {
 		t.Fatal(events, s.DollyMove)
 	}
 	if _, err := os.Stat(routes[1]); !os.IsNotExist(err) {

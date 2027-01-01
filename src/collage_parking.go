@@ -23,11 +23,18 @@ func (a *App) setCollageParkingTarget(cfg appcore.Config, setup *appcore.DollySe
 	}, cfg.AutoCapture.Idle, a.link.CameraFeedback(cfg), appcore.DiagnosticLogPath(a.configPath))
 }
 
-func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample) (string, bool) {
+type parkingReport struct {
+	message  string
+	notice   string
+	complete bool
+}
+
+func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample) parkingReport {
 	deadline := setup.FlyingOffSentAt.Add(parkingReplyWindow)
 	fresh := func(sample vrclink.CameraSample, sent time.Time, before uint64) bool {
 		return appcore.CameraReplyAfter(sample.ReceivedAt, sample.Sequence, sent, before) && !sample.ReceivedAt.After(deadline)
 	}
+	var notice string
 	position, flying := "本体位置は未確認", "飛行状態は未確認"
 	hasPosition := pose.HasPose && fresh(pose, setup.ParkingSentAt, setup.ParkingBefore)
 	hasFlight := flight.HasBool && fresh(flight, setup.FlyingOffSentAt, setup.FlyingOffBefore)
@@ -40,6 +47,9 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 		distance := math.Hypot(math.Hypot(got.X-want.X, got.Z-want.Z), got.Y-want.Y)
 		hasPosition = !math.IsNaN(distance) && !math.IsInf(distance, 0)
 		if hasPosition {
+			if distance > 0.5 {
+				notice = fmt.Sprintf("カメラ本体が退避先から%.2f mずれています。", distance)
+			}
 			position = fmt.Sprintf("本体Y %.3f m（目標Y %.3f m、位置差 %.2f m）", got.Y, want.Y, distance)
 			if v, ok := setup.ParkingOffset(got); ok {
 				position += "\n頭から" + parkingDirection(v.Z, "後方", "前方", "前後差") + "・" + parkingDirection(v.Y, "下", "上", "高低差") + "（水平基準）"
@@ -50,6 +60,7 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 		flying = "飛行オフ"
 		if flight.Bool {
 			flying = "飛行オン"
+			notice += "飛行がオンのままです。"
 		}
 	}
 	if setup.DefaultPark {
@@ -63,7 +74,7 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 	} else if setup.ParkingMiss > 0.5 && !setup.DollyMove {
 		flying += " ・ 位置を再指定"
 	}
-	return flying + "\n" + position, hasPosition && hasFlight
+	return parkingReport{message: flying + "\n" + position, notice: notice, complete: hasPosition && hasFlight}
 }
 
 func parkingDirection(value float64, negative, positive, zero string) string {
@@ -76,7 +87,7 @@ func parkingDirection(value float64, negative, positive, zero string) string {
 	return fmt.Sprintf("%s %.1f m", positive, value)
 }
 
-func (a *App) reportCollageParking(setup appcore.DollySetup) {
+func (a *App) reportCollageParking(setup appcore.DollySetup) string {
 	deadline := setup.FlyingOffSentAt.Add(parkingReplyWindow)
 	var pose, flight vrclink.CameraSample
 	for {
@@ -92,11 +103,11 @@ func (a *App) reportCollageParking(setup appcore.DollySetup) {
 		// usual settling window, then allow for slow VR frame updates
 		// only if a reply is missing or the camera is still flying.
 		if !listening || remaining <= parkingReplyWindow-parkingSettleWindow {
-			message, complete := parkingFeedback(setup, pose, flight)
-			if !listening || remaining <= 0 || (complete && !flight.Bool) {
-				appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(message, "\n", " ・ "))
-				a.emit("collage:parking", message)
-				return
+			report := parkingFeedback(setup, pose, flight)
+			if !listening || remaining <= 0 || (report.complete && !flight.Bool) {
+				appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "collage parking feedback: %s", strings.ReplaceAll(report.message, "\n", " ・ "))
+				a.emit("collage:parking", report.message)
+				return report.notice
 			}
 		}
 		time.Sleep(min(10*time.Millisecond, remaining))
