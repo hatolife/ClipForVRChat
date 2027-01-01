@@ -79,12 +79,15 @@ test('初回の設定を閉じても、撮影タイミングと単発・定期�
   config.output = { saveLocal: true, uploadDiscord: true }
   config.discord = { webhookUrl: 'https://example.invalid/secret' }
   config.autoCapture.discord = { enabled: true, includeImages: true, webhookUrl: 'https://example.invalid/secret-two' }
+  config.autoCapture.similarity = reactive({ mode: 'all' })
   const screen = await enter()
   assert.match(screen.outputHint, /Discordに投稿（ふだんの投稿先）/)
   const timer = await automation()
   assert.equal(timer.timerProblem, '')
   assert.equal(timer.timingExpanded, false)
   assert.match(timer.timerHint, /Discordに投稿（自動撮影用）/)
+  assert.match(timer.timerHint, /似た写真は保存・投稿を省きます/)
+  assert.doesNotMatch(screen.outputHint, /似た写真/)
   assert.doesNotMatch(timer.timerHint + screen.outputHint, /secret/)
   assert.equal(timer.firstShot, '開始時にも撮影。')
   timer.timing.initialDelaySec = 15
@@ -93,6 +96,15 @@ test('初回の設定を閉じても、撮影タイミングと単発・定期�
   assert.equal(timer.firstShot, '初回は315秒後。')
   timer.draft.mode = '順次撮影'
   assert.match(timer.timerHint, /合成画像のみをDiscordに投稿（自動撮影用）/)
+  assert.match(timer.timerHint, /似た写真は保存・投稿を省きます/)
+  config.autoCapture.similarity.mode = 'discord'
+  assert.match(timer.timerHint, /似た写真は投稿だけ省きます/)
+  config.autoCapture.similarity.mode = 'off'
+  assert.doesNotMatch(timer.timerHint, /似た写真/)
+  timer.choose('camera')
+  config.autoCapture.similarity.mode = 'all'
+  assert.match(timer.timerHint, /似た写真は保存・投稿を省きます/)
+  timer.choose('draft')
   config.autoCapture.discord.webhookUrl = ''
   config.discord.webhookUrl = ''
   timer.draft.layout.onlyComposite = false

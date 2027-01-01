@@ -48,7 +48,7 @@ export function setValueAt(source, path, value) {
   current[last] = value
 }
 
-// actionLocked は利用者が変えられない処理かを返す。自動撮影の保存は元画像そのものなので常に行う。
+// 自動撮影の保存は常に有効。似た写真の扱いは「撮影処理」で指定する。
 export function actionLocked(source, action) {
   return source === 'autoCapture' && action === 'saveLocal'
 }

@@ -19,6 +19,9 @@ const sensitiveSettings = [
 ]
 
 const exactLabels = {
+  'autoCapture.similarity.mode': '似た写真の扱い',
+  'autoCapture.similarity.thresholdPercent': '写真を省く変化の割合',
+  'autoCapture.similarity.recyclePhotoOriginals': '見送ったPhoto原本をごみ箱に移す',
   'autoCapture.osc.vrcHost': 'OSCホスト',
   'autoCapture.osc.vrcInPort': 'OSC送信ポート',
   'autoCapture.osc.appOutPort': 'OSC受信ポート',
@@ -76,6 +79,10 @@ function confirmationValueLabel(value, path = '') {
   return String(value)
 }
 
+function recyclesPhotoOriginals(capture) {
+  return capture?.capture?.mode === 'photo' && capture.similarity?.mode === 'all' && capture.similarity.recyclePhotoOriginals === true
+}
+
 export function buildSensitiveSettingsConfirmationItems(before, after) {
   const items = []
   for (const definition of sensitiveSettings) {
@@ -88,6 +95,21 @@ export function buildSensitiveSettingsConfirmationItems(before, after) {
       detail: definition.detail || '',
       text: `${definition.purpose}のために${definition.label}を${confirmationValueLabel(beforeValue, definition.path)}から${confirmationValueLabel(afterValue, definition.path)}に変更した。`
     })
+  }
+  const previous = before?.autoCapture?.similarity
+  const ac = after?.autoCapture
+  const current = ac?.similarity
+  if (recyclesPhotoOriginals(ac) && (!recyclesPhotoOriginals(before?.autoCapture) || current.thresholdPercent > previous.thresholdPercent)) {
+    const condition = current.thresholdPercent === 0 ? '画素が完全に一致する' : `変化が${current.thresholdPercent}%未満の`
+    items.push({
+      key: 'autoCapture.similarity.recyclePhotoOriginals', tab: 'autoCapture', detail: '',
+      text: `定期撮影で${condition}写真の保存を見送った場合、VRChatが保存した原本をWindowsのごみ箱に移します。`
+    })
+  }
+  if (ac?.schedule?.enabled && ac.discord?.enabled && ac.discord?.includeImages &&
+      ['all', 'discord'].includes(previous?.mode) && (current?.mode === 'off' || current?.thresholdPercent < previous.thresholdPercent)) {
+    items.push({ key: 'autoCapture.similarity.mode', tab: 'autoCapture', detail: '',
+      text: '似た写真の扱いを変更したため、定期撮影でDiscordに投稿する写真が増える可能性があります。' })
   }
   return items
 }

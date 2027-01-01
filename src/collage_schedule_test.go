@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -191,7 +193,7 @@ func TestCollageScheduleStopDoesNotReportFailedPhoto(t *testing.T) {
 	a := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Config: cfg, Message: "停止済み"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	a.runAutoCaptureBatch(ctx, cfg)
+	a.runAutoCaptureBatch(ctx, cfg, nil)
 	if a.state.Message != "停止済み" || len(a.state.Results) != 0 || a.autoCapturePending != 0 {
 		t.Fatal("cancelled timer ran a capture")
 	}
@@ -271,50 +273,62 @@ func TestScheduledSpoutNoFallback(t *testing.T) {
 	}
 	for mode, reason := range map[string]string{appcore.ScheduledSpoutSenders: "入力", "invalid": "撮影方式"} {
 		cfg.ScheduledSpout.Mode = mode
-		a.runAutoCaptureBatch(t.Context(), cfg)
+		a.runAutoCaptureBatch(t.Context(), cfg, nil)
 		if got := a.GetAutoCaptureStatus().LastError; !strings.Contains(got, reason) || len(a.state.Results) != 0 || a.autoCapturePending != 0 || a.cameraReleased != nil {
 			t.Fatalf("unexpected fallback or leaked camera for %s: %q", mode, got)
 		}
 	}
 }
 
-func TestScheduledSpoutNamedInputs(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("uses a shell helper")
+// Use the test binary as an isolated Spout input on Windows as well as Linux.
+// Only the child process started by the named-input test takes this path.
+func TestMain(m *testing.M) {
+	if os.Getenv("CLIP_TEST_SPOUT_INPUT") == "1" && len(os.Args) == 2 && os.Args[1] == "--collage-in" {
+		in := bufio.NewReader(os.Stdin)
+		name, err := in.ReadString('\n')
+		if err != nil {
+			os.Exit(1)
+		}
+		pixel := map[string][4]byte{"Left\n": {255, 0, 0, 255}, "Right\n": {0, 255, 0, 255}}
+		rgba, ok := pixel[name]
+		if frame, err := in.ReadByte(); err != nil || frame != 'F' || !ok {
+			os.Exit(2)
+		}
+		if binary.Write(os.Stdout, binary.LittleEndian, [4]uint32{1, 1, 1, 0}) != nil {
+			os.Exit(3)
+		}
+		if _, err := os.Stdout.Write(rgba[:]); err != nil {
+			os.Exit(4)
+		}
+		_, _ = io.Copy(io.Discard, in)
+		os.Exit(0)
 	}
+	os.Exit(m.Run())
+}
+
+func TestScheduledSpoutNamedInputs(t *testing.T) {
+	t.Setenv("CLIP_TEST_SPOUT_INPUT", "1")
 	a := newWorkspaceTestApp(t)
 	cfg := a.currentConfig()
 	cfg.AutoCapture.Output.ImageFormat = "png"
 	cfg.AutoCapture.Discord.Enabled = false
 	cfg.AutoCapture.Presence.WatchOutputLog = false
-	cfg.AutoCapture.Stream.SpoutHelperPath = filepath.Join(t.TempDir(), "spout")
-	const helper = `#!/bin/bash
-[ "$1" = "--collage-in" ] || exit 1
-read -r sender
-read -r -N1 request
-[ "$request" = "F" ] || exit 2
-printf '\001\000\000\000\001\000\000\000\001\000\000\000\000\000\000\000'
-case "$sender" in
- Left) printf '\377\000\000\377' ;;
- Right) printf '\000\377\000\377' ;;
- *) exit 3 ;;
-esac
-cat >/dev/null
-`
-	if err := os.WriteFile(cfg.AutoCapture.Stream.SpoutHelperPath, []byte(helper), 0700); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.AutoCapture.Stream.SpoutHelperPath = executable
 	cfg.ScheduledCollage = &collage.Layout{Width: 128, Height: 64,
 		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Missing", Zoom: 1}},
 		Cuts:   []collage.Cut{{Position: .5, Color: "#ffffff"}}}
 	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
-	a.runAutoCaptureBatch(t.Context(), cfg)
+	a.runAutoCaptureBatch(t.Context(), cfg, nil)
 	if len(a.state.Results) != 0 || !strings.Contains(a.GetAutoCaptureStatus().LastError, "Missing") {
 		t.Fatal("incomplete composite was saved or failure not reported")
 	}
 	cfg.ScheduledCollage.Panels[1].Sender = "Right"
 	for i := 1; i <= 2; i++ {
-		a.runAutoCaptureBatch(t.Context(), cfg)
+		a.runAutoCaptureBatch(t.Context(), cfg, nil)
 		if got := a.GetAutoCaptureStatus(); got.LastError != "" || len(a.state.Results) != i || len(a.state.History) != i {
 			t.Fatalf("scheduled batch %d: %+v results=%d history=%d", i, got, len(a.state.Results), len(a.state.History))
 		}
@@ -334,6 +348,81 @@ cat >/dev/null
 	}
 	if len(a.collageInputs.frames) != 0 || a.collageParked.Load() {
 		t.Fatal("named inputs changed editor or Dolly state")
+	}
+	cfg.AutoCapture.Schedule.Enabled = true
+	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
+	tick(t.Context())
+	tick(t.Context())
+	if got := a.GetAutoCaptureStatus(); got.LastError != "" || got.LastNotice == "" || len(a.state.Results) != 3 || len(a.state.History) != 3 {
+		t.Fatalf("duplicate changed history: %+v results=%d history=%d", got, len(a.state.Results), len(a.state.History))
+	}
+}
+
+func TestSimilarCaptureNoticeAndVisibility(t *testing.T) {
+	results := []appcore.Result{
+		{SkippedSave: true, SkippedPost: true, PhotoRecycled: true},
+		{SkippedSave: true, PhotoRetained: true},
+		{OutputPath: "saved.png", SkippedPost: true},
+		{Error: "failed"},
+	}
+	got := similarCaptureNotice(results)
+	for _, part := range []string{"保存2件", "投稿2件", "原本1枚をごみ箱", "原本1枚を残し"} {
+		if !strings.Contains(got, part) {
+			t.Fatal(got)
+		}
+	}
+	if visible := autoCaptureVisibleResults(results); len(visible) != 2 || visible[0].OutputPath == "" || visible[1].Error == "" {
+		t.Fatal("missing local result or error, or skipped result became visible")
+	}
+	if len(autoCaptureVisibleResults(results[:2])) != 0 || similarCaptureNotice(results[3:]) != "" {
+		t.Fatal("empty batch produced a result or stale notice")
+	}
+}
+
+func TestScheduledPhotoKeepsOriginalWhenRecyclingDisabled(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	cfg := a.currentConfig()
+	sink, port := listenAppOSCPackets(t)
+	defer sink.Close()
+	ac := &cfg.AutoCapture
+	ac.OSC.Host, ac.OSC.SendPort = "127.0.0.1", port
+	ac.PlayerLocal.BasisSource = "manual"
+	ac.Presence.WatchOutputLog = false
+	ac.Presence.OutputLogDirectory = t.TempDir()
+	ac.Schedule.Enabled = true
+	ac.Capture.Mode = "photo"
+	ac.Capture.ButtonReleaseDelayMS = 1
+	ac.Restore.Enabled = false
+	ac.Output.WriteEXIF = false
+	ac.Views = []appcore.CameraViewConfig{{ID: "a", Name: "a", Enabled: true, CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1}}
+	ac.Similarity.RecyclePhotoOriginals = false
+	cfg.AutoPhoto.Enabled = true
+	a.state.Config = cfg
+	var photos []string
+	t.Cleanup(appcore.SetOSCTraceHandler(func(e appcore.OSCTraceEvent) {
+		if e.Direction == "send" && e.Status == "ok" && e.Address == "/usercamera/Capture" && e.TypeTags == ",T" {
+			p := filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRChat_"+time.Now().Format("2006-01-02_15-04-05.000")+"_128x64.png")
+			writeTestPNG(t, p, 128, 64)
+			photos = append(photos, p)
+		}
+	}))
+	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
+	tick(t.Context())
+	tick(t.Context())
+	status := a.GetAutoCaptureStatus()
+	if len(photos) != 2 || status.LastError != "" || !strings.Contains(status.LastNotice, "原本1枚を残しました") ||
+		len(a.state.Results) != 1 || len(a.state.History) != 1 {
+		t.Fatalf("photos=%d results=%d history=%d status=%+v", len(photos), len(a.state.Results), len(a.state.History), status)
+	}
+	for _, p := range photos {
+		if _, err := os.Stat(p); err != nil || !a.photoSuppression.ShouldSkip(p) {
+			t.Fatalf("missing original or unguarded duplicate post: %v", err)
+		}
+	}
+	// Starting a new timer must capture a fresh first image.
+	a.autoCaptureScheduler(t.Context(), cfg).Capture(t.Context())
+	if len(a.state.History) != 2 || a.GetAutoCaptureStatus().LastNotice != "" {
+		t.Fatal("restart retained comparison or notice")
 	}
 }
 

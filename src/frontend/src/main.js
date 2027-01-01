@@ -2073,11 +2073,46 @@ const vueApp = createApp({
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.capture.mode')">
               <div><strong>撮影方式</strong><p>Stream方式ではVRChatのStream Cameraで動画を撮り、画像として保存します。<br />Photo方式はVRChatの標準カメラを使います。撮影時にシャッター音が鳴ります。</p></div>
               <label>
-                <select v-model="autoCaptureSettings.capture.mode">
+                <select aria-label="撮影方式" v-model="autoCaptureSettings.capture.mode">
                   <option value="stream">Stream</option>
                   <option value="photo">Photo</option>
                 </select>
               </label>
+            </div>
+            <div class="setting-row" :class="settingRowChangedClass('autoCapture.similarity.mode')">
+              <div>
+                <strong>似た写真の扱い</strong>
+                <p>カメラとマルチカメラの定期撮影に適用します。初回と手動撮影は省きません。</p>
+                <p v-if="autoCaptureSettings.similarity.mode === 'all' && autoCaptureSettings.capture.mode === 'stream'">Stream方式では、見送った画像は保存先に残りません。</p>
+                <p v-if="autoCaptureSettings.similarity.mode === 'discord' && !autoCaptureSettings.discord.enabled" class="setting-note warning">自動撮影のDiscord投稿は現在オフです。</p>
+              </div>
+              <label>
+                <select aria-label="似た写真の扱い" v-model="autoCaptureSettings.similarity.mode">
+                  <option value="off">オフ</option>
+                  <option value="discord">Discord投稿だけ省く</option>
+                  <option value="all">保存とDiscord投稿を省く</option>
+                </select>
+              </label>
+            </div>
+            <div v-if="autoCaptureSettings.similarity.mode !== 'off'" class="setting-row" :class="settingRowChangedClass('autoCapture.similarity.thresholdPercent')">
+              <div>
+                <strong>画像の変化がどの程度なら省くか</strong>
+                <p>前回保存・投稿した写真と比べて、変化した範囲が指定値未満なら省きます。合成画像はすべての枠で判定します。</p>
+                <p>0%で画素が完全に一致したときだけ省きます。値を上げるほど多くの写真を省きます。</p>
+              </div>
+              <label class="similarity-range">
+                <input type="range" min="0" max="10" step="0.1" aria-label="写真を省く変化の割合" :aria-valuetext="autoCaptureSettings.similarity.thresholdPercent + '%'" v-model.number="autoCaptureSettings.similarity.thresholdPercent" />
+                <output>{{ autoCaptureSettings.similarity.thresholdPercent }}%</output>
+              </label>
+            </div>
+            <div v-if="autoCaptureSettings.similarity.mode === 'all' && autoCaptureSettings.capture.mode === 'photo'" class="setting-row" :class="settingRowChangedClass('autoCapture.similarity.recyclePhotoOriginals')">
+              <div>
+                <strong>見送ったPhoto原本をごみ箱に移す</strong>
+                <p>初期設定はオンです。VRChatが保存した今回の原本を特定できた場合だけ、合成などの処理後にWindowsのごみ箱に移します。</p>
+                <p v-if="autoCaptureSettings.similarity.recyclePhotoOriginals" class="setting-note warning">手動撮影を同時に行うと、原本を取り違えるおそれがあります。併用する場合はオフにしてください。</p>
+                <p v-else>現在はVRChatが保存した原本を残します。</p>
+              </div>
+              <label class="switch"><input type="checkbox" aria-label="見送ったPhoto原本をごみ箱に移す" v-model="autoCaptureSettings.similarity.recyclePhotoOriginals" /><span></span></label>
             </div>
             <div class="setting-row" :class="settingRowChangedClass('autoCapture.stream', 'autoCapture.output', 'autoCapture.capture.concurrentMode', 'autoCapture.capture.requestedCameraCount')">
               <div>
@@ -2250,7 +2285,7 @@ const vueApp = createApp({
       <div v-if="pendingSensitiveSettingsConfirmation" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="confirm-dialog">
           <h2>重要な設定変更を確認してください</h2>
-          <p>Webhook、自動投稿、監視フォルダ、自動定期撮影の変更が含まれています。保存前に内容を確認してください。</p>
+          <p>保存すると次の変更が反映されます。</p>
           <ul class="confirmation-list">
             <li v-for="item in sensitiveSettingsConfirmationItems" :key="item.key">
               <span>{{ item.text }}</span>

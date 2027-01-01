@@ -25,7 +25,7 @@ type ImageActionsConfig struct {
 	DetectQR      bool `json:"detectQr"`
 }
 
-// AutoCaptureActionsConfig は自動撮影に追加できる処理を表す。保存は常に行い、投稿はAutoCapture.Discordが持つ。
+// AutoCaptureActionsConfig は自動撮影に追加できる処理を表す。投稿は AutoCapture.Discord、見送りは AutoCapture.Similarity で設定する。
 type AutoCaptureActionsConfig struct {
 	Resize   bool `json:"resize"`
 	CopyURL  bool `json:"copyUrl"`

@@ -117,6 +117,10 @@ type PresenceUser struct {
 
 type AutoCaptureRunner struct {
 	Config                  Config
+	Comparison              *CaptureComparison
+	AllowPhotoRecycle       func() bool
+	photoRecycle            *photoRecycleBatch
+	stagingDir              string
 	Handler                 func(AutoCaptureEvent)
 	OnCameraReleased        func()
 	OnSpoutFrame            func()
@@ -290,6 +294,7 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 	} else {
 		confidence = "unknown"
 	}
+	r.Comparison.ObserveWorld(world)
 	sidecarUsers := autoCaptureSidecarUsers(ac, users)
 	var photoDir string
 	before := make(map[string]time.Time)
@@ -404,7 +409,9 @@ func (r AutoCaptureRunner) RunOnce(ctx context.Context) (results []Result, err e
 		}
 		results = append(results, result)
 		diagAutoCapture(logPath, "shot result: batch_id=%q shot_id=%q source_path=%q error=%q", batchID, shotID, result.SourcePath, result.Error)
-		r.emit(AutoCaptureEvent{BatchID: batchID, ShotID: shotID, Path: result.SourcePath, Error: result.Error, Message: result.Name})
+		if !result.SkippedSave {
+			r.emit(AutoCaptureEvent{BatchID: batchID, ShotID: shotID, Path: result.SourcePath, Error: result.Error, Message: result.Name})
+		}
 		if result.SourcePath != "" {
 			before[result.SourcePath] = time.Now()
 		}
@@ -994,12 +1001,17 @@ func (r *AutoCaptureRunner) capturePhotoShot(ctx context.Context, client oscClie
 	if !r.waitCaptureDelay(ctx, view, name) {
 		return Result{Name: name, Error: "自動撮影が中断されました。"}
 	}
-	captureNotBefore := time.Now().Add(-1 * time.Second)
+	r.photoRecycle.beforeShutter()
+	triggered := time.Now()
+	captureNotBefore := triggered.Add(-1 * time.Second)
 	if err := sendCameraButton(ctx, client, "/usercamera/Capture", cfg.Capture.ButtonReleaseDelayMS, logPath, view.ID); err != nil {
 		return Result{Name: name, Error: err.Error()}
 	}
 	photoPath := waitForNewPhoto(ctx, photoDir, before, 30*time.Second, captureNotBefore, logPath)
 	if photoPath == "" {
+		if r.photoRecycle != nil {
+			r.photoRecycle.ambiguous = true
+		}
 		photoPath = waitForNewPhoto(ctx, cfg.Output.Directory, before, 3*time.Second, captureNotBefore, logPath)
 	}
 	if photoPath == "" {
@@ -1007,6 +1019,7 @@ func (r *AutoCaptureRunner) capturePhotoShot(ctx context.Context, client oscClie
 		return Result{Name: name, Error: "撮影後のVRChat写真ファイルを検出できませんでした。Photo方式ではUser Cameraが表示され、VRChatの写真保存先が正しい必要があります。Stream方式を使う場合はffmpeg入力設定を確認してください。"}
 	}
 	r.reserveSourcePath(photoPath)
+	r.photoRecycle.afterShutter(photoPath, triggered)
 	return r.finalizeAutoCaptureImage(photoPath, batchID, shotID, view, sidecarUsers, discordUsers, confidence, world, SpoutCaptureResult{})
 }
 
@@ -1159,7 +1172,7 @@ func (r *AutoCaptureRunner) captureStreamShot(ctx context.Context, client oscCli
 	if err := r.recoverEmptySpoutSenderList(ctx, client, view.ID); err != nil {
 		return Result{Name: name, Error: err.Error()}
 	}
-	outputPath, err := autoCaptureOutputPath(cfg, batchID, shotID, index, view)
+	outputPath, err := r.streamOutputPath(batchID, shotID, index, view)
 	if err != nil {
 		diagAutoCapture(logPath, "stream output path error: view_id=%q err=%v", view.ID, err)
 		return Result{Name: name, Error: err.Error()}
@@ -1328,6 +1341,43 @@ func (r AutoCaptureRunner) waitCaptureDelay(ctx context.Context, view CameraView
 }
 
 func (r AutoCaptureRunner) finalizeAutoCaptureImage(photoPath string, batchID string, shotID string, view CameraViewConfig, sidecarUsers []PresenceUser, discordUsers []PresenceUser, confidence string, world AutoCaptureVRChatMetadata, streamInfo SpoutCaptureResult) Result {
+	var decision captureDecision
+	if r.Comparison != nil {
+		r.Comparison.observeSender(streamInfo.SenderName)
+	}
+	if r.Comparison != nil && (r.Config.AutoCapture.Similarity.Mode == SimilarityAll || r.Config.AutoCapture.Discord.Enabled) {
+		img, _, err := DecodeImageFile(photoPath)
+		if err == nil {
+			caption := autoCaptureDiscordContent(r.Config.AutoCapture, view, discordUsers)
+			decision = r.Comparison.compare(r.Config, "view:"+view.ID, img, nil, caption)
+			if decision.skipSave {
+				skipped := decision.skipped(photoPath, view.Name)
+				skipped.ViewID = view.ID
+				// Photo has already been written by VRChat. Only a successful
+				// recycle operation after the batch can clear this flag.
+				skipped.PhotoRetained = r.Config.AutoCapture.Capture.Mode == "photo"
+				return skipped
+			}
+			if decision.skipPost {
+				r.Config.AutoCapture.Discord.Enabled = false
+			}
+		} else {
+			diagAutoCapture(r.Config.DiagnosticLogPath, "similarity unavailable: view_id=%q", view.ID)
+			delete(r.Comparison.last, "view:"+view.ID)
+		}
+	}
+	if r.stagingDir != "" {
+		path, err := r.installStagedShot(photoPath)
+		if err != nil {
+			return Result{Name: view.Name, Error: err.Error()}
+		}
+		photoPath = path
+	}
+	result := r.saveAutoCaptureImage(photoPath, batchID, shotID, view, sidecarUsers, discordUsers, confidence, world, streamInfo)
+	return decision.finish(result)
+}
+
+func (r AutoCaptureRunner) saveAutoCaptureImage(photoPath string, batchID string, shotID string, view CameraViewConfig, sidecarUsers []PresenceUser, discordUsers []PresenceUser, confidence string, world AutoCaptureVRChatMetadata, streamInfo SpoutCaptureResult) Result {
 	cfg := r.Config.AutoCapture
 	logPath := r.Config.DiagnosticLogPath
 	resolvedPose, err := ResolveCameraViewPose(cfg, view)
@@ -1510,6 +1560,14 @@ func WriteAutoCaptureSidecar(imagePath string, sidecar AutoCaptureSidecar) error
 		return err
 	}
 	return WritePrivateFile(imagePath+".json", append(data, '\n'))
+}
+
+func (r AutoCaptureRunner) streamOutputPath(batchID, shotID string, index int, view CameraViewConfig) (string, error) {
+	cfg := r.Config.AutoCapture
+	if r.stagingDir != "" {
+		cfg.Output.Directory = r.stagingDir
+	}
+	return autoCaptureOutputPath(cfg, batchID, shotID, index, view)
 }
 
 func autoCaptureOutputPath(cfg AutoCaptureConfig, batchID string, shotID string, index int, view CameraViewConfig) (string, error) {

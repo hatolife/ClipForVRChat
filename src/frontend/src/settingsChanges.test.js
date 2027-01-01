@@ -18,3 +18,42 @@ test('Webhookの変更は伏せた値で確認する', () => {
   assert.match(items[0].text, /未設定から123\/abcd\.\.\.mnopに変更/)
   assert.ok(!items[0].text.includes(token))
 })
+
+test('Photo原本の移動を許可するか、対象を広げるときだけ条件も表示する', () => {
+  const config = (recyclePhotoOriginals, thresholdPercent) => ({
+    autoCapture: { capture: { mode: 'photo' }, similarity: { mode: 'all', thresholdPercent, recyclePhotoOriginals } }
+  })
+  const off = config(false, 2), exact = config(true, 0), similar = config(true, 2)
+  assert.deepEqual(buildSensitiveSettingsConfirmationItems({}, off), [])
+  const [enabled] = buildSensitiveSettingsConfirmationItems(off, exact)
+  assert.equal(enabled.tab, 'autoCapture')
+  assert.match(enabled.text, /完全に一致.*ごみ箱/)
+  assert.match(buildSensitiveSettingsConfirmationItems(exact, similar)[0].text, /2%未満.*ごみ箱/)
+  assert.deepEqual(buildSensitiveSettingsConfirmationItems(similar, off), [])
+  assert.deepEqual(buildSensitiveSettingsConfirmationItems(similar, exact), [])
+  assert.match(settingLabelForPath(enabled.key), /原本/)
+})
+
+test('原本移動の設定がオンでも、Photo方式で保存を省く設定に切り替えたときにだけ移動を確認する', () => {
+  const config = (capture, mode, thresholdPercent = 2) => ({
+    autoCapture: { capture: { mode: capture }, similarity: { mode, thresholdPercent, recyclePhotoOriginals: true } }
+  })
+  const photo = config('photo', 'all')
+  for (const [capture, mode] of [['stream', 'all'], ['photo', 'discord'], ['photo', 'off']]) {
+    const inactive = config(capture, mode)
+    assert.deepEqual(buildSensitiveSettingsConfirmationItems(photo, inactive), [])
+    assert.deepEqual(buildSensitiveSettingsConfirmationItems(inactive, config(capture, mode, 3)), [])
+    assert.match(buildSensitiveSettingsConfirmationItems(inactive, photo)[0].text, /2%未満.*ごみ箱/)
+  }
+})
+
+test('定期撮影の画像投稿が増える場合に知らせる', () => {
+  const config = (mode, thresholdPercent) => ({
+    autoCapture: { schedule: { enabled: true }, discord: { enabled: true, includeImages: true }, similarity: { mode, thresholdPercent } }
+  })
+  const before = config('all', 2)
+  for (const after of [config('off', 2), config('discord', 0)]) {
+    assert.match(buildSensitiveSettingsConfirmationItems(before, after)[0].text, /投稿する写真が増える/)
+  }
+  assert.deepEqual(buildSensitiveSettingsConfirmationItems(before, config('discord', 2)), [])
+})

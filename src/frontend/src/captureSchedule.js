@@ -69,13 +69,15 @@ export const CaptureSchedule = {
       return wait ? '初回は' + wait + '秒後。' : '開始時にも撮影。'
     },
     timerHint() {
-      const { discord } = this.config.autoCapture
+      const { discord, similarity } = this.config.autoCapture
       const editor = this.editor
       const subject = editor?.sequential ? (editor.layout.onlyComposite ? '合成画像のみを' : '両方を') : ''
       const post = discord.enabled && discord.includeImages ? '・' + discordPost(this.config, true, subject) : ''
-      if (!editor) return '構図ごとに保存' + post + '。'
-      if (editor.sequential) return '各構図と合成画像を保存' + post + '。'
-      const output = '合成画像を保存' + post + '。'
+      const hint = similarity?.mode === 'all' ? '似た写真は保存・投稿を省きます。'
+        : similarity?.mode === 'discord' && post ? '似た写真は投稿だけ省きます。' : ''
+      if (!editor) return '構図ごとに保存' + post + '。' + hint
+      if (editor.sequential) return '各構図と合成画像を保存' + post + '。' + hint
+      const output = '合成画像を保存' + post + '。' + hint
       if (!editor.temporary) return output + '指定した送信元の映像を使います。'
       return output + (editor.backupEnabled ? '毎回Dolly経路をバックアップし、撮影後に退避します。' : '毎回Dolly経路を上書きし、撮影後に退避します。')
     }
@@ -157,7 +159,8 @@ export const CaptureSchedule = {
         <span v-if="editor?.temporary" class="schedule-plus">VRC+ 必須</span>
         {{ error || timerProblem || firstShot + timerHint }}
       </p>
-      <p v-if="running && app.captureStatus?.lastError" class="schedule-hint failed">前回の撮影 ・ {{ app.captureStatus.lastError }}</p>
+      <p v-if="running && app.captureStatus?.lastNotice" role="status" class="schedule-hint">{{ app.captureStatus.lastNotice }}</p>
+      <p v-if="running && app.captureStatus?.lastError" role="status" class="schedule-hint failed">前回の撮影 ・ {{ app.captureStatus.lastError }}</p>
     </section>
   `
 }

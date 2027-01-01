@@ -12,7 +12,7 @@ import (
 )
 
 // runScheduledSpout はタイマーが取得済みのカメラを使う。手動撮影のプレビューや出力設定には触れない。
-func (a *App) runScheduledSpout(ctx context.Context, cfg appcore.Config, release func()) ([]appcore.Result, error) {
+func (a *App) runScheduledSpout(ctx context.Context, cfg appcore.Config, release func(), comparison *appcore.CaptureComparison) ([]appcore.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -41,7 +41,11 @@ func (a *App) runScheduledSpout(ctx context.Context, cfg appcore.Config, release
 		return nil, err
 	}
 	a.noteSpoutFrame()
-	return []appcore.Result{appcore.ProcessScheduledCollage(cfg, img)}, nil
+	comparison = comparison.ForBatch(cfg)
+	if comparison != nil && cfg.AutoCapture.Presence.WatchOutputLog {
+		comparison.ObserveWorld(appcore.SnapshotVRChatWorld(cfg.AutoCapture.Presence.OutputLogDirectory))
+	}
+	return []appcore.Result{comparison.ProcessCollage(cfg, img)}, nil
 }
 
 // 指定された送信元だけを読み、見つからなくても別のカメラに切り替えない。

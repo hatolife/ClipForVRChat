@@ -1,6 +1,10 @@
 package appcore
 
 type Result struct {
+	SkippedSave      bool     `json:"-"`
+	SkippedPost      bool     `json:"-"`
+	PhotoRecycled    bool     `json:"-"`
+	PhotoRetained    bool     `json:"-"`
 	SourcePath       string   `json:"sourcePath"`
 	Name             string   `json:"name"`
 	OutputPath       string   `json:"outputPath"`
