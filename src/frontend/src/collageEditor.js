@@ -1040,7 +1040,7 @@ export const MultiCameraScreen = {
               <p v-if="!temporary">「撮影準備」でDollyを自動停止し、構図ごとに経路を作って再生します。事前の停止は不要です。</p>
               <label>プレイヤー基準の構図<select v-model="nativeLocal" :disabled="monitoring">
                 <option :value="false">通常撮影と同じ基準（推奨）</option>
-                <option :value="true">Dollyローカル（従来）</option>
+                <option :value="true">Dollyのローカル座標</option>
               </select></label>
               <small>{{nativeLocal ? 'VRChat側の原点を使います。Y=0が足元になる場合があります。' : temporary ? '撮影時の頭または手動基準の高さがY=0です。' : '頭または手動基準の高さがY=0です。追従はAvatarBeaconの位置と左右の向きに合わせて経路を再生し直すため、一時的に映像が途切れます。'}} 自分を注視・スムージングはオフにします。</small>
               <template v-if="!temporary">
@@ -1119,7 +1119,7 @@ export const MultiCameraScreen = {
           </label>
           <label v-for="k in ['x','y']" :key="k" class="cl-slider"><span>{{k==='x'?'配置 X':'配置 Y'}}</span><input type="range" min="0" max="100" step=".1" :value="placement[k]*100" @input="setPlacement(k,$event)"><span>{{Math.round(placement[k]*1000)/10}}%</span></label>
           <button class="quiet" @click="resetCenter">この枠の配置を初期化</button>
-          <details class="cl-options"><summary>切り抜き位置（従来）</summary>
+          <details class="cl-options"><summary>切り抜き位置</summary>
             <label v-for="k in ['x','y']">{{k==='x'?'左右':'上下'}}<input type="range" min="-1" max="1" step=".01" v-model.number="panel[k]">{{panel[k]}}</label>
           </details>
         </details>
