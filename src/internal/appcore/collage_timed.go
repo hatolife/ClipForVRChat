@@ -106,7 +106,7 @@ func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zo
 	var err error
 	wait := 200 * time.Millisecond
 	if fast {
-		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, fastDollyStop, fastDollyImport, nil)
+		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, dollyReload{fast: true})
 		wait = fastDollySettle
 	} else {
 		err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)

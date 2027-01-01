@@ -246,15 +246,38 @@ func (s *DollyShot) clearMarkers(ctx context.Context, plan *collage.Plan, images
 	return end, ctx.Err()
 }
 
+// On a throttled client, the fast stop interval may be shorter than one
+// game frame. Only shorten a marker retake when the camera has actually
+// left its last observed position and both stop replies are current.
+func (f CameraFeedback) beforeMarkerStop() cameraMove {
+	if f.Pose == nil || f.DollyStopConfirmedSince == nil {
+		return cameraMove{}
+	}
+	pose, at, _ := f.Pose()
+	if age := time.Since(at); age < 0 || age > 2*time.Second {
+		return cameraMove{}
+	}
+	return f.beginMove(pose)
+}
+
+func (f CameraFeedback) markerStopped(before cameraMove) bool {
+	if before.sent.IsZero() || f.DollyStopConfirmedSince == nil || !f.DollyStopConfirmedSince(before.sent) {
+		return false
+	}
+	got, fresh := f.positionAfter(before)
+	if !fresh {
+		return false
+	}
+	delta := cameraDistance(got, before.pose.Position)
+	return isFiniteFloat64(delta) && delta > .05
+}
+
 func (s *DollyShot) finishViews(ctx context.Context, cfg Config, l collage.Layout, fast bool, active passInput) func(*collage.Plan, []image.Image, int64) (int64, error) {
 	return func(plan *collage.Plan, images []image.Image, end int64) (int64, error) {
 		// Give the extra reads a bounded budget independent of parking.
 		retry, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
-		// On a throttled VRChat client the 60 ms fast switch can fall
-		// within one frame. Allow the same stop interval as parking
-		// before replacing the current multi-camera paths.
-		read := s.sampleAfterStop(retry, cfg, l, fast, active, 200*time.Millisecond)
+		read := s.sampleAfterStop(retry, cfg, l, dollyReload{fast: fast, marker: &s.Camera}, active)
 		end, err := s.clearMarkers(ctx, plan, images, end, read, cfg.DiagnosticLogPath)
 		if err == nil {
 			s.trimDollyStripes(plan, images, cfg.DiagnosticLogPath)

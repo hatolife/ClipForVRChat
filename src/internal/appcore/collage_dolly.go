@@ -239,20 +239,23 @@ func startCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Dol
 // Reload only our current generated path. The first preparation has already
 // backed up the original route and configured the stream camera.
 func ReloadCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string) error {
-	return reloadDolly(ctx, cfg, path, 200*time.Millisecond, 800*time.Millisecond, nil)
+	return reloadDolly(ctx, cfg, path, dollyReload{})
 }
 
 // ReloadAfterMove starts a new evidence window only when the world-space
 // targets have changed. Stop/import may themselves trigger pose replies.
 func (s *DollyShot) ReloadAfterMove(ctx context.Context, cfg AutoCaptureOSCConfig, quick bool) error {
 	s.rebased = true
-	if quick {
-		return reloadDolly(ctx, cfg, s.FirstPath, fastDollyStop, fastDollyImport, s.markPlay)
-	}
-	return reloadDolly(ctx, cfg, s.FirstPath, 200*time.Millisecond, 800*time.Millisecond, s.markPlay)
+	return reloadDolly(ctx, cfg, s.FirstPath, dollyReload{fast: quick, beforePlay: s.markPlay})
 }
 
-func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, stopWait, importWait time.Duration, beforePlay func()) error {
+type dollyReload struct {
+	fast       bool
+	beforePlay func()
+	marker     *CameraFeedback
+}
+
+func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, opts dollyReload) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -261,11 +264,25 @@ func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, sto
 		return err
 	}
 	defer c.close()
+	const normalStop = 200 * time.Millisecond
+	stopWait, importWait := normalStop, 800*time.Millisecond
+	if opts.fast {
+		stopWait, importWait = fastDollyStop, fastDollyImport
+	}
+	var previous cameraMove
+	if opts.fast && opts.marker != nil {
+		previous = opts.marker.beforeMarkerStop()
+	}
 	if err = c.sendBool("/dolly/Play", false); err != nil {
 		return err
 	}
 	if !sleepContext(ctx, stopWait) {
 		return ctx.Err()
+	}
+	if opts.fast && opts.marker != nil && !opts.marker.markerStopped(previous) {
+		if !sleepContext(ctx, normalStop-stopWait) {
+			return ctx.Err()
+		}
 	}
 	if err = c.sendString("/dolly/Import", path); err != nil {
 		return err
@@ -273,8 +290,8 @@ func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, sto
 	if !sleepContext(ctx, importWait) {
 		return ctx.Err()
 	}
-	if beforePlay != nil {
-		beforePlay()
+	if opts.beforePlay != nil {
+		opts.beforePlay()
 	}
 	return c.sendBool("/dolly/Play", true)
 }

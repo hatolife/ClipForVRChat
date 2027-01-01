@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/collage"
 )
@@ -350,5 +351,53 @@ func TestDollyMarkerOccludedFrontCamera(t *testing.T) {
 	}
 	if job.clean(plan, images, markerSamples(clean, clean, 200)) != clean {
 		t.Fatal("missed clear shot")
+	}
+}
+
+func TestFastMarkerStopRequiresPhysicalMotionAndBothReplies(t *testing.T) {
+	var echo, confirmed bool
+	seq := uint64(10)
+	now := time.Now()
+	var pose CameraPoseConfig
+	f := CameraFeedback{
+		Sequence:                func() uint64 { return seq },
+		Pose:                    func() (CameraPoseConfig, time.Time, uint64) { return pose, now, seq },
+		DollyStoppedSince:       func(time.Time) bool { return echo },
+		DollyStopConfirmedSince: func(start time.Time) bool { return confirmed && !now.Before(start) },
+	}
+	before := f.beforeMarkerStop()
+	if before.sent.IsZero() {
+		t.Fatal("initial position missing")
+	}
+	echo = true
+	pose.Position.Y = 1
+	now = time.Now()
+	if f.markerStopped(before) {
+		t.Fatal("one stop echo")
+	}
+	confirmed = true
+	if f.markerStopped(before) {
+		t.Fatal("reused pose sequence")
+	}
+	seq++
+	now = before.sent.Add(-time.Millisecond)
+	if f.markerStopped(before) {
+		t.Fatal("reply before this stop")
+	}
+	now = time.Now()
+	pose.Position.Y = .04
+	if f.markerStopped(before) {
+		t.Fatal("jitter")
+	}
+	pose.Position.Y = 1
+	if !f.markerStopped(before) {
+		t.Fatal("missing verified early stop")
+	}
+	now = now.Add(-3 * time.Second)
+	if !f.beforeMarkerStop().sent.IsZero() {
+		t.Fatal("old position accepted")
+	}
+	if (CameraFeedback{}).markerStopped(before) {
+		t.Fatal("missing feedback")
 	}
 }

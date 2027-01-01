@@ -134,10 +134,10 @@ func (shot *DollyShot) checkPanels(ctx context.Context, cfg Config, l collage.La
 }
 
 func (shot *DollyShot) samplePanels(ctx context.Context, cfg Config, l collage.Layout, fast bool, active passInput) sampleDolly {
-	return shot.sampleAfterStop(ctx, cfg, l, fast, active, fastDollyStop)
+	return shot.sampleAfterStop(ctx, cfg, l, dollyReload{fast: fast}, active)
 }
 
-func (shot *DollyShot) sampleAfterStop(ctx context.Context, cfg Config, l collage.Layout, fast bool, active passInput, stopWait time.Duration) sampleDolly {
+func (shot *DollyShot) sampleAfterStop(ctx context.Context, cfg Config, l collage.Layout, reload dollyReload, active passInput) sampleDolly {
 	return func(path string, indices []int, after int64) (dollySamples, error) {
 		var result dollySamples
 		if err := ctx.Err(); err != nil {
@@ -163,12 +163,10 @@ func (shot *DollyShot) sampleAfterStop(ctx context.Context, cfg Config, l collag
 		wait := 80 * time.Millisecond
 		if path != "" {
 			shot.Switched = true
-			if fast {
-				err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, stopWait, fastDollyImport, nil)
+			err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, reload)
+			wait = 250 * time.Millisecond
+			if reload.fast {
 				wait = fastDollySettle
-			} else {
-				err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)
-				wait = 250 * time.Millisecond
 			}
 			if err != nil {
 				return result, err
@@ -178,7 +176,7 @@ func (shot *DollyShot) sampleAfterStop(ctx context.Context, cfg Config, l collag
 			return result, ctx.Err()
 		}
 		if active != nil {
-			reconnect := shot.samplePanels(ctx, cfg, l, fast, nil)
+			reconnect := shot.samplePanels(ctx, cfg, l, reload.fast, nil)
 			return readWarmDolly(active, names, indices, after, cfg.DiagnosticLogPath, reconnect)
 		}
 		return readDollySamples(stream, names, after)
