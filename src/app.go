@@ -43,6 +43,9 @@ type App struct {
 	autoCancel            context.CancelFunc
 	photoWatcherCancel    context.CancelFunc
 	photoWatcherKey       string
+	photoBaseline         *appcore.PhotoBaseline
+	reviewMu              sync.Mutex
+	photoReview           photoReviewState
 	watcherCtx            context.Context
 	clock                 captureClock
 	timers                [captureTimerCount]captureTimer

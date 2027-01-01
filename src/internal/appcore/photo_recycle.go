@@ -62,11 +62,15 @@ func (b *photoRecycleBatch) beforeShutter() {
 // Reject paths that have been renamed, passed through symlinks or taken
 // outside the configured photo directory. The output folder is not a source.
 func (b *photoRecycleBatch) contains(path string) bool {
-	rel, err := filepath.Rel(b.root, path)
+	return inPhotoSource(b.root, b.output, path)
+}
+
+func inPhotoSource(root, outputDir, path string) bool {
+	rel, err := filepath.Rel(root, path)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return false
 	}
-	if out, err := filepath.Rel(b.output, path); err == nil && filepath.IsLocal(out) {
+	if out, err := filepath.Rel(outputDir, path); err == nil && filepath.IsLocal(out) {
 		return false
 	}
 	// EvalSymlinks also expands Windows 8.3 names, so comparing its result
@@ -76,7 +80,7 @@ func (b *photoRecycleBatch) contains(path string) bool {
 	if err != nil || !file.Mode().IsRegular() {
 		return false
 	}
-	output, err := os.Stat(b.output)
+	output, err := os.Stat(outputDir)
 	if err != nil && !os.IsNotExist(err) {
 		return false
 	}

@@ -32,19 +32,23 @@ type AutoPhotoWatcher struct {
 	ExcludeDirectories []string
 	WebhookURL         string
 	Interval           time.Duration
+	StartedAt          time.Time
+	OnBaseline         func(*PhotoBaseline)
 	Handler            func(AutoPhotoEvent)
 	Process            func(string) Result
 	ShouldSkip         func(string) bool
 	seen               map[string]time.Time
 	lastScanStatus     string
+	baselineIncomplete bool
 }
 
 func (w *AutoPhotoWatcher) Run(ctx context.Context) {
 	if w.Interval <= 0 {
 		w.Interval = 2 * time.Second
 	}
-	var status autoPhotoScanStatus
-	w.seen, status = scanPhotoFilesAllWithExcludesStatus(w.directory(), w.ExcludeDirectories)
+	files, status := scanPhotoFilesAllWithExcludesStatus(w.directory(), w.ExcludeDirectories)
+	w.seen = make(map[string]time.Time, len(files))
+	w.updateBaseline(files, status, time.Now())
 	w.emitScanStatus(status)
 	ticker := time.NewTicker(w.Interval)
 	defer ticker.Stop()
@@ -58,9 +62,28 @@ func (w *AutoPhotoWatcher) Run(ctx context.Context) {
 	}
 }
 
+// Only files predating the watcher belong to the baseline. A new photo
+// can finish writing during the initial walk, including while a missing
+// subfolder is being retried. Never forget an already processed photo.
+func (w *AutoPhotoWatcher) updateBaseline(files map[string]time.Time, status autoPhotoScanStatus, end time.Time) {
+	for path, modified := range files {
+		if w.StartedAt.IsZero() || modified.Before(w.StartedAt) || modified.After(end) {
+			w.seen[path] = modified
+		}
+	}
+	wasIncomplete := w.baselineIncomplete
+	w.baselineIncomplete = status.Error != "" && !w.StartedAt.IsZero()
+	if w.OnBaseline != nil && (!wasIncomplete || !w.baselineIncomplete) {
+		w.OnBaseline(recentPhotoBaseline(w.directory(), w.StartedAt, files, status))
+	}
+}
+
 func (w *AutoPhotoWatcher) tick() {
 	current, status := scanPhotoFilesAllWithExcludesStatus(w.directory(), w.ExcludeDirectories)
 	w.emitScanStatus(status)
+	if w.baselineIncomplete {
+		w.updateBaseline(current, status, time.Now())
+	}
 	processed := 0
 	for _, path := range sortedPhotoPaths(current) {
 		if _, ok := w.seen[path]; ok {
@@ -87,6 +110,10 @@ func (w *AutoPhotoWatcher) tick() {
 		if w.Handler != nil {
 			w.Handler(event)
 		}
+	}
+	// A disconnected folder should not cause a replay on reconnect.
+	if status.Error != "" {
+		return
 	}
 	for path := range w.seen {
 		if _, ok := current[path]; !ok {

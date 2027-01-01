@@ -60,6 +60,7 @@ func (a *App) stopWatchersLocked() {
 		a.autoCancel = nil
 	}
 	a.photoWatcherCancel = nil
+	a.photoBaseline = nil
 	a.clock = captureClock{}
 	a.timers = [captureTimerCount]captureTimer{}
 }

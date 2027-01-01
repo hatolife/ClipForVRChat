@@ -68,8 +68,17 @@ func (a *App) startPhotoWatchersLocked(parent context.Context, cfg appcore.Confi
 		a.state.Mode = ModeResults
 		a.emit("auto-photo:result", event)
 	}
+	a.photoBaseline = nil
 	if cfg.AutoPhoto.Enabled {
 		watcher := appcore.AutoPhotoWatcher{
+			StartedAt: time.Now(),
+			OnBaseline: func(b *appcore.PhotoBaseline) {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if ctx.Err() == nil {
+					a.photoBaseline = b
+				}
+			},
 			Config:             cfg.ForSource(appcore.SourcePhoto),
 			Directory:          cfg.AutoPhoto.PhotoDirectory,
 			ExcludeDirectories: []string{cfg.AutoCapture.Output.Directory},
