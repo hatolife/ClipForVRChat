@@ -96,7 +96,6 @@ done
 			t.Fatal(err)
 		}
 		imports, plays := 0, 0
-		moved := false
 		for {
 			var packet [2048]byte
 			n, _, err := server.ReadFromUDP(packet[:])
@@ -107,11 +106,11 @@ done
 			if addr == "/usercamera/Streaming" && tags != ",T" {
 				t.Fatal("Spout disabled during cleanup", tags)
 			}
-			if addr == "/usercamera/Pose" && tags == ",ffffff" {
-				moved = true
+			if addr == "/usercamera/Pose" {
+				t.Fatal("direct move would override the camera anchor")
 			}
 			if addr == "/usercamera/Flying" {
-				if !moved || tags != ",F" {
+				if tags != ",F" || imports != plays+1 {
 					t.Fatal("expected flying off after parking")
 				}
 				break
