@@ -16,6 +16,8 @@ type CameraFeedback struct {
 	DollyStoppedSince func(time.Time) bool
 	// VRChat can echo the stop command before the camera actually stops.
 	DollyStopConfirmedSince func(time.Time) bool
+	// Holding a parked camera requires both the echo and playback reply.
+	DollyPlayConfirmedSince func(time.Time) bool
 }
 
 type cameraMove struct {

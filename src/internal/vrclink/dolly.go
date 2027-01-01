@@ -56,6 +56,13 @@ func avatarPositionWithinRange(p appcore.CameraVector3Config, scale float64) boo
 	return math.Abs(p.X) < scale && math.Abs(p.Y) < scale && math.Abs(p.Z) < scale
 }
 
+func (l *Link) playbackConfirmed(start time.Time, playing bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	first, last := l.previousDollyPlay, l.lastDollyPlay
+	return first.Playing == playing && last.Playing == playing && !first.At.Before(start) && !last.At.Before(first.At) && !last.At.After(time.Now())
+}
+
 func (l *Link) CameraFeedback(cfg appcore.Config) appcore.CameraFeedback {
 	return appcore.CameraFeedback{
 		DollyStoppedSince: func(start time.Time) bool {
@@ -64,10 +71,10 @@ func (l *Link) CameraFeedback(cfg appcore.Config) appcore.CameraFeedback {
 			return !l.lastDollyPlay.Playing && !l.lastDollyPlay.At.Before(start) && !l.lastDollyPlay.At.After(time.Now())
 		},
 		DollyStopConfirmedSince: func(start time.Time) bool {
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			first, last := l.previousDollyPlay, l.lastDollyPlay
-			return !first.Playing && !last.Playing && !first.At.Before(start) && !last.At.Before(first.At) && !last.At.After(time.Now())
+			return l.playbackConfirmed(start, false)
+		},
+		DollyPlayConfirmedSince: func(start time.Time) bool {
+			return l.playbackConfirmed(start, true)
 		},
 		Sequence: func() uint64 {
 			l.mu.Lock()

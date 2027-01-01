@@ -129,7 +129,19 @@ func TestDollyAcceptsOnlyLocalPlaybackAndExportReplies(t *testing.T) {
 	if stopped(now) || confirmed(now) {
 		t.Fatal("a later play must invalidate the stop")
 	}
-
+	playing := feedback.DollyPlayConfirmedSince
+	handle(play, false)
+	if playing(now) {
+		t.Fatal("play echo or remote packet counted as playback")
+	}
+	handle(play, true)
+	if !playing(now) || playing(now.Add(time.Millisecond)) {
+		t.Fatal("missing fresh second play reply")
+	}
+	handle(stop, true)
+	if playing(now) {
+		t.Fatal("a later stop must invalidate playback")
+	}
 }
 
 func TestCameraReplyOrderWithinOneTick(t *testing.T) {

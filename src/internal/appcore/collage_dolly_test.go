@@ -483,10 +483,14 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 	for _, tc := range []struct {
 		name                             string
 		resolved, acknowledged, wantMove bool
+		hold, playing, missed, wantHold  bool
 	}{
-		{"confirmed stop", true, true, true},
-		{"no stop reply", true, false, false},
-		{"unresolved destination", false, true, false},
+		{name: "confirmed stop", resolved: true, acknowledged: true, wantMove: true, playing: true},
+		{name: "no stop reply", resolved: true, hold: true},
+		{name: "unresolved destination", acknowledged: true, hold: true},
+		{name: "scheduled hold", resolved: true, acknowledged: true, wantMove: true, hold: true, playing: true, wantHold: true},
+		{name: "play echo only", resolved: true, acknowledged: true, wantMove: true, hold: true},
+		{name: "no arrival", resolved: true, acknowledged: true, wantMove: true, hold: true, playing: true, missed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := retentionConfig(t).AutoCapture
@@ -495,6 +499,7 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.PreserveAnchor = true
+			s.HoldAfterArrival = tc.hold
 			want := CameraPoseConfig{Position: CameraVector3Config{X: 1, Y: -98, Z: 2}}
 			var reply CameraPoseConfig
 			var at time.Time
@@ -507,6 +512,7 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 				Pose:                    func() (CameraPoseConfig, time.Time, uint64) { return reply, at, 1 },
 				DollyStoppedSince:       func(time.Time) bool { return tc.acknowledged },
 				DollyStopConfirmedSince: func(time.Time) bool { return tc.acknowledged },
+				DollyPlayConfirmedSince: func(time.Time) bool { return tc.playing },
 			}, "")
 			var events []string
 			t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
@@ -535,6 +541,9 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 					events = append(events, "play"+e.TypeTags)
 					if e.TypeTags == ",T" {
 						reply, at = want, time.Now()
+						if tc.missed {
+							reply.Position.Y += 1
+						}
 					}
 				case "/usercamera/Flying":
 					events = append(events, "flying"+e.TypeTags)
@@ -547,7 +556,14 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 			if tc.wantMove {
 				seq = "play,F local target play,T play,F local flying,F"
 			}
-			if strings.Join(events, " ") != seq || s.DollyMove != tc.wantMove || s.DollyStoppedAfterArrival != tc.wantMove || s.FlyingOffSentAt.IsZero() {
+			if tc.wantHold {
+				seq = "play,F local target play,T flying,F"
+				if !s.feedback.parkingArrived(cameraMove{pose: want, sent: s.ParkingSentAt, before: s.ParkingBefore}) {
+					t.Fatal("lost the original move when handing off to the timer")
+				}
+			}
+			stopped := tc.wantMove && !tc.wantHold && !tc.missed
+			if strings.Join(events, " ") != seq || s.DollyMove != tc.wantMove || s.DollyStoppedAfterArrival != stopped || s.DollyHeld != tc.wantHold || s.FlyingOffSentAt.IsZero() {
 				t.Fatal("unsafe release", events, s.DollyMove, s.DollyStoppedAfterArrival)
 			}
 		})

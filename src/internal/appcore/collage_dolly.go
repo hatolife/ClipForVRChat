@@ -105,6 +105,9 @@ type DollySetup struct {
 	// The playback reached its target and we received both stop replies.
 	// This does not confirm the position after stopping.
 	DollyStoppedAfterArrival bool `json:"-"`
+	// Only a scheduled fixed camera can retain a verified stationary path.
+	HoldAfterArrival bool `json:"-"`
+	DollyHeld        bool `json:"-"`
 }
 
 // Resolve the body position after the stop, optional export and path import.
@@ -405,7 +408,7 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 	pose := parkingPoseOrDefault(setup.ParkingPose)
 	setup.DefaultPark = setup.resolvePark != nil && setup.ParkingPose == nil
 	setup.ParkingMiss, setup.AlternatePark, setup.DollyMove = 0, false, false
-	setup.DollyStoppedAfterArrival = false
+	setup.DollyStoppedAfterArrival, setup.DollyHeld = false, false
 	command := setup.feedback.beginMove(pose)
 	if setup.ParkingPose != nil {
 		command.verticalDrop = setup.verticalDrop
@@ -428,6 +431,10 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 	}
 	setup.FlyingOffSentAt, setup.FlyingOffBefore = setup.feedback.mark()
 	flyingOff := c.sendBool("/usercamera/Flying", false)
+	if flyingOff != nil && setup.DollyHeld {
+		setup.DollyHeld = false
+		return errors.Join(flyingOff, c.sendBool("/dolly/Play", false))
+	}
 	return errors.Join(hide, stationary, load, move, flyingOff)
 }
 
@@ -456,8 +463,8 @@ func (f CameraFeedback) parkingArrived(move cameraMove) bool {
 	return ok && cameraDistance(got, move.pose.Position) <= .05
 }
 
-// Use a separate stationary world-space route for the body. Always stop it
-// and reload the inactive local path before the caller releases flight.
+// A stationary world-space route can keep the body out of sight without
+// switching the anchor to World. Normally restore the inactive local path.
 func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, error) {
 	v := CameraViewConfig{ID: "park-body", CoordinateSpace: "world", Pose: target.pose}
 	route, err := WriteCollageDolly(filepath.Dir(s.Path), []CameraViewConfig{v}, []string{v.ID, v.ID})
@@ -478,6 +485,11 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 	// Reaching the target during playback does not prove the camera stayed
 	// there. A stop can return the body to its previous handheld position.
 	reached := play == nil && s.feedback.parkingArrived(start)
+	if confirmed := s.feedback.DollyPlayConfirmedSince; reached && s.PreserveAnchor && s.HoldAfterArrival && confirmed != nil && confirmed(start.sent) {
+		s.DollyHeld = true
+		s.feedback.logParkingResult(s.parkingLog, start)
+		return start, nil
+	}
 	stopped := s.feedback.beginMove(target.pose)
 	stop := c.sendBool("/dolly/Play", false)
 	time.Sleep(200 * time.Millisecond)
