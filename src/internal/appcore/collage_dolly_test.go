@@ -283,6 +283,84 @@ func TestDollyParkRequiresEvidenceAndResolvedTarget(t *testing.T) {
 	}
 }
 
+func TestParkingArrivalRequiresCurrentPlayback(t *testing.T) {
+	now := time.Now()
+	move := cameraMove{sent: now, before: 2}
+	got, at, seq := move.pose, now, uint64(2)
+	f := CameraFeedback{Pose: func() (CameraPoseConfig, time.Time, uint64) { return got, at, seq }}
+	if f.parkingArrived(move) {
+		t.Fatal("stale reply")
+	}
+	seq++
+	if !f.parkingArrived(move) {
+		t.Fatal("new reply in same clock tick")
+	}
+	got.Position.Y = .051
+	if f.parkingArrived(move) {
+		t.Fatal("body still moving")
+	}
+	got.Position.Y = 0
+	at = now.Add(-time.Millisecond)
+	if f.parkingArrived(move) {
+		t.Fatal("reply before playback")
+	}
+}
+
+func TestDollyParkingReturnAfterArrival(t *testing.T) {
+	for name, confirmed := range map[string]bool{"confirmed": true, "echo only": false} {
+		t.Run(name, func(t *testing.T) {
+			cfg := retentionConfig(t)
+			s, err := WriteParkingDolly(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := localDollyClient(cfg.AutoCapture.OSC)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.close()
+			target := CameraPoseConfig{Position: CameraVector3Config{Y: -100}}
+			var at, stoppedAt time.Time
+			var body CameraPoseConfig
+			readsAfterStop := 0
+			s.feedback = CameraFeedback{
+				Pose: func() (CameraPoseConfig, time.Time, uint64) {
+					if !stoppedAt.IsZero() {
+						readsAfterStop++
+					}
+					return body, at, 1
+				},
+				DollyStopConfirmedSince: func(from time.Time) bool { return confirmed && !stoppedAt.Before(from) },
+			}
+			t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
+				if e.Direction != "send" || e.Status != "ok" || e.Address != "/dolly/Play" {
+					return
+				}
+				at = time.Now()
+				if e.TypeTags == ",T" {
+					body = target
+				} else {
+					stoppedAt = at
+					body = CameraPoseConfig{}
+				}
+			}))
+			stop, err := s.moveWithDolly(*c, cameraMove{pose: target})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.DollyStoppedAfterArrival != confirmed || !s.DollyMove || stoppedAt.Before(stop.sent) {
+				t.Fatalf("stop confirmed=%t, arrival=%t, played=%t", confirmed, s.DollyStoppedAfterArrival, s.DollyMove)
+			}
+			if (readsAfterStop == 0) != confirmed {
+				t.Fatalf("unexpected wait after stop: confirmed=%v reads=%d", confirmed, readsAfterStop)
+			}
+			if p, ok := s.feedback.positionAfter(stop); !ok || p.Y != 0 {
+				t.Fatal("playback arrival replaced the return position")
+			}
+		})
+	}
+}
+
 func TestDollyMoveOnIgnoredPose(t *testing.T) {
 	cfg := retentionConfig(t)
 	s, err := WriteParkingDolly(t.TempDir())

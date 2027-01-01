@@ -48,7 +48,11 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 		hasPosition = !math.IsNaN(distance) && !math.IsInf(distance, 0)
 		if hasPosition {
 			if distance > 0.5 {
-				notice = fmt.Sprintf("カメラ本体が退避先から%.2f mずれています。", distance)
+				if setup.DollyStoppedAfterArrival {
+					notice = fmt.Sprintf("Dolly停止後にカメラ本体が退避先から%.2f m離れました。", distance)
+				} else {
+					notice = fmt.Sprintf("カメラ本体が退避先から%.2f mずれています。", distance)
+				}
 			}
 			position = fmt.Sprintf("本体Y %.3f m（目標Y %.3f m、位置差 %.2f m）", got.Y, want.Y, distance)
 			if v, ok := setup.ParkingOffset(got); ok {
@@ -66,7 +70,9 @@ func parkingFeedback(setup appcore.DollySetup, pose, flight vrclink.CameraSample
 	if setup.DefaultPark {
 		flying += fmt.Sprintf(" ・ 退避先を取得できず既定位置を指定（ワールドY %d m）", appcore.CollageParkingY)
 	}
-	if setup.DollyMove {
+	if setup.DollyStoppedAfterArrival {
+		flying += " ・ 再生中は退避先に到着"
+	} else if setup.DollyMove {
 		flying += " ・ Dollyで位置を再指定"
 	}
 	if setup.AlternatePark {

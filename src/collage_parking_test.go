@@ -105,6 +105,19 @@ func TestParkingNoticeOnlyUsesMeasuredMissAfterDollyStop(t *testing.T) {
 	if !report.complete || !strings.Contains(report.notice, "100.00 m") {
 		t.Fatal("missing warning for returned camera", report)
 	}
+	if strings.Contains(report.notice, "Dolly停止後") {
+		t.Fatal("unconfirmed arrival", report)
+	}
+	setup.DollyStoppedAfterArrival = true
+	report = parkingFeedback(setup, pose, flight)
+	if !strings.Contains(report.notice, "Dolly停止後") || !strings.Contains(report.message, "再生中は退避先に到着") {
+		t.Fatal("missing confirmed arrival", report)
+	}
+	stale := pose
+	stale.ReceivedAt = now.Add(-time.Millisecond)
+	if before := parkingFeedback(setup, stale, flight); before.complete || before.notice != "" || !strings.Contains(before.message, "本体位置は未確認") {
+		t.Fatal("stale position used after confirmed arrival", before)
+	}
 	pose.Pose.Position.Y = -99.5
 	if got := parkingFeedback(setup, pose, flight); got.notice != "" || !got.complete {
 		t.Fatal("near target", got)

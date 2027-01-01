@@ -98,6 +98,9 @@ type DollySetup struct {
 	Count           int               `json:"count"`
 	Warning         string            `json:"warning"`
 	Basis           *CameraPoseConfig `json:"basis,omitempty"`
+	// The playback reached its target and we received both stop replies.
+	// This does not confirm the position after stopping.
+	DollyStoppedAfterArrival bool `json:"-"`
 }
 
 // Resolve the body position after the stop, optional export and path import.
@@ -367,6 +370,7 @@ func ParkCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, setup *Doll
 	pose := parkingPoseOrDefault(setup.ParkingPose)
 	setup.DefaultPark = setup.resolvePark != nil && setup.ParkingPose == nil
 	setup.ParkingMiss, setup.AlternatePark, setup.DollyMove = 0, false, false
+	setup.DollyStoppedAfterArrival = false
 	command := setup.feedback.beginMove(pose)
 	if setup.ParkingPose != nil {
 		command.verticalDrop = setup.verticalDrop
@@ -404,6 +408,13 @@ func (s *DollySetup) needDollyMove(stopping time.Time, move cameraMove) bool {
 	return at.IsZero() || time.Since(at) > 2*time.Second || cameraDistance(got.Position, move.pose.Position) > .5
 }
 
+// Match a position while the parking path is still playing. Once stopped,
+// the last pose may already be the previous handheld position.
+func (f CameraFeedback) parkingArrived(move cameraMove) bool {
+	got, ok := f.positionAfter(move)
+	return ok && cameraDistance(got, move.pose.Position) <= .05
+}
+
 // Use a separate stationary world-space route for the body. Always stop it
 // and reload the inactive local path before the caller releases flight.
 func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, error) {
@@ -425,6 +436,7 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 	}
 	// Reaching the target during playback does not prove the camera stayed
 	// there. A stop can return the body to its previous handheld position.
+	reached := play == nil && s.feedback.parkingArrived(start)
 	stopped := s.feedback.beginMove(target.pose)
 	stop := c.sendBool("/dolly/Play", false)
 	time.Sleep(200 * time.Millisecond)
@@ -433,9 +445,14 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 		time.Sleep(650 * time.Millisecond)
 	}
 	if play == nil {
-		// The body can keep moving after the stationary path stops.
-		// A miss belongs in parking feedback, not a discarded photo.
-		_ = s.feedback.waitDollyPosition(context.Background(), start, time.Time{}, s.parkingLog)
+		// A stop can both echo the command and later send a second
+		// notification. Only skip the remaining arrival wait if we saw
+		// the destination before the stop and both replies afterwards.
+		confirmed := s.feedback.DollyStopConfirmedSince
+		s.DollyStoppedAfterArrival = reached && stop == nil && confirmed != nil && confirmed(stopped.sent)
+		if !s.DollyStoppedAfterArrival {
+			_ = s.feedback.waitDollyPosition(context.Background(), start, time.Time{}, s.parkingLog)
+		}
 		s.feedback.logParkingResult(s.parkingLog, stopped)
 	}
 	return stopped, errors.Join(play, stop, restore)
