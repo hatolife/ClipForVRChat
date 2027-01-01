@@ -22,6 +22,7 @@ type App struct {
 	// Dolly callbacks run on the OSC receive thread, independently of the GUI.
 	dollyMu               sync.Mutex
 	dollyExports          chan string
+	streamParks           appcore.StreamParkArchive
 	dollyLoop             collageLoop
 	dollyPath             string
 	dollyPair             preparedPair

@@ -19,6 +19,7 @@ type StreamRecovery struct {
 	Idle        func(context.Context) bool
 	Listen      func() (<-chan string, func())
 	OnRecovered func()
+	Archive     *StreamParkArchive
 }
 
 var errStreamStuck = errors.New("カメラ位置の応答がなく、離れた構図の映像も同じだったため保存・投稿を見送りました。VRChatでStreamカメラの操作パネルを開いたままにしてください")
@@ -90,6 +91,7 @@ func (r *AutoCaptureRunner) exportParkedStream(ctx context.Context, c oscClient,
 	}
 	defer release()
 	start := time.Now()
+	check := recovery.Archive.beforeExport(start)
 	if err := c.send("/dolly/Export", ",", func(b []byte) []byte { return b }); err != nil {
 		return "", none, err
 	}
@@ -108,6 +110,7 @@ func (r *AutoCaptureRunner) exportParkedStream(ctx context.Context, c oscClient,
 		if err != nil || !valid || !recovery.Idle(ctx) {
 			return "", none, errStreamStuck
 		}
+		recovery.Archive.keepBackup(check, path, data)
 		return setup.Backup, pose, nil
 	}
 }

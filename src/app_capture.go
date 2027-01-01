@@ -184,8 +184,9 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 		CollageParkingPose:      a.collageParkingForBatch(cfg),
 		Feedback:                a.link.CameraFeedback(cfg),
 		StreamRecovery: &appcore.StreamRecovery{
-			Idle:   func(ctx context.Context) bool { return a.link.StreamDollyIdle(ctx, cfg) },
-			Listen: a.listenStreamExport,
+			Idle:    func(ctx context.Context) bool { return a.link.StreamDollyIdle(ctx, cfg) },
+			Listen:  a.listenStreamExport,
+			Archive: &a.streamParks,
 		},
 	}
 }
