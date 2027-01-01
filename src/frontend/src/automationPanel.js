@@ -30,10 +30,11 @@ export const AutomationPanel = {
     detail(source) {
       if (source.id === 'manual') return 'ドロップ、クリップボード'
       if (this.isTimer(source)) {
-        if (!this.app.isSettings && !this.enabled(source)) return '上の「定期撮影」の設定で開始'
-        if (source.id === 'multiCamera' && !this.config.scheduledCollage) return '「自動化」で配置を設定'
-        const interval = intervalLabel(this.config.autoCapture.schedule.captureIntervalSec)
-        return interval + '、' + (source.id === 'multiCamera' ? this.app.multiCaptureTarget : this.app.captureTarget)
+        const multi = source.id === 'multiCamera'
+        const target = multi ? this.app.multiCaptureTarget : this.app.captureTarget
+        if (!this.app.isSettings) return target
+        if (multi && !this.config.scheduledCollage) return '「自動化」で配置を設定'
+        return intervalLabel(this.config.autoCapture.schedule.captureIntervalSec) + '、' + target
       }
       const folder = String(valueAt(this.config, source.directoryPath) || '').split(/[\\/]/).filter(Boolean).slice(-2).join('\\')
       return folder ? `${folder} を見張る` : '見張るフォルダが未設定です'
@@ -82,21 +83,27 @@ export const AutomationPanel = {
   },
   template: `
     <div class="automation">
-      <capture-schedule v-if="!app.isSettings" ref="schedule" />
       <header class="automation-head">
         <h2>届いた画像の扱い</h2>
-        <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '下の変更は自動保存されます。Discordへの投稿が増えるときは確認します。' }}</p>
+        <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '左のスイッチで監視や定期撮影を切り替えます。表の変更は自動保存します。Discordへの投稿が増えるときは確認します。' }}</p>
       </header>
-      <div class="matrix-scroll" :inert="app.multiCameraBusy">
-        <table class="matrix" aria-label="画像の種類ごとの処理">
+      <div class="matrix-scroll">
+        <table class="matrix" :inert="app.multiCameraBusy" aria-label="画像の種類ごとの処理">
           <thead><tr><th scope="col">画像の種類</th><th v-for="action in actions" :key="action.id" scope="col">{{ action.label }}</th></tr></thead>
           <tbody>
             <tr v-for="source in sources" :key="source.id" :class="{ off: !enabled(source) }">
               <th scope="row">
                 <div>
-                  <label v-if="source.enabledPath" class="switch"><input type="checkbox" :checked="enabled(source)" :disabled="app.isSettings && source.id === 'multiCamera' && !config.scheduledCollage" :aria-label="source.label + 'を自動で扱う'" @change="toggleSource(source, $event)" /><span></span></label>
+                  <label v-if="source.enabledPath" class="switch"><input type="checkbox" :checked="enabled(source)" :disabled="app.isSettings && source.id === 'multiCamera' && !config.scheduledCollage" :aria-label="isTimer(source) ? source.label : source.label + 'を自動で扱う'" @change="toggleSource(source, $event)" /><span></span></label>
                   <i v-else class="switch-space"></i>
-                  <span><strong>{{ source.label }}</strong><small>{{ detail(source) }}</small></span>
+                  <span>
+                    <strong>{{ source.label }}</strong>
+                    <small v-if="isTimer(source) && !app.isSettings" class="matrix-target">
+                      {{ detail(source) }}
+                      <button type="button" class="link-button" :disabled="app.processing" @click="$refs.schedule.editLayout(source.id === 'multiCamera')">{{ source.id === 'multiCamera' ? '配置を編集' : '構図を編集' }}</button>
+                    </small>
+                    <small v-else>{{ detail(source) }}</small>
+                  </span>
                 </div>
               </th>
               <td v-for="action in actions" :key="action.id">
@@ -107,6 +114,7 @@ export const AutomationPanel = {
             </tr>
           </tbody>
         </table>
+        <capture-schedule v-if="!app.isSettings" ref="schedule" />
       </div>
       <div class="automation-details" :inert="app.multiCameraBusy">
         <section>

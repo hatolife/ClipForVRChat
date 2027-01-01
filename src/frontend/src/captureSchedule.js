@@ -17,10 +17,11 @@ export const CaptureSchedule = {
     const useDraft = draft && (!applied || this.app.scheduleFromEditor || (resume?.applied === applied && resume.source === 'draft'))
     return {
       draft, source: useDraft ? 'draft' : 'applied', timing: resume?.timing || timing,
-      timingExpanded: resume?.timingExpanded ?? false, saving: false, error: ''
+      timingExpanded: Boolean(this.app.scheduleFromEditor || resume?.timingExpanded), saving: false, error: ''
     }
   },
   mounted() {
+    if (this.app.scheduleFromEditor) this.$nextTick(() => this.$el?.scrollIntoView?.({ block: 'nearest' }))
     this.app.scheduleFromEditor = false
     this.app.scheduleDraft = null
   },
@@ -39,6 +40,7 @@ export const CaptureSchedule = {
     applied() { return Boolean(this.config.scheduledCollage) },
     timingChanged() { return JSON.stringify(this.timing) !== JSON.stringify(timingDraft(this.schedule)) },
     changed() { return this.timingChanged || this.source === 'draft' },
+    showSave() { return this.timingExpanded || this.timingChanged || (this.applied && this.source === 'draft') },
     interval() { return intervalLabel(this.schedule.captureIntervalSec) },
     editor() {
       const fromDraft = this.source === 'draft'
@@ -69,13 +71,11 @@ export const CaptureSchedule = {
     },
     cameraHint() { return this.outputHint(false) },
     timerHint() { return this.outputHint(true) },
-    targets() {
+    results() {
       return [
-        { id: 'camera', name: 'カメラ', icon: 'camera', on: this.camera, status: this.app.captureStatus,
-          summary: this.cameraCount + '構図', problem: this.cameraProblem, hint: this.cameraHint },
-        { id: 'multi', name: 'マルチカメラ', icon: 'grid', on: this.multi, status: this.app.multiCaptureStatus,
-          summary: this.planName, problem: this.timingProblem ? '' : this.timerProblem, hint: this.timerHint }
-      ]
+        { name: 'カメラ', status: this.camera && this.app.captureStatus },
+        { name: 'マルチカメラ', status: this.multi && this.app.multiCaptureStatus }
+      ].filter(({ status }) => status?.lastNotice || status?.lastError)
     }
   },
   methods: {
@@ -89,10 +89,9 @@ export const CaptureSchedule = {
       if (!editor) return '構図ごとに保存' + post + '。' + hint
       if (editor.sequential) return '各構図と合成画像を保存' + post + '。' + hint
       const output = '合成画像を保存' + post + '。' + hint
-      if (!editor.temporary) return output + '指定した送信元の映像を使います。'
-      return output + (editor.backupEnabled ? '毎回Dolly経路をバックアップし、撮影後に退避します。' : '毎回Dolly経路を上書きし、撮影後に退避します。')
+      return editor.temporary ? output : output + '指定した送信元の映像を使います。'
     },
-    focusProblem() { this.$refs.hint?.focus() },
+    focusProblem() { this.$nextTick(() => this.$refs.hint?.focus()) },
     choose(source) {
       this.source = source
       this.error = ''
@@ -102,8 +101,7 @@ export const CaptureSchedule = {
       if (this.source === 'applied') return this.app.showMultiCamera('定期撮影')
       return this.app.navigateTo('multiCamera', { draft: this.draft })
     },
-    toggle(target, event) {
-      if (event) event.currentTarget.checked = this[target]
+    toggle(target) {
       return this[target] ? this.stop(target) : this.apply(target)
     },
     async apply(target = 'save') {
@@ -128,7 +126,7 @@ export const CaptureSchedule = {
           if (plan) this.source = 'applied'
           this.app.showToast(save ? '定期撮影の設定を保存しました。' : joined ? '次の定期撮影から追加します。' : '定期撮影を開始しました。')
         }
-      } catch (e) { this.error = String(e) }
+      } catch (e) { this.error = String(e); this.focusProblem() }
       finally { this.saving = this.app.multiCameraBusy = false }
     },
     async forgetLayout() {
@@ -154,54 +152,48 @@ export const CaptureSchedule = {
     }
   },
   template: `
-    <section class="capture-schedule" aria-label="定期撮影">
-      <header class="schedule-line">
-        <h2>定期撮影</h2>
-        <capture-progress shared />
-        <label class="schedule-interval">間隔<input type="number" aria-label="撮影間隔（秒）" min="10" max="86400" step="1" v-model.number="timing.captureIntervalSec" :disabled="app.multiCameraBusy" @input="error=''">秒</label>
+    <div class="capture-schedule" role="group" aria-label="定期撮影の共通設定">
+      <div class="schedule-line">
+        <label class="schedule-interval"><app-icon name="timer" />撮影間隔<input type="number" aria-label="撮影間隔（秒）" min="10" max="86400" step="1" v-model.number="timing.captureIntervalSec" :disabled="app.multiCameraBusy" @input="error=''">秒</label>
+        <capture-progress v-if="running" shared />
+        <small v-else class="schedule-first">{{ firstShot }}</small>
         <div class="schedule-actions">
-          <button type="button" class="secondary with-icon" aria-label="初回と詳細設定" :aria-expanded="timingExpanded" @click="timingExpanded=!timingExpanded"><app-icon name="settings" />詳細</button>
-          <button type="button" class="secondary" aria-label="定期撮影の設定を保存" :disabled="app.multiCameraBusy || !!timingProblem || !changed" @click="apply()">保存</button>
-          <button v-if="!running" type="button" class="with-icon" :disabled="app.multiCameraBusy || !!cameraProblem || !!timerProblem || !!timingProblem" @click="apply('both')"><app-icon name="timer" />両方を開始</button>
-          <button v-else type="button" class="with-icon secondary danger-button" :disabled="app.multiCameraBusy" @click="stop()"><app-icon name="stop" />{{ camera && multi ? '両方を停止' : '停止' }}</button>
+          <button type="button" class="secondary with-icon" aria-label="初回と詳細設定" title="撮影の初回設定とマルチカメラの配置" :aria-expanded="timingExpanded" @click="timingExpanded=!timingExpanded"><app-icon name="settings" />詳細</button>
+          <button v-if="showSave" type="button" aria-label="定期撮影の設定を保存" :disabled="app.multiCameraBusy || !!timingProblem || !changed" @click="apply()">保存</button>
         </div>
-      </header>
-      <fieldset v-if="timingExpanded" class="schedule-initial" :disabled="app.multiCameraBusy">
-        <label>初回待機<input type="number" aria-label="最初の待ち時間（秒）" min="0" step="1" v-model.number="timing.initialDelaySec" @input="error=''">秒</label>
-        <label><input type="checkbox" v-model="timing.captureOnStart">開始時にも撮影</label>
-        <small v-if="running">初回の設定は、両方を停止してから次に開始するときに反映されます。</small>
-        <button v-if="applied && !multi" type="button" class="link-button" @click="forgetLayout">定期撮影の配置を解除</button>
-      </fieldset>
-      <p ref="hint" tabindex="-1" class="schedule-hint" role="status" :class="{ failed: error || timingProblem }">
-        <template v-if="error || timingProblem">{{ error || timingProblem }}</template>
-        <template v-else>
-          <span v-if="running && timingChanged" class="unsaved-plan">現在は{{ interval }}。変更は「保存」で反映します。</span>
-          {{ firstShot }}{{ camera && multi ? '同じ時刻に予約し、マルチカメラ、カメラの順に撮影します。' : running ? 'もう片方をオンにすると、次の撮影から一緒に撮ります。' : '撮影する対象をオンにしてください。両方を選ぶと同じ間隔で順に撮ります。' }}
-        </template>
-      </p>
-      <div class="schedule-targets">
-        <section v-for="target in targets" :key="target.id" class="schedule-target" :aria-label="target.name + 'の定期撮影'">
-          <div class="schedule-layout">
-            <label class="switch"><input type="checkbox" :aria-label="target.name + 'の定期撮影'" :checked="target.on" :disabled="app.multiCameraBusy" @change="toggle(target.id, $event)"><span></span></label>
-            <h3><app-icon :name="target.icon" />{{ target.name }}</h3>
-            <span>{{ target.summary }}</span>
-            <button type="button" class="link-button" :disabled="app.processing || app.multiCameraBusy" @click="editLayout(target.id === 'multi')">{{ target.id === 'multi' ? '配置を編集' : '構図を編集' }}</button>
-          </div>
-          <div v-if="target.id === 'multi' && applied && draft" class="schedule-choice">
-            <select aria-label="定期撮影に使う配置" :disabled="app.multiCameraBusy" :value="source" @change="choose($event.target.value)">
-              <option value="applied">保存済みの配置</option><option value="draft">編集中の配置</option>
-            </select>
-            <small v-if="editor">{{ editor.layout.width }} × {{ editor.layout.height }} px</small>
-          </div>
-          <p class="schedule-hint" :class="{ failed: target.problem }">
-            <span v-if="target.id === 'multi' && editor?.temporary" class="schedule-plus">VRC+ 必須</span>
-            <span v-if="target.id === 'multi' && multi && source === 'draft'" class="unsaved-plan">現在は{{ app.multiCaptureTarget }}。配置の変更は「保存」で反映します。</span>
-            {{ target.problem || target.hint }}
-          </p>
-          <p v-if="target.on && target.status?.lastNotice" role="status" class="schedule-hint">{{ target.status.lastNotice }}</p>
-          <p v-if="target.on && target.status?.lastError" role="status" class="schedule-hint failed">前回の撮影 ・ {{ target.status.lastError }}</p>
-        </section>
       </div>
-    </section>
+      <p v-if="error || timingProblem" ref="hint" tabindex="-1" class="schedule-hint failed" role="alert">{{ error || timingProblem }}</p>
+      <p v-else-if="timingChanged" class="schedule-hint unsaved-plan" role="status">現在は{{ interval }}。撮影間隔と初回の変更は「保存」で反映します。</p>
+      <p v-if="applied && source === 'draft'" class="schedule-hint unsaved-plan" role="status">編集中の配置を選択しています。{{ multi ? '現在の撮影は' + app.multiCaptureTarget + '。' : '' }}「保存」で反映します。</p>
+      <p v-if="editor?.temporary" class="schedule-hint">
+        <span class="schedule-plus">VRC+ 必須</span>
+        マルチカメラの固定Dollyは毎回{{ editor.backupEnabled ? '経路をバックアップしてから' : '経路を保存せずに' }}上書きし、撮影後に退避します。
+      </p>
+      <fieldset v-if="timingExpanded" class="schedule-initial" :disabled="app.multiCameraBusy">
+        <div class="schedule-options">
+          <label>初回待機<input type="number" aria-label="最初の待ち時間（秒）" min="0" step="1" v-model.number="timing.initialDelaySec" @input="error=''">秒</label>
+          <label><input type="checkbox" v-model="timing.captureOnStart">開始時にも撮影</label>
+          <button v-if="!running" type="button" class="secondary" :disabled="!!cameraProblem || !!timerProblem || !!timingProblem" @click="apply('both')">両方を開始</button>
+          <button v-else-if="camera && multi" type="button" class="secondary danger-button" @click="stop()">両方を停止</button>
+        </div>
+        <small>{{ running ? '途中でオンにした対象は次回から加わります。初回の設定は両方を止めた後の開始時に使います。' : '初回から両方撮る場合は「両方を開始」を押してください。' }} 両方オンのときは、マルチカメラ、カメラの順に撮影します。</small>
+        <div class="schedule-choice">
+          <strong>マルチカメラの配置</strong>
+          <select v-if="applied && draft" aria-label="定期撮影に使う配置" :value="source" @change="choose($event.target.value)">
+            <option value="applied">保存済みの配置</option><option value="draft">編集中の配置</option>
+          </select>
+          <span>{{ planName }}</span>
+          <small v-if="editor">{{ editor.layout.width }} × {{ editor.layout.height }} px</small>
+          <button v-if="applied && !multi" type="button" class="link-button" @click="forgetLayout">定期撮影の配置を解除</button>
+        </div>
+        <p class="schedule-hint" :class="{ failed: cameraProblem }">カメラ ・ {{ cameraProblem || cameraHint }}</p>
+        <p v-if="!timingProblem" class="schedule-hint" :class="{ failed: timerProblem }">マルチカメラ ・ {{ timerProblem || timerHint }}</p>
+      </fieldset>
+      <div v-for="result in results" :key="result.name" role="status" class="schedule-result">
+        <strong>{{ result.name }}</strong>
+        <span v-if="result.status.lastNotice">{{ result.status.lastNotice }}</span>
+        <span v-if="result.status.lastError" class="failed">前回の撮影 ・ {{ result.status.lastError }}</span>
+      </div>
+    </div>
   `
 }
