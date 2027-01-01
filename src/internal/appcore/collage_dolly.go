@@ -255,6 +255,28 @@ type dollyReload struct {
 	marker     *CameraFeedback
 }
 
+// On busy clients Play and the new body position can arrive in
+// different frames. Recheck both after the minimum wait without
+// extending the normal stop budget or sending another OSC message.
+func (opts dollyReload) waitForStop(ctx context.Context, previous cameraMove) error {
+	const normalStop = 200 * time.Millisecond
+	if !opts.fast || opts.marker != nil && previous.sent.IsZero() {
+		sleepContext(ctx, normalStop)
+		return ctx.Err()
+	}
+	deadline := time.Now().Add(normalStop)
+	if !sleepContext(ctx, fastDollyStop) || opts.marker == nil {
+		return ctx.Err()
+	}
+	for ctx.Err() == nil && !opts.marker.markerStopped(previous) {
+		left := time.Until(deadline)
+		if left <= 0 || !sleepContext(ctx, min(left, 5*time.Millisecond)) {
+			break
+		}
+	}
+	return ctx.Err()
+}
+
 func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, opts dollyReload) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -264,10 +286,9 @@ func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, opt
 		return err
 	}
 	defer c.close()
-	const normalStop = 200 * time.Millisecond
-	stopWait, importWait := normalStop, 800*time.Millisecond
+	importWait := 800 * time.Millisecond
 	if opts.fast {
-		stopWait, importWait = fastDollyStop, fastDollyImport
+		importWait = fastDollyImport
 	}
 	var previous cameraMove
 	if opts.fast && opts.marker != nil {
@@ -276,13 +297,8 @@ func reloadDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path string, opt
 	if err = c.sendBool("/dolly/Play", false); err != nil {
 		return err
 	}
-	if !sleepContext(ctx, stopWait) {
-		return ctx.Err()
-	}
-	if opts.fast && opts.marker != nil && !opts.marker.markerStopped(previous) {
-		if !sleepContext(ctx, normalStop-stopWait) {
-			return ctx.Err()
-		}
+	if err = opts.waitForStop(ctx, previous); err != nil {
+		return err
 	}
 	if err = c.sendString("/dolly/Import", path); err != nil {
 		return err

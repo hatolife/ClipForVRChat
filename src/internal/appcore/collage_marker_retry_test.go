@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hatolife/ClipForVRChat/internal/collage"
@@ -400,4 +401,62 @@ func TestFastMarkerStopRequiresPhysicalMotionAndBothReplies(t *testing.T) {
 	if (CameraFeedback{}).markerStopped(before) {
 		t.Fatal("missing feedback")
 	}
+}
+
+func TestFastMarkerStopRechecksLateEvidenceWithinNormalBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		motion, stop, cancel, want time.Duration
+	}{
+		{"early", 20, 10, 0, 60},
+		{"late pose", 62, 20, 0, 65},
+		{"late confirmation", 40, 93, 0, 95},
+		{"missing confirmation", 40, 250, 0, 200},
+		{"missing movement", 250, 70, 0, 200},
+		{"cancel while waiting", 142, 60, 83, 83},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				start := time.Now()
+				if tc.cancel != 0 {
+					time.AfterFunc(tc.cancel*time.Millisecond, cancel)
+				}
+				f := CameraFeedback{
+					Sequence: func() uint64 { return 1 },
+					Pose: func() (CameraPoseConfig, time.Time, uint64) {
+						if time.Since(start) < tc.motion*time.Millisecond {
+							return CameraPoseConfig{}, start, 1
+						}
+						return CameraPoseConfig{Position: CameraVector3Config{X: 1}}, time.Now(), 2
+					},
+					DollyStopConfirmedSince: func(at time.Time) bool { return at == start && time.Since(at) >= tc.stop*time.Millisecond },
+				}
+				o := dollyReload{fast: true, marker: &f}
+				err := o.waitForStop(ctx, f.beforeMarkerStop())
+				if (tc.cancel == 0 && err != nil) || (tc.cancel != 0 && !errors.Is(err, context.Canceled)) || time.Since(start) != tc.want*time.Millisecond {
+					t.Fatalf("elapsed=%s, want %dms, err=%v", time.Since(start), tc.want, err)
+				}
+			})
+		})
+	}
+}
+
+func TestDollyReloadStopKeepsOtherWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			opts dollyReload
+			want time.Duration
+		}{
+			{dollyReload{}, 200 * time.Millisecond},
+			{dollyReload{fast: true}, fastDollyStop},
+			{dollyReload{fast: true, marker: &CameraFeedback{}}, 200 * time.Millisecond},
+		} {
+			begin := time.Now()
+			if err := tc.opts.waitForStop(context.Background(), cameraMove{}); err != nil || time.Since(begin) != tc.want {
+				t.Fatalf("elapsed=%s want=%s err=%v", time.Since(begin), tc.want, err)
+			}
+		}
+	})
 }
