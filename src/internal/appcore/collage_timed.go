@@ -92,6 +92,11 @@ func (z dollyZoomChange) settle(ctx context.Context, played time.Time, log strin
 	}
 }
 
+const (
+	fastDollyStop   = 60 * time.Millisecond
+	fastDollyImport = 110 * time.Millisecond
+)
+
 // Split the shot into two stationary routes. A four-point moving path can
 // turn its outer points into anchors in VRChat, losing both intended holds.
 // Keep both receiver sets running while switching only the active route.
@@ -99,7 +104,7 @@ func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zo
 	var err error
 	wait := 200 * time.Millisecond
 	if fast {
-		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, 60*time.Millisecond, 110*time.Millisecond, nil)
+		err = reloadDolly(ctx, cfg.AutoCapture.OSC, path, fastDollyStop, fastDollyImport, nil)
 		wait = 170 * time.Millisecond
 	} else {
 		err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)
@@ -124,6 +129,9 @@ var ErrDollyMoved = errors.New("撮影中にカメラ本体が指定位置から
 // The common case (already there, no reply, or local path) costs no delay.
 // Wait before requesting any frames so all panels keep the same time window.
 func (s *DollyShot) waitMain(ctx context.Context, id string, played time.Time, log string) error {
+	if err := s.checkPlayer(log, "before_read"); err != nil {
+		return err
+	}
 	if played.IsZero() || (s.Camera.Pose == nil && !s.rebased) {
 		return ctx.Err()
 	}
@@ -133,7 +141,10 @@ func (s *DollyShot) waitMain(ctx context.Context, id string, played time.Time, l
 			if played.Equal(s.FirstPlayedAt) {
 				move.before, move.requireReply = s.firstBefore, s.rebased
 			}
-			return s.Camera.waitDollyPosition(ctx, move, s.AttemptStartedAt, log)
+			if err := s.Camera.waitDollyPosition(ctx, move, s.AttemptStartedAt, log); err != nil {
+				return err
+			}
+			return s.checkPlayer(log, "arrival")
 		}
 	}
 	return ctx.Err()
@@ -146,7 +157,7 @@ func (f CameraFeedback) waitDollyPosition(ctx context.Context, move cameraMove, 
 	if replayed.After(started) {
 		started = replayed
 	}
-	deadline := started.Add(2200 * time.Millisecond)
+	deadline := started.Add(dollyArrivalTimeout)
 	// A regenerated route must prove arrival, even when the first
 	// available position is from just before this Play.
 	waited, settled := move.requireReply, false

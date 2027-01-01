@@ -177,7 +177,7 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	initial := appcore.DollyShot{Plan: plan, Temporary: true, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg)}
+	initial := appcore.DollyShot{Plan: plan, Temporary: true, PlayerBasis: routes.basis, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg)}
 	err = a.configureDolly(ctx, cfg, &setup, skipBackup, initial.Start)
 	started := time.Now()
 	frame.Backup = setup.Backup
@@ -209,11 +209,13 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	rebased := false
 	for attempt := 1; attempt <= 2; attempt++ {
 		shot := initial
+		shot.PlayerBasis = routes.basis
+		quickRetry := rebased && fast && !paired
 		shot.Views, shot.FirstPath, shot.SecondPath = routes.views, routes.first.Path, routes.second.Path
 		if attempt == 2 {
 			// Rewind only our generated route, without a second backup.
 			if rebased {
-				err = shot.ReloadAfterMove(ctx, cfg.AutoCapture.OSC)
+				err = shot.ReloadAfterMove(ctx, cfg.AutoCapture.OSC, quickRetry)
 			} else {
 				err = appcore.ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, shot.FirstPath)
 			}
@@ -223,8 +225,9 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 			started = time.Now()
 		}
 		shot.AttemptStartedAt = started
-		// Fast pairs start the receivers while the first route settles.
-		if !paired || !fast {
+		// A refreshed fast route waits for a new, settled camera reply
+		// before requesting frames. Open the pipes during that wait.
+		if !quickRetry && (!paired || !fast) {
 			select {
 			case <-ctx.Done():
 				return nil, 0, ctx.Err()
@@ -239,25 +242,31 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 		if err == nil || ctx.Err() != nil || errors.Is(err, appcore.ErrDollyUnchanged) || errors.Is(err, appcore.ErrDollyBlack) {
 			return
 		}
-		if errors.Is(err, appcore.ErrDollyMoved) && (shot.Switched || attempt == 2) {
+		moved := errors.Is(err, appcore.ErrDollyMoved) || errors.Is(err, appcore.ErrDollyPlayerMoved)
+		if moved && (shot.Switched || attempt == 2) {
 			return nil, 0, err
 		}
 		if attempt == 2 {
 			return nil, 0, fmt.Errorf("再撮影に失敗しました（%d台必要%s）。VRChatでSpoutをオンにし、複数視点ではDollyの配信を「複数」にしてください。詳細: %w", setup.Count, discovery, err)
 		}
-		if !errors.Is(err, appcore.ErrDollyMoved) {
+		if !moved {
 			discovery = a.rediscoverDollyInputs(ctx, cfg, l)
 			if paired && fast && !shot.Switched {
 				plan.SeparateInputs = true
 				appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: retry=separate_inputs")
 			}
 		} else if routes.basis != nil {
+			if pauseErr := shot.WaitForPlayerPause(ctx); pauseErr != nil {
+				return nil, 0, pauseErr
+			}
 			next, refreshErr := a.temporaryRoutes(cfg, dir, views, ids, plan, false)
 			if refreshErr != nil {
 				return nil, 0, refreshErr
 			}
 			generated = append(generated, next)
-			if next.basis != nil && *routes.basis != *next.basis {
+			// A player who returned to the original spot still needs a new
+			// Play mark. A displacement recorded on the old Play must expire.
+			if next.basis != nil && (*routes.basis != *next.basis || errors.Is(err, appcore.ErrDollyPlayerMoved)) {
 				routes, rebased = next, true
 				appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: retry=refreshed_player_basis")
 			}

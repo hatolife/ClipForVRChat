@@ -24,6 +24,8 @@ type DollyShot struct {
 	Temporary                     bool
 	ReadZoom                      func() (float64, time.Time, uint64)
 	Camera                        CameraFeedback
+	PlayerBasis                   *CameraPoseConfig
+	shiftAtPlay                   float64
 	FirstPlayedAt                 time.Time
 	firstBefore                   uint64
 	rebased                       bool

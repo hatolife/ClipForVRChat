@@ -178,6 +178,7 @@ func (s *DollyShot) Start(ctx context.Context, cfg AutoCaptureOSCConfig, setup *
 }
 
 func (s *DollyShot) markPlay() {
+	s.shiftAtPlay = s.playerShift()
 	s.FirstPlayedAt, s.firstBefore = s.Camera.mark()
 }
 
@@ -236,8 +237,11 @@ func ReloadCollageDolly(ctx context.Context, cfg AutoCaptureOSCConfig, path stri
 
 // ReloadAfterMove starts a new evidence window only when the world-space
 // targets have changed. Stop/import may themselves trigger pose replies.
-func (s *DollyShot) ReloadAfterMove(ctx context.Context, cfg AutoCaptureOSCConfig) error {
+func (s *DollyShot) ReloadAfterMove(ctx context.Context, cfg AutoCaptureOSCConfig, quick bool) error {
 	s.rebased = true
+	if quick {
+		return reloadDolly(ctx, cfg, s.FirstPath, fastDollyStop, fastDollyImport, s.markPlay)
+	}
 	return reloadDolly(ctx, cfg, s.FirstPath, 200*time.Millisecond, 800*time.Millisecond, s.markPlay)
 }
 

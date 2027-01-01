@@ -357,9 +357,21 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		if err = p.waitFirst(); err != nil {
 			return nil, 0, err
 		}
+		// On a quick refreshed route, the camera may start moving again
+		// while Spout connects. Discard that read before any output.
+		var moved func() bool
+		if fast && shot.rebased {
+			moved = shot.watchMain(p.First[0], cfg.DiagnosticLogPath)
+		}
 		images, first, last, err := stream.readFrames()
 		if err != nil {
 			return nil, 0, err
+		}
+		if err = shot.checkPlayer(cfg.DiagnosticLogPath, "received"); err != nil {
+			return nil, 0, err
+		}
+		if moved != nil && moved() {
+			return nil, 0, ErrDollyMoved
 		}
 		if p.check != nil {
 			originalEnd := last

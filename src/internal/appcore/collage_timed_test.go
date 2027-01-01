@@ -446,7 +446,7 @@ func TestDollyRetryRequiresArrivalAfterNewPlay(t *testing.T) {
 			at = time.Now()
 		}
 	}))
-	if err := shot.ReloadAfterMove(t.Context(), cfg.AutoCapture.OSC); err != nil {
+	if err := shot.ReloadAfterMove(t.Context(), cfg.AutoCapture.OSC, true); err != nil {
 		t.Fatal(err)
 	}
 	if seq == 0 || !shot.FirstPlayedAt.After(at) {
