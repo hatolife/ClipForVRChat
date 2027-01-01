@@ -22,7 +22,7 @@ type StreamRecovery struct {
 	Archive     *StreamParkArchive
 }
 
-var errStreamStuck = errors.New("指定位置への移動を確認できず、離れた構図の映像がほぼ同じだったため保存・投稿を見送りました。VRChatでStreamカメラの操作パネルを開いたままにしてください")
+var errStreamStuck = errors.New("カメラの移動を確認できず、保存・投稿を見送りました。VRChatでStreamカメラの操作パネルを開いたままにしてください。")
 
 // Keep confirmed tracking errors separate from image-based guesses. A miss
 // after a retry is eligible only after parking and a new verified export.
@@ -32,7 +32,8 @@ func (r *AutoCaptureRunner) streamRetryReason(pending []pendingSpoutSessionShot,
 	if r.StreamRecovery == nil || ac.Capture.Mode != "stream" || len(pending) < 2 || r.Config.ScheduledCollage != nil || r.Config.ScheduledSpout != nil || ac.Capture.PreplacedLocalAnchorEnabled() {
 		return ""
 	}
-	missed, repeated, frames := false, true, 0
+	missed, wideMatch := false, false
+	frames, different := 0, 0
 	for _, item := range pending {
 		if _, offTarget := item.captureErr.(trackingPositionError); offTarget && item.outputPath != "" && r.CollageParkingPose != nil {
 			missed = true
@@ -42,8 +43,12 @@ func (r *AutoCaptureRunner) streamRetryReason(pending []pendingSpoutSessionShot,
 		if item.captureErr != nil || item.sessionIndex != frames || !item.primarySender {
 			return ""
 		}
-		if frames > 1 && !item.sameAsFirst && !(allowLayout && item.stableLayout) {
-			repeated = false
+		if frames > 1 {
+			if item.sameAsFirst || (allowLayout && item.stableLayout) {
+				wideMatch = wideMatch || item.wideFromFirst
+			} else {
+				different++
+			}
 		}
 	}
 	if missed {
@@ -52,8 +57,15 @@ func (r *AutoCaptureRunner) streamRetryReason(pending []pendingSpoutSessionShot,
 		}
 		return ""
 	}
-	if repeated && (!observed || allowLayout) {
+	if different == 0 && (!observed || allowLayout) {
 		return "image"
+	}
+	// After parking, motion in one frame can hide a stuck Stream camera.
+	// Require at least three matching frames, including a requested jump of
+	// 1 m or more, and no confirmed arrival. Export and verify the inactive
+	// parking path before replacing anything, exactly as for a full repeat.
+	if ac.Schedule.Enabled && r.CollageParkingPose != nil && allowLayout && wideMatch && frames >= 4 && different == 1 {
+		return "partial_repeat"
 	}
 	return ""
 }
@@ -103,12 +115,15 @@ func (r *AutoCaptureRunner) exportParkedStream(ctx context.Context, c oscClient,
 	var none CameraPoseConfig
 	head, ok := r.recoveryHead()
 	if !ok || !strings.EqualFold(c.host, "localhost") && c.host != "127.0.0.1" || recovery == nil || recovery.Idle == nil || recovery.Listen == nil ||
-		r.Feedback.Pose == nil || r.Feedback.DollyStoppedSince == nil || !recovery.Idle(ctx) {
+		r.Feedback.Pose == nil || r.Feedback.DollyStoppedSince == nil {
 		return "", none, errStreamStuck
+	}
+	if !recovery.Idle(ctx) {
+		return "", none, fmt.Errorf("Spout配信とDollyの停止を確認できません。%w", errStreamStuck)
 	}
 	replies, release := recovery.Listen()
 	if replies == nil {
-		return "", none, errStreamStuck
+		return "", none, fmt.Errorf("Dollyの書き出しを開始できません。%w", errStreamStuck)
 	}
 	defer release()
 	start := time.Now()
@@ -120,16 +135,19 @@ func (r *AutoCaptureRunner) exportParkedStream(ctx context.Context, c oscClient,
 	case <-ctx.Done():
 		return "", none, ctx.Err()
 	case <-time.After(1500 * time.Millisecond):
-		return "", none, errStreamStuck
+		return "", none, fmt.Errorf("Dollyの書き出し応答がありません。%w", errStreamStuck)
 	case path := <-replies:
 		setup := DollySetup{Path: filepath.Join(dir, "park.json")}
 		if backupDollySince(path, &setup, start) != nil {
-			return "", none, errStreamStuck
+			return "", none, fmt.Errorf("Dollyの書き出しファイルを確認できません。%w", errStreamStuck)
 		}
 		data, err := os.ReadFile(setup.Backup)
 		pose, valid := streamParkingPath(data, head)
-		if err != nil || !valid || !recovery.Idle(ctx) {
-			return "", none, errStreamStuck
+		if err != nil || !valid {
+			return "", none, fmt.Errorf("退避用の経路を確認できず、現在の経路を維持しました。%w", errStreamStuck)
+		}
+		if !recovery.Idle(ctx) {
+			return "", none, fmt.Errorf("書き出し後にDollyの停止を確認できません。%w", errStreamStuck)
 		}
 		recovery.Archive.keepBackup(check, path, data)
 		return setup.Backup, pose, nil

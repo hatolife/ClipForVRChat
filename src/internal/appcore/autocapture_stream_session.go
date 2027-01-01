@@ -47,6 +47,7 @@ type pendingSpoutSessionShot struct {
 	primarySender bool
 	sameAsFirst   bool
 	stableLayout  bool
+	wideFromFirst bool
 	streamInfo    SpoutCaptureResult
 	outputConfig  AutoCaptureConfig
 	captureErr    error
@@ -197,7 +198,8 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		} else {
 			distance := cameraDistance(firstMove.pose.Position, r.lastMove.pose.Position)
 			separated = separated || distance >= .5
-			wide = wide || distance >= 1
+			item.wideFromFirst = distance >= 1
+			wide = wide || item.wideFromFirst
 		}
 		waitElapsed := time.Since(waitStarted)
 		diagAutoCapture(logPath, "shot wait end: batch_id=%q shot_id=%q view_id=%q duration_ms=%d", batchID, shotID, view.ID, waitElapsed.Milliseconds())

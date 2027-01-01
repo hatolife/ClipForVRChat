@@ -131,7 +131,7 @@ func TestRecoveryViewUsesCurrentBasisAndKeepsExactOffsets(t *testing.T) {
 // Model the VRChat failure: OSC acknowledges other controls but Pose never
 // gets a response, and five numbered frames all show the same viewpoint.
 func TestStuckStreamRecovery(t *testing.T) {
-	for _, stage := range []string{"recover", "off target", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
+	for _, stage := range []string{"recover", "off target", "partial after park", "partial with arrival", "two changed after park", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
 		t.Run(stage, func(t *testing.T) {
 			preserveBatchTestHooks(t)
 			cfg := retentionConfig(t)
@@ -151,6 +151,12 @@ func TestStuckStreamRecovery(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			r := AutoCaptureRunner{Config: cfg, RequireSession: true}
+			partial := stage == "partial after park" || stage == "partial with arrival" || stage == "two changed after park"
+			if partial {
+				ac.Schedule.Enabled = true
+				r.Config = cfg
+				r.CollageParkingPose = func() *CameraPoseConfig { return &CameraPoseConfig{Position: CameraVector3Config{Y: -99}} }
+			}
 			if stage == "off target" {
 				// A missing middle frame must not shift the session indices used
 				// for recovery. LookAtMe is enabled for this view only.
@@ -198,7 +204,7 @@ func TestStuckStreamRecovery(t *testing.T) {
 						seq++
 						at = time.Now()
 					}
-					if stage == "fresh pose" {
+					if stage == "fresh pose" || stage == "partial with arrival" {
 						seq++
 						at = time.Now()
 					}
@@ -263,6 +269,10 @@ func TestStuckStreamRecovery(t *testing.T) {
 							stable = stage == "still animated" || sessions == 1 && (stage != "different layout" || captures != 4)
 							same = false
 						}
+						if partial {
+							stable = sessions == 1 && captures < 5 && (stage != "two changed after park" || captures < 4)
+							same = false
+						}
 						sender := "VRCSender1"
 						if stage == "wrong sender" {
 							sender = "other"
@@ -297,7 +307,7 @@ func TestStuckStreamRecovery(t *testing.T) {
 				t.Fatal("left playback, listener or flying active")
 			}
 			switch stage {
-			case "recover", "animated", "unrelated pose", "off target":
+			case "recover", "animated", "unrelated pose", "off target", "partial after park":
 				wantShots := 10
 				if stage == "off target" {
 					wantShots = 9
@@ -318,6 +328,9 @@ func TestStuckStreamRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "user path", "already playing":
+				if stage == "user path" && (err == nil || !strings.Contains(err.Error(), "現在の経路を維持")) {
+					t.Fatalf("missing explanation for preserved user path: %v", err)
+				}
 				if !errors.Is(err, errStreamStuck) || imports != 0 || len(res) != 0 || finishes != 0 || stage == "already playing" && exports != 0 {
 					t.Fatalf("unsafe retry: %v", err)
 				}
@@ -355,4 +368,39 @@ func TestTrackingRetryRequiresParkingAndValidOtherInputs(t *testing.T) {
 	slots[1].captureErr = trackingPositionError(2)
 	slots[1].outputPath = ""
 	check("")
+}
+
+func TestPartialRepeatNeedsWideMatchingViewsOnScheduledPark(t *testing.T) {
+	r := AutoCaptureRunner{Config: DefaultConfig(), StreamRecovery: &StreamRecovery{}}
+	r.Config.AutoCapture.Capture.Mode = "stream"
+	r.Config.AutoCapture.Schedule.Enabled = true
+	r.CollageParkingPose = func() *CameraPoseConfig { return nil }
+	slots := []pendingSpoutSessionShot{
+		{primarySender: true, sessionIndex: 1},
+		{primarySender: true, sessionIndex: 2, stableLayout: true},
+		{primarySender: true, sessionIndex: 3, sameAsFirst: true},
+		{primarySender: true, sessionIndex: 4, wideFromFirst: true},
+	}
+	if got := r.streamRetryReason(slots, false, true); got != "" {
+		t.Fatal("only the different shot was far away", got)
+	}
+	slots[1].wideFromFirst = true
+	if got := r.streamRetryReason(slots, false, true); got != "partial_repeat" {
+		t.Fatal("missing partial repeat", got)
+	}
+	if got := r.streamRetryReason(slots, true, false); got != "" {
+		t.Fatal("confirmed or ambiguous arrival", got)
+	}
+	if got := r.streamRetryReason(append(slots[:2:2], pendingSpoutSessionShot{primarySender: true, sessionIndex: 3}), false, true); got != "" {
+		t.Fatal("a single matching pair is not enough", got)
+	}
+	r.Config.AutoCapture.Schedule.Enabled = false
+	if got := r.streamRetryReason(slots, false, true); got != "" {
+		t.Fatal("manual capture", got)
+	}
+	r.Config.AutoCapture.Schedule.Enabled = true
+	r.CollageParkingPose = nil
+	if got := r.streamRetryReason(slots, false, true); got != "" {
+		t.Fatal("ordinary capture without parking", got)
+	}
 }
