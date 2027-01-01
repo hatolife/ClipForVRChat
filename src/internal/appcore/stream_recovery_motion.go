@@ -47,6 +47,8 @@ func (f CameraFeedback) streamArrival(move cameraMove) (float64, float64, bool) 
 
 const streamRenderDelay = 90 * time.Millisecond
 
+var errStreamArrivalTimeout = errors.New("VRChatから指定したカメラ位置と向きの応答がありませんでした")
+
 // Require positive feedback for each replacement, including the first.
 // OSC stops repeating Pose once the camera comes to rest. A stable sample
 // from this play can still confirm the position after the render delay.
@@ -76,7 +78,8 @@ func (f CameraFeedback) waitStreamArrival(ctx context.Context, move cameraMove, 
 			near = time.Time{}
 		}
 		if time.Now().After(deadline) {
-			return errors.New("VRChatから指定したカメラ位置と向きの応答がありませんでした")
+			diagAutoCapture(log, "stream recovery timeout: error_m=%.4f angle_deg=%.2f", distance, angle)
+			return errStreamArrivalTimeout
 		}
 		if !sleepContext(ctx, 12*time.Millisecond) {
 			return ctx.Err()
@@ -121,7 +124,11 @@ func (r *AutoCaptureRunner) atStreamPose(ctx context.Context, c oscClient, path 
 	if err = c.sendBool("/dolly/Play", true); err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, r.stopRecovery(c)) }()
+	defer func() {
+		if stopErr := r.stopRecovery(c); stopErr != nil {
+			err = errors.Join(err, stopErr)
+		}
+	}()
 	if err = r.Feedback.waitStreamArrival(ctx, move, r.Config.DiagnosticLogPath); err != nil {
 		return err
 	}

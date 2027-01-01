@@ -177,8 +177,8 @@ func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, di
 	ac := r.Config.AutoCapture
 	state := ac.Restore.Snapshot
 	tracking := state.LookAtMe != nil && *state.LookAtMe
-	changed := false
-	for i := range pending {
+	changed, retried := false, false
+	for i := 0; i < len(pending); {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -225,9 +225,17 @@ func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, di
 			diagAutoCapture(log, "stream recovery shot: index=%d tracking=%t same_as_first=%t", i+1, tracking, frame.SameAsFirst)
 			return nil
 		})
+		// Only the unwrapped timeout precedes Capture and a confirmed stop.
+		// Re-resolve this view once per batch. Never repeat a recorded frame.
+		if err == errStreamArrivalTimeout && !retried && ctx.Err() == nil && r.StreamRecovery.Idle(ctx) {
+			retried = true
+			diagAutoCapture(log, "stream recovery retry: index=%d", i+1)
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("構図%dを再撮影できませんでした。%w", i+1, err)
 		}
+		i++
 	}
 	if !changed {
 		return errors.New("カメラの移動後も映像が切り替わらず、保存・投稿を見送りました。Spoutの送信元を確認してください")

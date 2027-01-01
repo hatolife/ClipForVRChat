@@ -131,7 +131,7 @@ func TestRecoveryViewUsesCurrentBasisAndKeepsExactOffsets(t *testing.T) {
 // Model the VRChat failure: OSC acknowledges other controls but Pose never
 // gets a response, and five numbered frames all show the same viewpoint.
 func TestStuckStreamRecovery(t *testing.T) {
-	for _, stage := range []string{"recover", "off target", "partial after park", "partial with arrival", "two changed after park", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
+	for _, stage := range []string{"recover", "arrival retry", "still displaced", "off target", "partial after park", "partial with arrival", "two changed after park", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
 		t.Run(stage, func(t *testing.T) {
 			preserveBatchTestHooks(t)
 			cfg := retentionConfig(t)
@@ -238,6 +238,9 @@ func TestStuckStreamRecovery(t *testing.T) {
 					playing = e.TypeTags == ",T"
 					if playing {
 						pose, at, seq = route, time.Now(), seq+1
+						if stage == "arrival retry" && imports == 2 || stage == "still displaced" && imports <= 2 {
+							pose.Position.X++
+						}
 						if stage == "cancel" && imports == 2 {
 							cancel()
 						}
@@ -307,12 +310,15 @@ func TestStuckStreamRecovery(t *testing.T) {
 				t.Fatal("left playback, listener or flying active")
 			}
 			switch stage {
-			case "recover", "animated", "unrelated pose", "off target", "partial after park":
-				wantShots := 10
+			case "recover", "arrival retry", "animated", "unrelated pose", "off target", "partial after park":
+				wantShots, wantImports := 10, 6
+				if stage == "arrival retry" {
+					wantImports++
+				}
 				if stage == "off target" {
 					wantShots = 9
 				}
-				if err != nil || len(res) != 5 || shots != wantShots || aborts != 1 || finishes != 1 || exports != 1 || imports != 6 || route.Position.Y != -99 {
+				if err != nil || len(res) != 5 || shots != wantShots || aborts != 1 || finishes != 1 || exports != 1 || imports != wantImports || route.Position.Y != -99 {
 					t.Fatalf("retry failed: %v, shots=%d aborts=%d finishes=%d exports=%d imports=%d pose=%+v", err, shots, aborts, finishes, exports, imports, route)
 				}
 				for _, x := range res {
@@ -320,7 +326,10 @@ func TestStuckStreamRecovery(t *testing.T) {
 						t.Fatalf("missing image: %+v", x)
 					}
 				}
-			case "cancel", "still frozen", "still animated":
+			case "cancel", "still frozen", "still animated", "still displaced":
+				if stage == "still displaced" && (!errors.Is(err, errStreamArrivalTimeout) || shots != 5 || imports != 3) {
+					t.Fatalf("unexpected recovery after timeout: err=%v shots=%d imports=%d", err, shots, imports)
+				}
 				if err == nil || len(res) != 0 || finishes != 0 || aborts != 2 || route.Position.Y != -99 {
 					t.Fatalf("partial output or park missing after %v, imports %d", err, imports)
 				}
