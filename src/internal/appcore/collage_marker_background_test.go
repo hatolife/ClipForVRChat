@@ -170,3 +170,42 @@ func TestDollyMarkerSmallerLingeringRing(t *testing.T) {
 		t.Fatal("solid blue patch", found)
 	}
 }
+
+func TestDollyMarkerOverlappingLensRims(t *testing.T) {
+	// The small lens sits close enough for the bright ring of the
+	// active lens to fall inside its surrounding area.
+	size := image.Pt(1280, 720)
+	active := dollyLens{220, 200, 23, true}
+	old := dollyLens{280, 207, 23, true}
+	im := markerOnWall(size, active)
+	for j := -10; j <= 10; j++ {
+		for i := -10; i <= 10; i++ {
+			q := i*i + j*j
+			if q >= 64 && q <= 100 {
+				im.SetRGBA(old.x+i, old.y+j, color.RGBA{28, 122, 217, 255})
+			}
+		}
+	}
+	if old.visible(im) {
+		t.Fatal("test needs overlapping cyan rings")
+	}
+	if got := active.nearby(im); !slices.Equal(got, []dollyLens{old}) {
+		t.Fatal("small lens next to active one", got)
+	}
+	job := markerExposure{lenses: []dollyLens{active, old}}
+	clean := stripeFrame(size.X, size.Y, color.RGBA{3, 2, 1, 255})
+	out := job.fromBackground(im, clean, clean)
+	if out == nil || out.RGBAAt(old.x, old.y-9) != clean.RGBAAt(old.x, old.y-9) {
+		t.Fatal("small lens remains")
+	}
+	// A neighbouring blue decoration that extends beyond the known
+	// lens must still disqualify the candidate.
+	for y := -14; y <= 14; y++ {
+		for x := 40; x <= 57; x++ {
+			im.SetRGBA(old.x+x, old.y+y, color.RGBA{28, 122, 217, 255})
+		}
+	}
+	if got := active.nearby(im); len(got) != 0 {
+		t.Fatal("unrelated blue object", got)
+	}
+}

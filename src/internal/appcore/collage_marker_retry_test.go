@@ -267,7 +267,7 @@ func TestDollyMarkerBehindInteriorBand(t *testing.T) {
 		t.Fatal("unrelated gradient away from the other cameras")
 	}
 	// A small head turn can shift the band away from either lens.
-	// Only a visible gradient bracketed by confirmed cameras qualifies.
+	// A gradient on an unrelated object must not shift the camera.
 	for _, index := range []int{0, 2} {
 		d, ok := projectDollyLens(src.Rect.Size(), shot.Views[1], shot.Views[index], 45, true)
 		if !ok {
@@ -284,7 +284,20 @@ func TestDollyMarkerBehindInteriorBand(t *testing.T) {
 	if len(jobs) != 1 || len(jobs[0].lenses) != 2 || jobs[0].innerBand {
 		t.Fatal("unrelated gradient on the outside")
 	}
-	addStripe(src, 232, 284, color.RGBA{64, 58, 52, 255})
+	// The inner obstruction can lie outside both markers, with the
+	// same broad highlight as the two outer edges. Both sides were
+	// observed when the player changed their direction.
+	for _, x := range []int{232, 370, 731} {
+		for j := range 52 {
+			g := byte(min(66, 14+min(j, 51-j)*6))
+			addStripe(src, x+j, x+j+1, color.RGBA{0, g, g / 2, 255})
+		}
+		jobs = shot.markerExposures(plan, images)
+		if len(jobs) != 1 || !jobs[0].innerBand {
+			t.Fatalf("missed matching band at %d", x)
+		}
+		addStripe(src, x, x+52, color.RGBA{64, 58, 52, 255})
+	}
 	addGradient(528)
 	jobs = shot.markerExposures(plan, images)
 	if len(jobs) != 1 || !jobs[0].innerBand {

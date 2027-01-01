@@ -97,13 +97,15 @@ func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []
 			}
 		}
 		if len(job.panels) > 0 && len(job.lenses) > 0 {
-			// The near obstruction can slide between the two cameras as
-			// the player turns. Require a camera on each side and an
-			// exposed strip in this layout before changing the position.
-			if !job.innerBand && !band.Empty() &&
-				slices.ContainsFunc(job.lenses, func(d dollyLens) bool { return d.x < band.Min.X }) &&
-				slices.ContainsFunc(job.lenses, func(d dollyLens) bool { return d.x >= band.Max.X }) {
-				job.innerBand = slices.ContainsFunc(job.panels, func(k int) bool { return plan.UsesSource(k, src.Rect, band.Add(src.Rect.Min)) })
+			// A turn can shift a near-camera band between the lenses or
+			// outside them. Require the optical profile of the outer edges
+			// when the visible cameras are all on the same side.
+			if !job.innerBand && !band.Empty() && slices.ContainsFunc(job.panels, func(k int) bool {
+				return plan.UsesSource(k, src.Rect, band.Add(src.Rect.Min))
+			}) {
+				between := slices.ContainsFunc(job.lenses, func(d dollyLens) bool { return d.x < band.Min.X }) &&
+					slices.ContainsFunc(job.lenses, func(d dollyLens) bool { return d.x >= band.Max.X })
+				job.innerBand = between || matchesDollyEdge(src, job.zoom, band)
 			}
 			jobs = append(jobs, job)
 		}

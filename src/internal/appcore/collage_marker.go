@@ -57,6 +57,12 @@ func lensGlint(p []byte) bool {
 }
 
 func (d dollyLens) visible(src *image.RGBA) bool {
+	return d.visibleBeside(src, dollyLens{})
+}
+
+// When two outlines overlap, the larger lens contributes cyan pixels to
+// the smaller one's surround. Discount only that already confirmed disc.
+func (d dollyLens) visibleBeside(src *image.RGBA, neighbor dollyLens) bool {
 	// Only scan the predicted lens and its immediate surroundings. Use
 	// source-relative offsets, including for a nonzero-origin subimage.
 	area := d.area().Intersect(image.Rectangle{Max: src.Rect.Size()})
@@ -80,7 +86,8 @@ func (d dollyLens) visible(src *image.RGBA) bool {
 				if lensGlint(rgb) {
 					glint++
 				}
-			} else if dist <= rr*9 {
+			} else if dist <= rr*9 && (neighbor.radius == 0 ||
+				(x-neighbor.x)*(x-neighbor.x)+(y-neighbor.y)*(y-neighbor.y) > 2*neighbor.radius*neighbor.radius) {
 				outside++
 			}
 		}
@@ -289,5 +296,5 @@ func (d dollyLens) smallRing(src *image.RGBA, x, y int) (dollyLens, bool) {
 			}
 		}
 	}
-	return candidate, arcs == 15 && hole*8 < count && ring*3 >= count*2 && candidate.visible(src)
+	return candidate, arcs == 15 && hole*8 < count && ring*3 >= count*2 && candidate.visibleBeside(src, d)
 }

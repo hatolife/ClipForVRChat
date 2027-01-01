@@ -212,3 +212,36 @@ func innerDollyStripe(src *image.RGBA, zoom float64) image.Rectangle {
 	}
 	return image.Rectangle{}
 }
+
+// The same near-camera obstruction can move to the far side of both
+// lenses. There we require the width, broad bright centre and intensity
+// of a real camera edge, in addition to the gradient and two outer bands
+// checked by innerDollyStripe. An isolated green column is not enough.
+func matchesDollyEdge(src *image.RGBA, zoom float64, band image.Rectangle) bool {
+	offset := int(math.Round(float64(src.Rect.Dy()) * zoom / 65))
+	width := band.Dx()
+	if offset <= 0 || width*10 < offset || width*5 > offset || !band.In(image.Rectangle{Max: src.Rect.Size()}) {
+		return false
+	}
+	mid, _ := dollyColumn(src, band.Min.X+width/2)
+	if mid < 36 {
+		return false
+	}
+	for _, x := range []int{band.Min.X + width/4, band.Max.X - width/4} {
+		light, _ := dollyColumn(src, x)
+		if light*4 < 3*mid || light*4 > 5*mid {
+			return false
+		}
+	}
+	w := src.Rect.Dx()
+	for _, x := range []int{w/2 - offset, w/2 + offset} {
+		if x < 0 || x >= w {
+			continue
+		}
+		peak, _ := dollyColumn(src, x)
+		if max(peak, mid)-min(peak, mid) <= max(5, mid/10) {
+			return true
+		}
+	}
+	return false
+}
