@@ -1,0 +1,201 @@
+package appcore
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/draw"
+	"strings"
+	"testing"
+
+	"github.com/hatolife/ClipForVRChat/internal/collage"
+)
+
+func stripeFrame(w, h int, fill color.RGBA) *image.RGBA {
+	m := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(m, m.Rect, image.NewUniform(fill), image.Point{}, draw.Src)
+	return m
+}
+
+func addStripe(m *image.RGBA, first, end int, c color.RGBA) {
+	draw.Draw(m, image.Rect(first, 0, end, m.Rect.Max.Y), image.NewUniform(c), image.Point{}, draw.Src)
+}
+
+func TestDollyStripeFromSpout(t *testing.T) {
+	for _, tc := range []struct {
+		zoom                         float64
+		left0, left1, right0, right1 int
+	}{
+		{45, 374, 470, 3335, 3489},
+		{45, 361, 503, 3371, 3474},
+		{40, 571, 640, 3174, 3318},
+		{50, 225, 308, 3496, 3659},
+	} {
+		// Half-size copy of measured source geometry, without any player data.
+		m := stripeFrame(1920, 1080, color.RGBA{84, 67, 49, 255})
+		for _, green := range []color.RGBA{{0, 179, 131, 255}, {0, 66, 38, 255}} {
+			addStripe(m, tc.left0/2, tc.left1/2, green)
+			addStripe(m, tc.right0/2, tc.right1/2, green)
+			inset := dollyStripeInset(m, tc.zoom, 0, m.Rect.Dx())
+			if dollyStripeInset(m, tc.zoom, 0, tc.left0/2) != 0 || dollyStripeInset(m, tc.zoom, tc.right1/2, 1920) != 0 || dollyStripeInset(m, tc.zoom, tc.left1/2, tc.right0/2) != 0 {
+				t.Error("cropped a panned or zoomed panel with no visible stripe")
+			}
+			want := max(tc.left1/2, 1920-tc.right0/2)
+			if inset < want || inset > want+22 {
+				t.Errorf("zoom %.0f: inset %d for edge %d", tc.zoom, inset, want)
+			}
+		}
+	}
+}
+
+func TestDollyStripeOneDarkEdge(t *testing.T) {
+	// In a dark world only the inner slope of one band remained visible.
+	for _, right := range []bool{false, true} {
+		m := stripeFrame(1024, 576, color.RGBA{75, 75, 75, 255})
+		// Only the columns opposite the visible band are known to be dark.
+		addStripe(m, 101, 137, color.RGBA{0, 0, 0, 255})
+		addStripe(m, 1024-137, 1024-101, color.RGBA{0, 0, 0, 255})
+		for i := range 15 {
+			x := 121 + i
+			if right {
+				x = 1023 - x
+			}
+			addStripe(m, x, x+1, color.RGBA{0, byte(14 + i*2), byte(6 + i), 255})
+		}
+		addStripe(m, 180, 840, color.RGBA{38, 33, 25, 255})
+		if inset := dollyStripeInset(m, 45, 0, m.Rect.Dx()); inset < 143 || inset > 150 {
+			t.Errorf("inset %d with right=%v", inset, right)
+		}
+		if right {
+			addStripe(m, 121, 136, color.RGBA{26, 32, 39, 255})
+		} else {
+			addStripe(m, 1024-136, 1024-121, color.RGBA{26, 32, 39, 255})
+		}
+		if got := dollyStripeInset(m, 45, 0, m.Rect.Dx()); got != 0 {
+			t.Fatalf("unpaired dark edge trimmed %d", got)
+		}
+	}
+}
+
+func TestDollyStripeRejectsOrdinaryGreen(t *testing.T) {
+	green := color.RGBA{0, 179, 131, 255}
+	for _, kind := range []string{"wall", "single", "green on black", "dim on black", "two thin lines", "wrong zoom", "short", "texture", "too wide", "plain green", "off center", "wide angle"} {
+		t.Run(kind, func(t *testing.T) {
+			m := stripeFrame(960, 540, color.RGBA{54, 36, 23, 255})
+			zoom := 45.
+			addStripe(m, 92, 119, green)
+			addStripe(m, 835, 872, green)
+			switch kind {
+			case "wall":
+				m = stripeFrame(960, 540, green)
+			case "single":
+				addStripe(m, 835, 872, color.RGBA{54, 36, 23, 255})
+			case "green on black", "dim on black":
+				m = stripeFrame(960, 540, color.RGBA{0, 0, 0, 255})
+				c := green
+				if kind == "dim on black" {
+					c = color.RGBA{0, 42, 22, 255}
+				}
+				addStripe(m, 92, 119, c)
+			case "two thin lines":
+				m = stripeFrame(960, 540, color.RGBA{28, 27, 51, 255})
+				addStripe(m, 106, 108, green)
+				addStripe(m, 854, 856, green)
+			case "wrong zoom":
+				zoom = 50
+			case "wide angle":
+				zoom = 24
+			case "short":
+				draw.Draw(m, image.Rect(0, 0, 960, 120), image.White, image.Point{}, draw.Src)
+			case "texture":
+				for y := range 540 {
+					if y%27 >= 12 {
+						draw.Draw(m, image.Rect(0, y, 960, y+1), image.NewUniform(color.RGBA{0, 68, 45, 255}), image.Point{}, draw.Src)
+					}
+				}
+			case "too wide":
+				addStripe(m, 0, 151, green)
+				addStripe(m, 808, 960, green)
+			case "plain green":
+				addStripe(m, 92, 119, color.RGBA{0, 190, 0, 255})
+			case "off center":
+				m = stripeFrame(960, 540, color.RGBA{0, 0, 0, 255})
+				addStripe(m, 138, 158, green)
+				addStripe(m, 802, 822, green)
+			}
+			if got := dollyStripeInset(m, zoom, 0, m.Rect.Dx()); got != 0 {
+				t.Fatalf("unexpected crop %d", got)
+			}
+		})
+	}
+}
+
+func TestDollyStripeOnlyWhereVisible(t *testing.T) {
+	ids := []string{"a", "b", "c"}
+	l := collage.Layout{Width: 1024, Height: 576, Cuts: []collage.Cut{
+		{Position: .6, Width: 4, Color: "#ffffff"},
+		{Path: "1", Horizontal: true, Position: .5, Width: 4, Color: "#ffffff"},
+	}, Panels: []collage.Panel{
+		{Path: "0", View: "a", Zoom: 1},
+		{Path: "10", View: "b", Zoom: 1, Target: &collage.Placement{X: .491, Y: .49}},
+		{Path: "11", View: "c", Zoom: 1},
+	}}
+	plan, err := l.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := stripeFrame(1920, 1080, color.RGBA{63, 44, 35, 255})
+	for _, x := range []int{185, 1670} {
+		addStripe(marked, x, x+66, color.RGBA{0, 179, 131, 255})
+	}
+	addStripe(marked, 955, 965, color.RGBA{255, 0, 0, 255})
+	clean := stripeFrame(1920, 1080, color.RGBA{0, 179, 131, 255})
+	original := []image.Image{marked, marked, clean}
+	before, err := plan.Render(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := 0
+	shot := DollyShot{Plan: PlanFixedDolly(ids), Feedback: "暗転検出　枠3は暗いまま元の画像を維持", retained: []int{2}}
+	pair := shot.Plan.WithPreview(func(in []image.Image) {
+		kept++
+		if in[0] != marked || in[1] == marked || in[2] != clean || in[1].Bounds().Min.X < 251 {
+			t.Fatal("preview crop or unaffected frames differ")
+		}
+	})
+	pair.beforeRender = func(p *collage.Plan, in []image.Image) { shot.trimDollyStripes(p, in, "") }
+	img, span, err := pair.render(plan, append([]image.Image(nil), original...), 57)
+	if err != nil || span != 57 || kept != 1 || img.Rect != before.Rect || !strings.Contains(shot.Feedback, "枠2の緑の帯") || !strings.HasPrefix(shot.Feedback, "暗転検出") {
+		t.Fatalf("render %v %v %v %s", err, span, kept, shot.Feedback)
+	}
+	greenBefore := 0
+	for y := range img.Rect.Dy() {
+		for x := range img.Rect.Dx() {
+			a, b := before.RGBAAt(x, y), img.RGBAAt(x, y)
+			if x < 616 || y >= 286 || (a.R == 255 && a.G == 255) {
+				if a != b {
+					t.Fatalf("changed unaffected panel or divider at %d,%d", x, y)
+				}
+				continue
+			}
+			if a.G == 179 {
+				greenBefore++
+			}
+			if b.G == 179 {
+				t.Fatalf("green remained at %d,%d", x, y)
+			}
+			if a.R == 255 && a.G == 0 && b.R != 255 {
+				t.Fatalf("center moved at %d,%d", x, y)
+			}
+		}
+	}
+	ordinary, _, err := (&CollageStream{plan: plan}).render(original, 57, nil)
+	if greenBefore == 0 || err != nil || !bytes.Equal(ordinary.Pix, before.Pix) {
+		t.Fatal("missing green control or changed regular stream")
+	}
+	keptDark := []image.Image{clean, clean, marked}
+	shot.trimDollyStripes(plan, keptDark, "")
+	if keptDark[2] != marked {
+		t.Fatal("modified a retained dark frame")
+	}
+}

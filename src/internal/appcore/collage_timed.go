@@ -19,21 +19,22 @@ type dollyZoomChange struct {
 	unconfirmed bool
 }
 
+func (s *DollyShot) viewZoom(id string) float64 {
+	for _, v := range s.Views {
+		if v.ID == id && v.Zoom != nil {
+			return *v.Zoom
+		}
+	}
+	return userCameraZoomDefault
+}
+
 // Only sender 1 has OSC feedback. Do not make it a prerequisite for
 // installations without a receiver, or assume a reply for unchanged zoom.
 func (s *DollyShot) zoomChange() dollyZoomChange {
 	if len(s.Plan.Second) == 0 {
 		return dollyZoomChange{}
 	}
-	zoom := func(id string) float64 {
-		for _, v := range s.Views {
-			if v.ID == id && v.Zoom != nil {
-				return *v.Zoom
-			}
-		}
-		return userCameraZoomDefault
-	}
-	from, to := zoom(s.Plan.First[0]), zoom(s.Plan.Second[0])
+	from, to := s.viewZoom(s.Plan.First[0]), s.viewZoom(s.Plan.Second[0])
 	if math.Abs(from-to) <= .1 {
 		return dollyZoomChange{}
 	}

@@ -278,6 +278,13 @@ func (p *Plan) crop(i int, b image.Rectangle) (left, top, step float64) {
 	return
 }
 
+// SourceColumns returns the smallest interval [start, end) of source
+// columns sampled by a panel box, relative to b.Min.X.
+func (p *Plan) SourceColumns(i int, b image.Rectangle) (start, end int) {
+	left, _, step := p.crop(i, b)
+	return int(left + .5*step), int(left+(float64(p.boxes[i].Dx())-.5)*step) + 1
+}
+
 func (p *Plan) Mapping(i int, b image.Rectangle) Mapping {
 	left, top, step := p.crop(i, b)
 	x, y := float64(p.boxes[i].Min.X), float64(p.boxes[i].Min.Y)

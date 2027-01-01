@@ -1,0 +1,150 @@
+package appcore
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/hatolife/ClipForVRChat/internal/collage"
+)
+
+// 固定DollyのSpout原画に、レンズの左右を縦断する細い緑の帯が
+// 写り込むことがある。合成後では片側や暗い部分しか残らないため、
+// 受信したままの画像で判定する。通常のSpoutやファイルは対象外。
+type dollyStripe struct {
+	start, end int // 外端からの距離
+	low, peak  int
+}
+
+func dollyColumn(src *image.RGBA, x int) (green int, black bool) {
+	const samples = 24
+	var hits, dark int
+	low, high := 255, 0
+	for i := range samples {
+		y := (2*i + 1) * src.Rect.Dy() / (2 * samples)
+		off := y*src.Stride + x*4
+		pix := src.Pix[off : off+3]
+		r, g, b := int(pix[0]), int(pix[1]), int(pix[2])
+		if max(r, g, b) <= 4 {
+			dark++
+		}
+		if r <= max(4, g/8) && g >= 12 && b*4 >= g && b*5 <= g*4 {
+			hits++
+			low, high = min(low, g), max(high, g)
+		}
+	}
+	// 緑の服や木々とは異なり、同じ列内では明るさがほぼ一定。
+	if hits >= samples-2 && high-low <= max(5, high/12) {
+		green = high
+	}
+	return green, dark >= samples-1
+}
+
+// 周辺の背景が明るくても、反対側の帯と重なる列だけを照合する。
+func (band dollyStripe) oppositeBlack(src *image.RGBA, side int) bool {
+	dark := 0
+	for i := band.start; i < band.end; i++ {
+		x := i
+		if side == 1 {
+			x = src.Rect.Dx() - 1 - i
+		}
+		if _, black := dollyColumn(src, x); black {
+			dark++
+		}
+	}
+	return dark*3 >= (band.end-band.start)*2
+}
+
+// 3840x2160・ズーム45で中心から約1495px。40と50でも
+// 高さ×ズームに比例して移動した。対応する左右の狭い範囲だけを調べる。
+func dollyStripeInset(src *image.RGBA, zoom float64, left, right int) int {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	offset := int(math.Round(float64(h) * zoom / 65))
+	if w < 256 || h < 128 || offset < w/3 || offset > w/2 {
+		return 0
+	}
+	center, radius := w/2-offset, offset/12
+	first, last := max(0, center-radius), center+radius
+	// 狭い枠や拡大済みの枠で、両側とも範囲外なら原画をそのまま使う。
+	if (left >= last && right <= w-last) || right <= first || left >= w-first {
+		return 0
+	}
+	var bands [2]dollyStripe
+	for side := range bands {
+		var run dollyStripe
+		for i := first; i < last; i++ {
+			x := i
+			if side == 1 {
+				x = w - 1 - i
+			}
+			g, _ := dollyColumn(src, x)
+			if g == 0 {
+				run = dollyStripe{}
+				continue
+			}
+			if run.end == 0 {
+				run.start, run.low = i, g
+			}
+			run.end = i + 1
+			run.low, run.peak = min(run.low, g), max(run.peak, g)
+			if old := bands[side]; run.end-run.start > old.end-old.start {
+				bands[side] = run
+			}
+		}
+	}
+	margin, visible := 0, false
+	for side, b := range bands {
+		// 暗い部屋では一方の帯が完全に黒くなる場合がある。
+		// 反対側が暗い緑で、対応位置の大半も黒い場合に限る。
+		other := bands[1-side]
+		if b.end == 0 && other.peak <= 70 && other.peak-other.low >= 12 && other.oppositeBlack(src, side) {
+			continue
+		}
+		if b.end-b.start < w/125 || b.end-b.start > w/18 || b.end == last || b.start > center+radius/2 || b.end < center-radius/2 {
+			return 0
+		}
+		lo, hi := b.start, b.end
+		if side == 1 {
+			lo, hi = w-hi, w-lo
+		}
+		if left < hi && right > lo {
+			visible = true
+		}
+		margin = max(margin, b.end)
+	}
+	if !visible {
+		return 0
+	}
+	// 色が薄れる境界も含め、左右を同じだけ除いて中心を保つ。
+	padding := max(2, w/192)
+	if max(bands[0].peak, bands[1].peak) <= 70 {
+		padding *= 2
+	}
+	return margin + padding
+}
+
+func (s *DollyShot) trimDollyStripes(plan *collage.Plan, images []image.Image, log string) {
+	var corrected []string
+	for i, img := range images {
+		src, ok := img.(*image.RGBA)
+		if !ok || src == nil || slices.Contains(s.retained, i) {
+			continue
+		}
+		b := src.Bounds()
+		left, right := plan.SourceColumns(i, b)
+		margin := dollyStripeInset(src, s.viewZoom(s.Plan.ids[i]), left, right)
+		if margin == 0 {
+			continue
+		}
+		b.Min.X += margin
+		b.Max.X -= margin
+		images[i] = src.SubImage(b)
+		corrected = append(corrected, fmt.Sprint(i+1))
+		AppendDiagnosticLog(log, "collage dolly stripe: panel=%d width=%d inset_px=%d", i+1, src.Rect.Dx(), margin)
+	}
+	if len(corrected) > 0 {
+		s.Feedback = strings.TrimSpace(s.Feedback + "　枠" + strings.Join(corrected, "・") + "の緑の帯を除外")
+	}
+}
