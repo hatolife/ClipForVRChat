@@ -51,6 +51,9 @@ func (s *dollySpare) prepare(r *dollyReshoot, views []CameraViewConfig, indices 
 	slot := slices.Index(route, id)
 	if slot < 0 {
 		slot = len(route) - 1
+		if slices.Contains(p.slots, 4+slot) {
+			return false // Never overwrite a required second-pass view.
+		}
 		route[slot] = id
 	}
 	trial, err := WriteCollageDolly(filepath.Dir(r.shot.FirstPath), views, route)

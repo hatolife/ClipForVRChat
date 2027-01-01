@@ -220,11 +220,11 @@ func (s *DollyShot) watchMain(id string, log string) func() bool {
 // zoom. Without a usable starting reply, use one main image only as a
 // probe. Request all final images together once the route has settled.
 func (p *DollyPair) readNext(ctx context.Context, l collage.Layout, first, second passInput, images []image.Image, lastFirst int64) ([]image.Image, int64, int64, error) {
-	if !p.unconfirmedZoom {
+	main := slices.Index(p.slots, 4)
+	if !p.unconfirmedZoom || main < 0 {
 		return p.spare.readSecond(first, second, lastFirst)
 	}
 	started := time.Now()
-	main := slices.Index(p.slots, 4)
 	probe, start, end, err := second.readFrames(l.Panels[main].Sender)
 	if err != nil {
 		return nil, 0, 0, err

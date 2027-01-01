@@ -33,20 +33,20 @@ if [ "$1" = "--list-senders" ]; then
 fi
 read -r sender
 if [ "$FAIL_INPUT" = "1" ]; then exit 1; fi
-read -r -N1 request
-[ "$request" = "F" ] || exit 2
-if [ "$DELAY_FRAME" = "1" ] && mkdir "$XDG_CONFIG_HOME/late" 2>/dev/null; then sleep .35; fi
-# Compare elapsed time across helpers. WSL can adjust the wall clock
-# between reads and cause a spurious stale-frame retry.
-IFS='. ' read -r seconds centis _ < /proc/uptime || exit 3
-stamp=$((10#$seconds * 1000 + 10#$centis * 10))
-printf '\001\000\000\000\001\000\000\000'
-for ((i=0;i<8;i++)); do
-  printf '%b' "$(printf '\\%03o' "$((stamp & 255))")"
-  stamp=$((stamp >> 8))
+while read -r -N1 request; do
+  [ "$request" = "F" ] || exit 2
+  if [ "$DELAY_FRAME" = "1" ] && mkdir "$XDG_CONFIG_HOME/late" 2>/dev/null; then sleep .35; fi
+  # Compare elapsed time across helpers. WSL can adjust the wall clock
+  # between reads and cause a spurious stale-frame retry.
+  IFS='. ' read -r seconds centis _ < /proc/uptime || exit 3
+  stamp=$((10#$seconds * 1000 + 10#$centis * 10))
+  printf '\001\000\000\000\001\000\000\000'
+  for ((i=0;i<8;i++)); do
+    printf '%b' "$(printf '\\%03o' "$((stamp & 255))")"
+    stamp=$((stamp >> 8))
+  done
+  printf '\377\000\000\377'
 done
-printf '\377\000\000\377'
-cat >/dev/null
 `
 	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
