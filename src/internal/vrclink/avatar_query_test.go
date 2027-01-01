@@ -34,6 +34,11 @@ func queryTree() avatarQueryNode {
 
 func queryFixture(t *testing.T, before func(*testLink, *avatarQueryNode)) (*testLink, *atomic.Int32) {
 	t.Helper()
+	// The newest log wins across all candidate directories. Keep an active
+	// VRChat session from supplying a real OSCQuery endpoint to this test.
+	profile := t.TempDir()
+	t.Setenv("USERPROFILE", profile)
+	t.Setenv("LOCALAPPDATA", filepath.Join(profile, "AppData", "Local"))
 	l := newBeaconLink(t)
 	ac := &l.cfg.AutoCapture
 	ac.Presence.WatchOutputLog = true
