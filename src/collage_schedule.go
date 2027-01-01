@@ -40,6 +40,7 @@ func (a *App) runScheduledSpout(ctx context.Context, cfg appcore.Config, release
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	a.noteSpoutFrame()
 	comparison = comparison.ForBatch(cfg)
 	if comparison != nil && cfg.AutoCapture.Presence.WatchOutputLog {
 		comparison.ObserveWorld(appcore.SnapshotVRChatWorld(cfg.AutoCapture.Presence.OutputLogDirectory))

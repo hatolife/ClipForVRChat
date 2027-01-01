@@ -19,14 +19,15 @@ func (l *Link) PrepareCapture(cfg appcore.Config) (appcore.Config, error) {
 		cfg.AutoCapture.Restore.Snapshot = l.latestUserCameraStateLocked(cfg, now)
 	}
 	source := normalizePlayerLocalBasisSource(cfg.AutoCapture.PlayerLocal.BasisSource)
+	var snapshot PlayerBasisSnapshot
 	if source == appcore.PlayerLocalBasisSourceAvatarOSC {
-		snapshot := l.latestAvatarOSCBasisSnapshotLocked(cfg, now)
+		snapshot = l.latestAvatarOSCBasisSnapshotLocked(cfg, now)
 		fallbackAfter := avatarBeaconAutoFallbackAfter(cfg)
 		if cfg.AutoCapture.Capture.AutoEnablePreplaced && snapshot.AutoFallback {
 			enableFallback := true
 			cfg.AutoCapture.Capture.PreplacedLocalAnchor = boolPtr(enableFallback)
 			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(l.configPath), "avatar osc auto fallback enable applied: enabled=%t status=%q fresh=%t last=%q age_ms=%d threshold_ms=%d err=%q", enableFallback, snapshot.Status, snapshot.Fresh, snapshot.LastReceivedAddress, snapshot.AgeMS, fallbackAfter.Milliseconds(), snapshot.Error)
-		} else if cfg.AutoCapture.Capture.AutoDisablePreplaced && snapshot.Fresh {
+		} else if cfg.AutoCapture.Capture.AutoDisablePreplaced && snapshot.usable() {
 			cfg.AutoCapture.Capture.PreplacedLocalAnchor = boolPtr(false)
 			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(l.configPath), "avatar osc auto fallback disable applied: status=%q fresh=%t last=%q age_ms=%d err=%q", snapshot.Status, snapshot.Fresh, snapshot.LastReceivedAddress, snapshot.AgeMS, snapshot.Error)
 		} else if snapshot.AutoFallback && !cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
@@ -40,18 +41,17 @@ func (l *Link) PrepareCapture(cfg appcore.Config) (appcore.Config, error) {
 	if source != "avatar_osc" {
 		return cfg, nil
 	}
-	pose, err := l.freshPlayerLocalBasisLocked(cfg)
+	pose, err := snapshot.capturePose()
 	if err != nil {
 		appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(l.configPath), "avatar osc basis resolve error: source=%q err=%v", source, err)
 		return cfg, err
 	}
 	cfg.AutoCapture.PlayerLocal.BasisPose = pose
 	cfg.AutoCapture.PlayerLocal.Calibrated = true
-	if snapshot := l.latestPlayerLocalBasisLocked(cfg, now); snapshot.UpdatedAt != "" {
-		cfg.AutoCapture.PlayerLocal.UpdatedAt = snapshot.UpdatedAt
-	} else {
-		cfg.AutoCapture.PlayerLocal.UpdatedAt = now.Format(time.RFC3339)
+	if snapshot.Status == "last_known" {
+		appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(l.configPath), "avatar osc using last known basis: age_ms=%d", snapshot.AgeMS)
 	}
+	cfg.AutoCapture.PlayerLocal.UpdatedAt = snapshot.UpdatedAt
 	return cfg, nil
 }
 
@@ -67,29 +67,25 @@ func (l *Link) PrepareCameraMove(cfg appcore.Config, view appcore.CameraViewConf
 	}
 	now := time.Now()
 	snapshot := l.latestPlayerLocalBasisLocked(cfg, now)
-	pose, err := l.freshPlayerLocalBasisLocked(cfg)
+	pose, err := snapshot.capturePose()
 	if err != nil {
 		appcore.AppendDiagnosticLog(logPath, "auto-capture move camera avatar_osc basis resolve error: view_id=%q view_name=%q status=%q fresh=%t raw=%d last=%q age_ms=%d err=%v", view.ID, view.Name, snapshot.Status, snapshot.Fresh, snapshot.RawSampleCount, snapshot.LastReceivedAddress, snapshot.AgeMS, err)
 		return cfg, err
 	}
 	cfg.AutoCapture.PlayerLocal.BasisPose = pose
 	cfg.AutoCapture.PlayerLocal.Calibrated = true
-	if strings.TrimSpace(snapshot.UpdatedAt) != "" {
-		cfg.AutoCapture.PlayerLocal.UpdatedAt = snapshot.UpdatedAt
-	} else {
-		cfg.AutoCapture.PlayerLocal.UpdatedAt = now.Format(time.RFC3339Nano)
-	}
+	cfg.AutoCapture.PlayerLocal.UpdatedAt = snapshot.UpdatedAt
 	appcore.AppendDiagnosticLog(logPath, "auto-capture move camera avatar_osc basis resolved: view_id=%q view_name=%q status=%q fresh=%t raw=%d last=%q age_ms=%d basis_pose=%+v local_pose=%+v", view.ID, view.Name, snapshot.Status, snapshot.Fresh, snapshot.RawSampleCount, snapshot.LastReceivedAddress, snapshot.AgeMS, pose, view.Pose)
 	return cfg, nil
 }
 
 // 定期撮影で位置の変換が必要なのは、通常の基準でプレイヤー相対の構図を使うときだけ。
 func needsAvatarBasis(cfg appcore.Config) bool {
-	if cfg.ScheduledCollage == nil {
-		return true
-	}
 	if normalizePlayerLocalBasisSource(cfg.AutoCapture.PlayerLocal.BasisSource) != appcore.PlayerLocalBasisSourceAvatarOSC {
 		return false
+	}
+	if cfg.ScheduledCollage == nil {
+		return true
 	}
 	opts := cfg.ScheduledSpout
 	if opts == nil {
@@ -170,7 +166,7 @@ func (l *Link) WaitForCaptureReady(ctx context.Context, cfg appcore.Config, time
 			}
 			return waitForWorldStable(ctx, appcore.DiagnosticLogPath(l.configPath), cfg, timeout, "avatar_osc_auto_fallback")
 		}
-		if snapshot.Status == "ready" && snapshot.Fresh {
+		if snapshot.usable() {
 			basisReadySeen = true
 			if !cfg.AutoCapture.Presence.WatchOutputLog {
 				appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler wait complete: avatar_osc_ready=true world_metadata=disabled")
@@ -201,7 +197,7 @@ func (l *Link) WaitForCaptureReady(ctx context.Context, cfg appcore.Config, time
 			return ctx.Err()
 		case <-deadline.C:
 			if !basisReadySeen {
-				return fmt.Errorf("AvatarBeacon basisがreadyにならず、開始時撮影を待機し続けました")
+				return fmt.Errorf("AvatarBeaconの位置と向きをまだ取得できません。次回の撮影時に再確認します")
 			}
 			if cfg.AutoCapture.Presence.WatchOutputLog {
 				return fmt.Errorf("VRChat output_logから現在world情報を取得または安定確認できず、開始時撮影を待機し続けました")

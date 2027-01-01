@@ -148,12 +148,13 @@ const vueApp = createApp({
       return Boolean(status && status.available && !status.error)
     },
     autoCaptureAvatarBeaconStatusLine() {
-      if (!this.autoCaptureAvatarBeaconOK) return '現在のAvatarBeacon受信状態: エラー アバターギミック導入済みの場合VRChat内で移動してみてください。'
+      if (!this.autoCaptureAvatarBeaconOK) return 'AvatarBeaconの位置を受信していません。導入済みの場合はVRChat内で少し移動してください。'
       const status = this.avatarOscBasisStatus
       const position = status?.position || {}
       const fmt = (value) => (Number.isFinite(Number(value)) ? Number(value).toFixed(3) : '-')
       const yaw = Number.isFinite(Number(status?.yaw)) ? `${Number(status.yaw).toFixed(1)}°` : '-°'
-      return `現在のAvatarBeacon受信状態: 成功 ${fmt(position.x)}, ${fmt(position.y)}, ${fmt(position.z)}, ${yaw}`
+      const label = status.state === 'last_known' ? '前回の位置と向きを使用中' : '受信中'
+      return `AvatarBeacon ${label}　${fmt(position.x)}, ${fmt(position.y)}, ${fmt(position.z)}, ${yaw}`
     },
     effectiveAutoCapturePreplacedLocalAnchor() {
       return Boolean(this.autoCaptureSettings.capture?.preplacedLocalAnchor)
@@ -1119,7 +1120,7 @@ const vueApp = createApp({
       this.error = ''
       this.spoutChecking = true
       try {
-        this.spoutStatus = await api.CheckSpoutHelper()
+        this.rememberSpoutStatus(await api.CheckSpoutHelper())
       } catch (err) {
         this.error = String(err)
       } finally {
@@ -1134,7 +1135,7 @@ const vueApp = createApp({
       this.error = ''
       this.spoutSendersLoading = true
       try {
-        this.spoutStatus = await api.ListSpoutSenders()
+        this.rememberSpoutStatus(await api.ListSpoutSenders())
       } catch (err) {
         this.error = String(err)
       } finally {
@@ -1154,7 +1155,8 @@ const vueApp = createApp({
       if (this.avatarOscStatusLoading) return '更新中'
       if (status.autoFallback) return 'basis未受信'
       if (status.error) return 'エラー'
-      if (status.available) return status.state || '受信中'
+      if (status.state === 'last_known' && status.available) return '前回の位置を使用'
+      if (status.available) return '受信中'
       return status.state || status.message || '待機中'
     },
     formatAvatarOSCBasisPosition(status = this.avatarOscBasisStatus) {
@@ -1485,13 +1487,15 @@ const vueApp = createApp({
               <li>
                 <strong>複数の構図や写真を1枚にまとめる</strong>
                 <p>「マルチカメラ」で2〜7枠の配置を選びます。カメラの映像を使うときは「Spout」、1台で構図を変えて撮るときは「順次撮影（1台）」を選びます。画面下で間隔を指定して「定期撮影を開始」を押すと、この配置で繰り返し撮影します。</p>
+                <p>初回は有効な構図を自動で割り当てます。「映像確認」で写り方を確認してから撮影できます。「全枠を中央に戻す」は素材や拡大率を維持します。位置を個別に調整するには「拡大・位置調整」を開きます。</p>
                 <p>定期撮影は「カメラ」と共通です。別の画面でも撮影を続け、「自動撮影」の設定で保存・投稿します。変更は「定期撮影に適用」で反映し、止めるには「定期撮影を停止」を押します。固定Dollyは毎回経路を入れ替えて撮影後に退避します。送信元指定では配信中の映像だけを受信します。</p>
                 <p>手元の写真は「画像」に切り替えてドロップするか、「写真」で選んで「マルチカメラで合成」を押します。枠ごとに位置と拡大率を調整し、「合成して出力」を押してください。</p>
               </li>
               <li>
                 <strong>写真や接続を確認する</strong>
                 <p>「写真」でCtrl+Fを押すと検索欄に移ります。写真を選ぶと、保存先の確認、URLのコピー、Discordからの削除ができます。</p>
-                <p>ナビゲーションの接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
+                <p>ナビゲーションの接続状態からは、VRChatとのつながりとOSCのやりとりを確認できます。Spoutの送信元が見つかったときと、実際に映像を受信したときで表示が変わります。「前回の位置を使用」は、AvatarBeaconから次の信号が届くまで最後に受信した位置と向きを使う状態です。</p>
+                <p>不具合報告用データを生成し、設定、履歴、ログをまとめて送れる形にできます。</p>
               </li>
             </ol>
           </section>
@@ -1740,7 +1744,7 @@ const vueApp = createApp({
                   <p>自動撮影では、アバターの正面、背面、斜めなど、アバター基準でカメラ位置を自動配置する機能を用意しています。</p>
                   <p>ワールド座標系でアバターの正面位置を計算するにはアバターの位置情報が必要ですが、公式の方法ではワールド内のアバター位置を取得できません。そのため、公式機能だけではアバター基準の自動配置を実現できません。</p>
                   <p>ClipForVRChatでは、ワールド内のプレイヤー位置をOSCで送信するアバターギミック AvatarBeacon を用意しています。AvatarBeaconをアバターに導入すると、Headの座標と向きをOSCで送信できます。</p>
-                  <p>ClipForVRChatはAvatarBeaconから受信した位置と向きを使ってカメラ位置を計算し、アバター基準の自動撮影を実現します。</p>
+                  <p>ClipForVRChatはAvatarBeaconから受信した位置と向きを使ってカメラ位置を計算し、アバター基準の自動撮影を実現します。受信が途切れたら最後の位置と向きを使い、再受信すると自動で更新します。アプリの終了時やワールド・インスタンスの移動を検出したときに、この位置を破棄します。</p>
                 </section>
                 <section>
                   <h4>2. ゲーム内カメラについて</h4>
@@ -2171,13 +2175,13 @@ const vueApp = createApp({
               </div>
             </div>
             <div class="setting-row" :class="[{ disabled: autoCaptureSettings.playerLocal.basisSource !== 'avatar_osc' }, settingRowChangedClass('autoCapture.playerLocal.avatarOsc')]">
-              <div><strong>AvatarBeacon受信状態</strong><p>Head基準position、Head基準yaw、最終受信、エラーを表示します。</p></div>
+              <div><strong>AvatarBeacon受信状態</strong><p>最後に受信できた頭の位置と向きを表示します。</p></div>
               <div class="settings-control-stack">
                 <div class="inline-actions">
                   <span class="status-pill" :class="avatarOSCBasisStatusClass()">{{ avatarOSCBasisStatusLabel() }}</span>
                 </div>
                 <p class="setting-note">
-                  受信状態: {{ avatarOscBasisStatus?.state || avatarOscBasisStatus?.message || '未取得' }}
+                  {{ avatarOscBasisStatus?.state === 'last_known' ? '次の受信まで前回の位置と向きを使います。' : avatarOscBasisStatus?.message }}
                   <span v-if="avatarOscBasisStatus?.sourcePrefix"> / prefix: {{ avatarOscBasisStatus.sourcePrefix }}</span>
                 </p>
                 <p class="setting-note">最終受信: {{ avatarOscBasisStatus?.lastReceivedAt || '未受信' }}</p>

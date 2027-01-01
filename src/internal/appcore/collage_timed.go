@@ -95,7 +95,7 @@ func (z dollyZoomChange) settle(ctx context.Context, played time.Time, log strin
 // Split the shot into two stationary routes. A four-point moving path can
 // turn its outer points into anchors in VRChat, losing both intended holds.
 // Keep both receiver sets running while switching only the active route.
-func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zoom dollyZoomChange) error {
+func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zoom dollyZoomChange) (time.Time, error) {
 	var err error
 	wait := 200 * time.Millisecond
 	if fast {
@@ -105,19 +105,85 @@ func switchDollyPass(ctx context.Context, cfg Config, path string, fast bool, zo
 		err = ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, path)
 	}
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	// Even a newly received frame can be from the old sender immediately
 	// after Play. Wait for the new cameras to render before requesting it.
 	played := time.Now()
 	if !sleepContext(ctx, wait) {
-		return ctx.Err()
+		return played, ctx.Err()
 	}
-	return zoom.settle(ctx, played, cfg.DiagnosticLogPath)
+	return played, zoom.settle(ctx, played, cfg.DiagnosticLogPath)
 }
 
 var ErrDollyUnchanged = errors.New("再読込後も前半と後半の映像を区別できません。構図とDollyの複数配信を確認し、似た構図では高速撮影をオフにしてください")
 var ErrDollyMoved = errors.New("撮影中にカメラ本体が指定位置から動きました。移動や方向転換を止めて、もう一度撮影してください")
+
+// From a distant parking position the first sender can still be travelling
+// when the other senders are ready. Wait only on evidence from this play.
+// The common case (already there, no reply, or local path) costs no delay.
+// Wait before requesting any frames so all panels keep the same time window.
+func (s *DollyShot) waitMain(ctx context.Context, id string, played time.Time, log string) error {
+	if played.IsZero() || s.Camera.Pose == nil {
+		return ctx.Err()
+	}
+	for _, v := range s.Views {
+		if v.ID == id && v.CoordinateSpace == "world" {
+			move := cameraMove{pose: v.Pose, sent: played}
+			return s.Camera.waitDollyPosition(ctx, move, s.AttemptStartedAt, log)
+		}
+	}
+	return ctx.Err()
+}
+
+func (f CameraFeedback) waitDollyPosition(ctx context.Context, move cameraMove, replayed time.Time, log string) error {
+	// A retry must not forget a known displacement on the first attempt.
+	// Start only its timeout over, not the window of acceptable evidence.
+	started := move.sent
+	if replayed.After(started) {
+		started = replayed
+	}
+	deadline := started.Add(2200 * time.Millisecond)
+	waited, settled := false, false
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if got, ok := f.positionAfter(move); ok {
+			gap := cameraDistance(got, move.pose.Position)
+			if gap <= .05 {
+				if !waited {
+					return nil
+				}
+				if settled {
+					diagAutoCapture(log, "collage arrival: error_m=%.3f elapsed_ms=%d", gap, time.Since(started).Milliseconds())
+					return nil
+				}
+				// Recheck after the render delay. A single matching sample
+				// can be followed by another frame of motion.
+				if !sleepContext(ctx, 65*time.Millisecond) {
+					return ctx.Err()
+				}
+				settled = true
+				continue
+			}
+			if !waited {
+				diagAutoCapture(log, "collage moving: error_m=%.3f", gap)
+				waited = true
+			}
+		} else if !waited {
+			return nil
+		}
+		settled = false
+		left := time.Until(deadline)
+		if left <= 0 {
+			return ErrDollyMoved
+		}
+		if !sleepContext(ctx, min(left, 12*time.Millisecond)) {
+			return ctx.Err()
+		}
+	}
+}
 
 // A head turn can displace the main camera even after the requested zoom
 // has arrived. Only fresh world-space positions are directly comparable.
@@ -154,11 +220,11 @@ func (s *DollyShot) watchMain(id string, log string) func() bool {
 // zoom. Without a usable starting reply, use one main image only as a
 // probe. Request all final images together once the route has settled.
 func (p *DollyPair) readNext(ctx context.Context, l collage.Layout, first, second passInput, images []image.Image, lastFirst int64) ([]image.Image, int64, int64, error) {
-	if !p.unconfirmedZoom {
+	main := slices.Index(p.slots, 4)
+	if !p.unconfirmedZoom || main < 0 {
 		return p.spare.readSecond(first, second, lastFirst)
 	}
 	started := time.Now()
-	main := slices.Index(p.slots, 4)
 	probe, start, end, err := second.readFrames(l.Panels[main].Sender)
 	if err != nil {
 		return nil, 0, 0, err

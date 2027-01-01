@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,6 +113,43 @@ func TestCollageDollyOSC(t *testing.T) {
 	}
 }
 
+func TestDollyBackupLocalURL(t *testing.T) {
+	dir := t.TempDir()
+	paths := filepath.Join(dir, "撮影 データ #1", "VRChat", "CameraPaths")
+	if err := os.MkdirAll(paths, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(paths, "VRChat_CameraPath_test.json")
+	content := []byte(`[{"PathIndex":0},{"PathIndex":0}]`)
+	if err := os.WriteFile(name, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	slash := "/" + strings.TrimLeft(filepath.ToSlash(name), "/")
+	u := (&url.URL{Scheme: "file", Path: slash}).String()
+	for _, src := range []string{name, u} {
+		setup := DollySetup{Path: filepath.Join(t.TempDir(), "test.json")}
+		if err := backupDolly(src, &setup); err != nil {
+			t.Fatalf("could not back up local export: %v", err)
+		}
+		got, err := os.ReadFile(setup.Backup)
+		if err != nil || !bytes.Equal(content, got) {
+			t.Fatal("the original route must be preserved exactly")
+		}
+	}
+	for _, bad := range []string{
+		"file://server" + slash, "file:////server/share" + slash,
+		"https://example.invalid" + slash, "file:relative", u + "?a=1", u + "#p",
+		strings.Replace(u, "/VRChat/", "/%2e%2e/VRChat/", 1),
+		strings.Replace(u, "/VRChat/", "/%5C/VRChat/", 1),
+		strings.Replace(u, "/VRChat/", "/AnotherApp/", 1),
+	} {
+		setup := DollySetup{Path: filepath.Join(t.TempDir(), "out.json")}
+		if err := backupDolly(bad, &setup); err == nil || setup.Backup != "" {
+			t.Fatal("accepted invalid export")
+		}
+	}
+}
+
 func TestCollageSingleSender(t *testing.T) {
 	l := testLayout()
 	for i := range l.Panels {
@@ -201,6 +240,102 @@ func TestCollageReloadDoesNotExportOrResetCamera(t *testing.T) {
 	packets := withoutVersionNoticePackets(readOSCPacketSamples(t, conn))
 	if len(packets) != 3 || packets[0].Address != "/dolly/Play" || packets[0].Bool || packets[1].Address != "/dolly/Import" || packets[2].Address != "/dolly/Play" || !packets[2].Bool {
 		t.Fatal(packets)
+	}
+}
+
+func TestDollyParkRequiresEvidenceAndResolvedTarget(t *testing.T) {
+	last := CameraPoseConfig{}
+	now := time.Now()
+	ok := false
+	feedback := CameraFeedback{
+		Pose:              func() (CameraPoseConfig, time.Time, uint64) { return last, now, 2 },
+		DollyStoppedSince: func(time.Time) bool { return ok },
+	}
+	move := cameraMove{sent: now, before: 1, pose: CameraPoseConfig{Position: CameraVector3Config{Y: -99}}}
+	s := DollySetup{parkingPath: true, feedback: feedback, ParkingPose: &move.pose}
+	if s.needDollyMove(now, move) {
+		t.Fatal("unacknowledged stop")
+	}
+	ok = true
+	if !s.needDollyMove(now, move) {
+		t.Fatal("miss ignored")
+	}
+	last = move.pose
+	if s.needDollyMove(now, move) {
+		t.Fatal("arrived")
+	}
+	now = now.Add(-time.Millisecond)
+	if s.needDollyMove(now, move) {
+		t.Fatal("stationary at target")
+	}
+	last = CameraPoseConfig{}
+	if !s.needDollyMove(now, move) {
+		t.Fatal("pose ignored during an acknowledged stop")
+	}
+	s.parkingPath = false
+	if s.needDollyMove(now, move) {
+		t.Fatal("unrelated path")
+	}
+	s.parkingPath = true
+	s.DefaultPark = true
+	if s.needDollyMove(now, move) {
+		t.Fatal("unresolved body position")
+	}
+}
+
+func TestDollyMoveOnIgnoredPose(t *testing.T) {
+	cfg := retentionConfig(t)
+	s, err := WriteParkingDolly(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := CameraPoseConfig{Position: CameraVector3Config{X: 1, Y: -99.3, Z: -2}}
+	var events []string
+	var routes []string
+	var current CameraPoseConfig
+	var at time.Time
+	s.SetParkingTarget(func() *CameraPoseConfig { return &target }, cfg.AutoCapture.Idle, CameraFeedback{
+		Pose:              func() (CameraPoseConfig, time.Time, uint64) { return current, at, 1 },
+		DollyStoppedSince: func(time.Time) bool { return true },
+	}, "")
+	t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
+		if e.Direction != "send" || e.Status != "ok" {
+			return
+		}
+		switch e.Address {
+		case "/dolly/Import":
+			file, _, _ := readOSCString(e.Payload, 0)
+			routes = append(routes, file)
+			if file == s.Path {
+				events = append(events, "park")
+				return
+			}
+			content, err := os.ReadFile(file)
+			var points []dollyPoint
+			if err != nil || json.Unmarshal(content, &points) != nil || len(points) != 2 || points[0] != points[1] || points[0].IsLocal || points[0].Position != dollyVector(target.Position) {
+				t.Fatal("unexpected body path")
+			}
+			events = append(events, "body")
+		case "/dolly/Play":
+			events = append(events, "play"+e.TypeTags)
+			if e.TypeTags == ",T" {
+				current, at = target, time.Now()
+			}
+		case "/usercamera/Flying":
+			events = append(events, "flying"+e.TypeTags)
+		case "/usercamera/Streaming", "/usercamera/Mode", "/usercamera/Close":
+			t.Fatal(e.Address)
+		}
+	}))
+	if err := ParkCollageDolly(t.Context(), cfg.AutoCapture.OSC, &s, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "play,F park body play,T play,F park flying,F"
+	if strings.Join(events, " ") != want || !s.DollyMove || at.Before(s.ParkingSentAt) || at.After(s.FlyingOffSentAt) {
+		t.Fatal(events, s.DollyMove)
+	}
+	if _, err := os.Stat(routes[1]); !os.IsNotExist(err) {
+		t.Fatal("temporary body path still present")
 	}
 }
 

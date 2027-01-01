@@ -1,3 +1,4 @@
+import { hasPlayerBasis } from './oscText.js'
 import { aimAtHead, localToWorld, round, worldToLocal } from './cameraGeometry.js'
 
 // 構図の編集とプレビューでは、同じ基準位置と座標変換を使う。
@@ -5,7 +6,7 @@ export const cameraBasis = {
   basis() {
     const beacon = this.app.connection?.beacon
     if (this.app.autoCaptureSettings.playerLocal.basisSource === 'manual') return this.app.autoCaptureSettings.playerLocal.calibrated ? this.app.autoCaptureSettings.playerLocal.basisPose : null
-    return beacon?.fresh ? beacon.pose : null
+    return hasPlayerBasis(beacon) ? beacon.pose : null
   }
 }
 

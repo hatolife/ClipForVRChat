@@ -97,6 +97,7 @@ func (a *App) CaptureDollyPair(l collage.Layout, previous string, preview, fast 
 }
 
 func (a *App) finishDollyImage(cfg appcore.Config, img image.Image, delta int64, preview bool) (CollageFrame, error) {
+	a.noteSpoutFrame()
 	frame := CollageFrame{DifferenceMS: delta}
 	var err error
 	frame.Preview, err = collagePreview(img)

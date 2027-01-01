@@ -117,6 +117,7 @@ func (l *Link) runReceiver(ctx context.Context, seq uint64, host string, port in
 	}()
 	buf := make([]byte, 2048)
 	summary := summaryLogTimes{}
+	queryStarted := false
 	for {
 		n, remoteAddr, err := conn.ReadFromUDP(buf)
 		if err != nil {
@@ -130,6 +131,10 @@ func (l *Link) runReceiver(ctx context.Context, seq uint64, host string, port in
 		packet := append([]byte(nil), buf[:n]...)
 		address, handled := l.handlePacket(packet, oscRemoteAddrString(remoteAddr), remoteAddr.IP.IsLoopback(), time.Now(), logPath, &summary)
 		forwarder.Forward(packet, address, handled)
+		if !queryStarted && remoteAddr.IP.IsLoopback() && strings.HasPrefix(address, "/avatar/parameters/") {
+			queryStarted = true
+			go l.seedAvatarOnStartup(ctx, seq)
+		}
 	}
 }
 
@@ -200,7 +205,12 @@ func (l *Link) storeAvatarParameter(address string, typeTags string, payload []b
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	affectsBasis := avatarOSCBasisAddressAffectsBasis(canonicalAddress, cfg)
-	l.storeAvatarOSCBasisSampleLocked(canonicalAddress, sample, affectsBasis, cfg)
+	// 変更後の1件目を消さないよう、受信値を入れる前に以前の軸を破棄する。
+	if affectsBasis {
+		cfg.Normalize()
+		l.resetAvatarOSCSessionIfContextChangedLocked(cfg, now)
+	}
+	l.storeAvatarOSCBasisSampleLocked(canonicalAddress, sample, cfg)
 	if affectsBasis {
 		l.rebuildAvatarOSCBasisLocked(cfg, now, logPath)
 	}
