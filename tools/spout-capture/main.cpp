@@ -1220,11 +1220,13 @@ void write_capture_session_response(bool ok, const std::string &event, int index
                                     const std::string &sender_name, unsigned int width,
                                     unsigned int height, const CaptureObservation &observation,
                                     const FrameStats &stats, const std::string &captured_at,
-                                    const std::string &output_path, bool same_as_first = false) {
+                                    const std::string &output_path, bool same_as_first = false,
+                                    bool stable_layout = false) {
   std::cout << "{\"ok\":" << (ok ? "true" : "false")
             << ",\"event\":\"" << json_escape(event) << "\""
             << ",\"index\":" << index;
   if (same_as_first) std::cout << ",\"sameAsFirst\":true";
+  if (stable_layout) std::cout << ",\"stableLayout\":true";
   if (!code.empty()) {
     std::cout << ",\"code\":\"" << json_escape(code) << "\"";
   }
@@ -1408,12 +1410,13 @@ int capture_session(SPOUTHANDLE spout, const Options &options) {
       frames.push_back(std::move(frame));
       const CaptureSessionFrame &stored = frames.back();
       const auto &first = frames.front();
+      bool stable_layout = false;
       const bool same_as_first = frames.size() > 1 && first.width == stored.width &&
           first.height == stored.height &&
-          spout_capture::same_view(first.pixels, stored.pixels, stored.width, stored.height);
+          spout_capture::same_view(first.pixels, stored.pixels, stored.width, stored.height, &stable_layout);
       write_capture_session_response(true, "captured", stored.index, {}, {}, selection.name,
                                      stored.width, stored.height, stored.observation, stored.stats,
-                                     stored.captured_at, {}, same_as_first);
+                                     stored.captured_at, {}, same_as_first, stable_layout);
       continue;
     }
 

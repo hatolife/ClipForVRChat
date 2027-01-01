@@ -78,8 +78,17 @@ struct CaptureFreshnessGate {
 // Match the Go streamViewComparison on the unencoded session frames.
 // Return a hint only. A matching picture alone does not prove a failed move.
 inline bool same_view(const std::vector<unsigned char> &first, const std::vector<unsigned char> &next,
-                      unsigned int width, unsigned int height) {
+                      unsigned int width, unsigned int height, bool *stable_layout = nullptr) {
+  if (stable_layout) *stable_layout = false;
   constexpr size_t cols = 64, rows = 36, samples = cols * rows;
+  // A blinking face or moving foliage can trip the strict frame test. Also
+  // compare local mean colours in 16 x 9 cells, preserving their position.
+  constexpr size_t block = 4, cells = samples / (block * block);
+  struct Cell {
+    int reference = 0;
+    int delta[3] = {};
+  };
+  Cell grid[cells] = {};
   if (width < cols || height < rows || next.size() != first.size() ||
       first.size() / 4 / height != width || first.size() % (4ULL * height) != 0) return false;
   size_t diff = 0, changed = 0;
@@ -89,10 +98,40 @@ inline bool same_view(const std::vector<unsigned char> &first, const std::vector
       const size_t x = (2 * col + 1) * width / (2 * cols);
       const size_t offset = 4 * (y * width + x);
       int d = 0;
-      for (size_t c = offset; c < offset + 3; ++c) d += std::abs(first[c] - next[c]);
+      const size_t cell = (row / block) * (cols / block) + col / block;
+      for (size_t c = 0; c < 3; ++c) {
+        const int change = first[offset + c] - next[offset + c];
+        grid[cell].reference += first[offset + c];
+        grid[cell].delta[c] += change;
+        d += std::abs(change);
+      }
       diff += d;
       if (d > 3 * 12) ++changed;
     }
+  }
+  if (stable_layout && changed * 100 <= samples * 45) {
+    // Compare the layout of light and shade relative to the contrast of
+    // both images. Guard against uniform frames and colour or exposure
+    // changes that preserve the same pattern.
+    constexpr double divisor = block * block * 3;
+    double sum_a = 0, sum_b = 0, energy_a = 0, energy_b = 0;
+    double error = 0, color_error = 0;
+    for (const auto &cell : grid) {
+      const auto &d = cell.delta;
+      const double a = cell.reference / divisor;
+      const double b = a - (d[0] + d[1] + d[2]) / divisor;
+      sum_a += a;
+      sum_b += b;
+      energy_a += a * a;
+      energy_b += b * b;
+      error += (a - b) * (a - b);
+      color_error += (std::abs(d[0]) + std::abs(d[1]) + std::abs(d[2])) / divisor;
+    }
+    energy_a -= sum_a * sum_a / cells;
+    energy_b -= sum_b * sum_b / cells;
+    *stable_layout = (std::min)(energy_a, energy_b) >= 36 * cells &&
+                     std::abs(sum_a - sum_b) <= 6 * cells && color_error <= 15 * cells &&
+                     4 * error <= energy_a + energy_b;
   }
   return diff <= samples * 3 * 2 && changed * 100 <= samples * 3;
 }

@@ -131,7 +131,7 @@ func TestRecoveryViewUsesCurrentBasisAndKeepsExactOffsets(t *testing.T) {
 // Model the VRChat failure: OSC acknowledges other controls but Pose never
 // gets a response, and five numbered frames all show the same viewpoint.
 func TestStuckStreamRecovery(t *testing.T) {
-	for _, stage := range []string{"recover", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
+	for _, stage := range []string{"recover", "off target", "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout", "cancel", "user path", "already playing", "fresh pose", "scene changed", "same target", "wrong sender", "helper without comparison", "still frozen"} {
 		t.Run(stage, func(t *testing.T) {
 			preserveBatchTestHooks(t)
 			cfg := retentionConfig(t)
@@ -142,12 +142,22 @@ func TestStuckStreamRecovery(t *testing.T) {
 				v.ID = fmt.Sprint(i)
 				if stage != "same target" {
 					v.Pose.Position.X = float64(i)
+					if stage == "nearby animation" {
+						v.Pose.Position.X *= .2
+					}
 				}
 				ac.Views = append(ac.Views, v)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			r := AutoCaptureRunner{Config: cfg, RequireSession: true}
+			if stage == "off target" {
+				// A missing middle frame must not shift the session indices used
+				// for recovery. LookAtMe is enabled for this view only.
+				ac.Views[2].LookAtMe = boolStatePtr(true)
+				ac.Views[3].LookAtMe = boolStatePtr(false)
+				r.CollageParkingPose = func() *CameraPoseConfig { return &CameraPoseConfig{Position: CameraVector3Config{Y: -99}} }
+			}
 			export := make(chan string, 1)
 			listening, playing, released := false, false, false
 			var route, pose CameraPoseConfig
@@ -180,6 +190,14 @@ func TestStuckStreamRecovery(t *testing.T) {
 				case "/usercamera/Flying":
 					flying = e.TypeTags
 				case "/usercamera/Pose":
+					if stage == "unrelated pose" || stage == "matched pose" || stage == "off target" && sessions == 1 {
+						pose.Position.X = 10
+						if stage == "matched pose" && seq == 0 {
+							pose.Position.X = 0
+						}
+						seq++
+						at = time.Now()
+					}
 					if stage == "fresh pose" {
 						seq++
 						at = time.Now()
@@ -239,11 +257,17 @@ func TestStuckStreamRecovery(t *testing.T) {
 						if stage == "scene changed" && captures == 2 || stage == "helper without comparison" {
 							same = false
 						}
+						stable := false
+						switch stage {
+						case "animated", "still animated", "unrelated pose", "matched pose", "nearby animation", "different layout":
+							stable = stage == "still animated" || sessions == 1 && (stage != "different layout" || captures != 4)
+							same = false
+						}
 						sender := "VRCSender1"
 						if stage == "wrong sender" {
 							sender = "other"
 						}
-						return spoutCaptureSessionResponse{SpoutCaptureResult: SpoutCaptureResult{OK: true, SenderName: sender, Frame: int64(300 + shots)}, Index: captures, SameAsFirst: same}, nil
+						return spoutCaptureSessionResponse{SpoutCaptureResult: SpoutCaptureResult{OK: true, SenderName: sender, Frame: int64(300 + shots)}, Index: captures, SameAsFirst: same, StableLayout: stable}, nil
 					},
 					abort: func() { aborts++ },
 					finish: func() (map[int]SpoutCaptureResult, error) {
@@ -273,8 +297,12 @@ func TestStuckStreamRecovery(t *testing.T) {
 				t.Fatal("left playback, listener or flying active")
 			}
 			switch stage {
-			case "recover":
-				if err != nil || len(res) != 5 || shots != 10 || aborts != 1 || finishes != 1 || exports != 1 || imports != 6 || route.Position.Y != -99 {
+			case "recover", "animated", "unrelated pose", "off target":
+				wantShots := 10
+				if stage == "off target" {
+					wantShots = 9
+				}
+				if err != nil || len(res) != 5 || shots != wantShots || aborts != 1 || finishes != 1 || exports != 1 || imports != 6 || route.Position.Y != -99 {
 					t.Fatalf("retry failed: %v, shots=%d aborts=%d finishes=%d exports=%d imports=%d pose=%+v", err, shots, aborts, finishes, exports, imports, route)
 				}
 				for _, x := range res {
@@ -282,7 +310,7 @@ func TestStuckStreamRecovery(t *testing.T) {
 						t.Fatalf("missing image: %+v", x)
 					}
 				}
-			case "cancel", "still frozen":
+			case "cancel", "still frozen", "still animated":
 				if err == nil || len(res) != 0 || finishes != 0 || aborts != 2 || route.Position.Y != -99 {
 					t.Fatalf("partial output or park missing after %v, imports %d", err, imports)
 				}
@@ -300,4 +328,31 @@ func TestStuckStreamRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTrackingRetryRequiresParkingAndValidOtherInputs(t *testing.T) {
+	r := AutoCaptureRunner{Config: DefaultConfig(), StreamRecovery: &StreamRecovery{}}
+	r.Config.AutoCapture.Capture.Mode = "stream"
+	slots := []pendingSpoutSessionShot{
+		{primarySender: true, sessionIndex: 1},
+		{captureErr: trackingPositionError(2), outputPath: "frame"},
+		{primarySender: true, sessionIndex: 2},
+	}
+	check := func(want string) {
+		t.Helper()
+		if got := r.streamRetryReason(slots, true, false); got != want {
+			t.Fatalf("retry reason %q, want %q", got, want)
+		}
+	}
+	check("")
+	r.CollageParkingPose = func() *CameraPoseConfig { return nil }
+	check("position")
+	slots[2].primarySender = false
+	check("")
+	slots[2].primarySender = true
+	slots[1].captureErr = errors.New("read failure")
+	check("")
+	slots[1].captureErr = trackingPositionError(2)
+	slots[1].outputPath = ""
+	check("")
 }

@@ -46,6 +46,7 @@ type pendingSpoutSessionShot struct {
 	sessionIndex  int
 	primarySender bool
 	sameAsFirst   bool
+	stableLayout  bool
 	streamInfo    SpoutCaptureResult
 	outputConfig  AutoCaptureConfig
 	captureErr    error
@@ -143,7 +144,7 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 	tracking := cfg.Restore.Snapshot.LookAtMe != nil && *cfg.Restore.Snapshot.LookAtMe
 	var previous *SpoutFrameStats
 	var firstMove cameraMove
-	var separated bool
+	var separated, wide, arrived, missed bool
 	for i, view := range views {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -181,16 +182,22 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 				return nil, ctx.Err()
 			}
 			item.captureErr = err
-			pending = append(pending, item)
 			diagAutoCapture(logPath, "tracking position failed: view_id=%q err=%v", view.ID, err)
-			continue
+			// A measured miss has no frame. Keep its requested view and plan an
+			// output slot only when a previously parked route could be available.
+			if _, offTarget := err.(trackingPositionError); !offTarget || session == nil || r.CollageParkingPose == nil || r.StreamRecovery == nil {
+				pending = append(pending, item)
+				continue
+			}
 		}
 		// Keep the actual view and its post-correction basis for this shot.
 		item.view, item.outputConfig = view, r.Config.AutoCapture
 		if firstMove.sent.IsZero() {
 			firstMove = r.lastMove
-		} else if cameraDistance(firstMove.pose.Position, r.lastMove.pose.Position) >= .5 {
-			separated = true
+		} else {
+			distance := cameraDistance(firstMove.pose.Position, r.lastMove.pose.Position)
+			separated = separated || distance >= .5
+			wide = wide || distance >= 1
 		}
 		waitElapsed := time.Since(waitStarted)
 		diagAutoCapture(logPath, "shot wait end: batch_id=%q shot_id=%q view_id=%q duration_ms=%d", batchID, shotID, view.ID, waitElapsed.Milliseconds())
@@ -204,6 +211,10 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		item.capturePath = item.outputPath
 		if strings.EqualFold(filepath.Ext(item.outputPath), ".jpg") || strings.EqualFold(filepath.Ext(item.outputPath), ".jpeg") {
 			item.capturePath = filepath.Join(sessionDir, fmt.Sprintf("converted-%06d.png", i+1))
+		}
+		if item.captureErr != nil {
+			pending = append(pending, item)
+			continue
 		}
 		captureStarted := time.Now()
 		diagAutoCapture(logPath, "spout session capture begin: batch_id=%q shot_id=%q view_id=%q", batchID, shotID, view.ID)
@@ -229,6 +240,16 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 		item.sessionIndex = response.Index
 		item.primarySender = strings.EqualFold(response.SenderName, "VRCSender1")
 		item.sameAsFirst = response.SameAsFirst
+		item.stableLayout = response.StableLayout
+		// A late pose unrelated to the last command can arrive even when the
+		// camera follows the player. Only compare with that command's target.
+		if session != nil && r.StreamRecovery != nil && !cfg.Capture.PreplacedLocalAnchorEnabled() {
+			if pos, ok := r.Feedback.positionAfter(r.lastMove); ok {
+				gap := cameraDistance(pos, r.lastMove.pose.Position)
+				arrived = arrived || gap <= .25
+				missed = missed || gap > .5
+			}
+		}
 		item.captureErr = captureErr
 		pending = append(pending, item)
 		diagAutoCapture(logPath, "spout session capture end: batch_id=%q shot_id=%q view_id=%q session_index=%d ok=%t pose_ms=%d configured_settle_ms=%d configured_capture_delay_ms=%d wait_ms=%d frame_wait_ms=%d total_ms=%d err=%v", batchID, shotID, view.ID, response.Index, response.OK, poseElapsed.Milliseconds(), settle.Milliseconds(), view.CaptureDelayMS, waitElapsed.Milliseconds(), captureElapsed.Milliseconds(), time.Since(shotStarted).Milliseconds(), captureErr)
@@ -241,25 +262,27 @@ func (r *AutoCaptureRunner) captureStreamBatchWithSession(ctx context.Context, c
 	// the camera. Compare images during the existing output validation.
 	var comparison *streamViewComparison
 	if session != nil && separated && r.Feedback.Pose != nil && !cfg.Capture.PreplacedLocalAnchorEnabled() {
-		if _, observed := r.Feedback.positionAfter(firstMove); !observed {
-			if r.repeatedStream(pending) {
-				diagAutoCapture(logPath, "stream recovery begin: views=%d position_feedback=false same_frames=true", len(pending))
-				r.KeepStreaming = true
-				session.Abort()
-				session, err = autoCaptureStartSpoutSession(ctx, cfg.Stream, sessionDir, logPath)
-				if err != nil {
-					return nil, err
-				}
-				if err = r.recaptureStream(ctx, client, sessionDir, session, pending); err != nil {
-					diagAutoCapture(logPath, "stream recovery failed: err=%v", err)
-					return nil, err
-				}
-				if r.StreamRecovery.OnRecovered != nil {
-					r.StreamRecovery.OnRecovered()
-				}
-			} else if r.OnUnchangedViews != nil {
-				comparison = &streamViewComparison{}
+		_, observed := r.Feedback.positionAfter(firstMove)
+		// A looser image match needs more evidence than an almost exact repeat.
+		// Any confirmed arrival or ambiguous late position vetoes that fallback.
+		allowLayout := wide && len(pending) >= 3 && !arrived && (!observed || missed)
+		if reason := r.streamRetryReason(pending, observed, allowLayout); reason != "" {
+			diagAutoCapture(logPath, "stream recovery begin: views=%d reason=%s position_feedback=%t target_missed=%t stable_layout_allowed=%t", len(pending), reason, observed, missed, allowLayout)
+			r.KeepStreaming = true
+			session.Abort()
+			session, err = autoCaptureStartSpoutSession(ctx, cfg.Stream, sessionDir, logPath)
+			if err != nil {
+				return nil, err
 			}
+			if err = r.recaptureStream(ctx, client, sessionDir, session, pending, allowLayout); err != nil {
+				diagAutoCapture(logPath, "stream recovery failed: err=%v", err)
+				return nil, err
+			}
+			if r.StreamRecovery.OnRecovered != nil {
+				r.StreamRecovery.OnRecovered()
+			}
+		} else if !observed && r.OnUnchangedViews != nil {
+			comparison = &streamViewComparison{}
 		}
 	}
 	windowElapsed := time.Since(windowStarted)

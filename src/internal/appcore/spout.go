@@ -74,11 +74,12 @@ type SpoutCaptureResult struct {
 
 type spoutCaptureSessionResponse struct {
 	SpoutCaptureResult
-	SameAsFirst bool   `json:"sameAsFirst,omitempty"`
-	Event       string `json:"event"`
-	Index       int    `json:"index,omitempty"`
-	Count       int    `json:"count,omitempty"`
-	Requested   int    `json:"requested,omitempty"`
+	SameAsFirst  bool   `json:"sameAsFirst,omitempty"`
+	StableLayout bool   `json:"stableLayout,omitempty"`
+	Event        string `json:"event"`
+	Index        int    `json:"index,omitempty"`
+	Count        int    `json:"count,omitempty"`
+	Requested    int    `json:"requested,omitempty"`
 }
 
 type spoutCaptureSessionRead struct {

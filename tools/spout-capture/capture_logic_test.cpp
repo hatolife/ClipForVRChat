@@ -81,7 +81,31 @@ void test_session_view_difference() {
   next = first;
   std::fill_n(next.begin(), next.size() / 16, 80);
   expect(!spout_capture::same_view(first, next, w, h), "localized changes matter");
+  // A small animated area keeps the framing even when strict matching fails.
+  bool stable = false;
+  next = first;
+  for (unsigned y = 20; y < 44; ++y) {
+    for (unsigned x = 48; x < 80; ++x) {
+      const auto offset = (y * w + x) * 4;
+      next[offset] += 45;
+      next[offset + 1] += 45;
+      next[offset + 2] += 45;
+    }
+  }
+  expect(!spout_capture::same_view(first, next, w, h, &stable) && stable, "movement within a stable layout");
+  for (unsigned y = 0; y < h; ++y) {
+    for (unsigned x = 0; x < w; ++x) {
+      const auto offset = (y * w + x) * 4;
+      next[offset] = next[offset + 1] = next[offset + 2] = w - 1 - x;
+    }
+  }
+  expect(!spout_capture::same_view(first, next, w, h, &stable) && !stable, "different framing with same histogram");
+  next = first;
+  for (auto &v : next) if (v < 200) v += 9;
+  expect(!spout_capture::same_view(first, next, w, h, &stable) && !stable, "widespread tonal shift");
   next.pop_back();
+  stable = true;
+  expect(!spout_capture::same_view(first, next, w, h, &stable) && !stable, "no layout on incomplete frame");
   expect(!spout_capture::same_view(first, next, w, h), "incomplete frame");
   expect(!spout_capture::same_view(first, first, 0, h), "empty width");
   expect(!spout_capture::same_view(first, first, 32, w * h / 32), "too few columns");

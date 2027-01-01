@@ -22,19 +22,40 @@ type StreamRecovery struct {
 	Archive     *StreamParkArchive
 }
 
-var errStreamStuck = errors.New("カメラ位置の応答がなく、離れた構図の映像も同じだったため保存・投稿を見送りました。VRChatでStreamカメラの操作パネルを開いたままにしてください")
+var errStreamStuck = errors.New("指定位置への移動を確認できず、離れた構図の映像がほぼ同じだったため保存・投稿を見送りました。VRChatでStreamカメラの操作パネルを開いたままにしてください")
 
-func (r *AutoCaptureRunner) repeatedStream(pending []pendingSpoutSessionShot) bool {
-	if r.StreamRecovery == nil || r.Config.AutoCapture.Capture.Mode != "stream" || len(pending) < 2 || r.Config.ScheduledCollage != nil || r.Config.ScheduledSpout != nil ||
-		r.Config.AutoCapture.Capture.PreplacedLocalAnchorEnabled() {
-		return false
+// Keep confirmed tracking errors separate from image-based guesses. A miss
+// after a retry is eligible only after parking and a new verified export.
+// No transport, sender, or output error is a reason to replace a path.
+func (r *AutoCaptureRunner) streamRetryReason(pending []pendingSpoutSessionShot, observed, allowLayout bool) string {
+	ac := r.Config.AutoCapture
+	if r.StreamRecovery == nil || ac.Capture.Mode != "stream" || len(pending) < 2 || r.Config.ScheduledCollage != nil || r.Config.ScheduledSpout != nil || ac.Capture.PreplacedLocalAnchorEnabled() {
+		return ""
 	}
-	for i, item := range pending {
-		if item.captureErr != nil || item.sessionIndex != i+1 || !item.primarySender || i > 0 && !item.sameAsFirst {
-			return false
+	missed, repeated, frames := false, true, 0
+	for _, item := range pending {
+		if _, offTarget := item.captureErr.(trackingPositionError); offTarget && item.outputPath != "" && r.CollageParkingPose != nil {
+			missed = true
+			continue
+		}
+		frames++
+		if item.captureErr != nil || item.sessionIndex != frames || !item.primarySender {
+			return ""
+		}
+		if frames > 1 && !item.sameAsFirst && !(allowLayout && item.stableLayout) {
+			repeated = false
 		}
 	}
-	return true
+	if missed {
+		if frames > 0 || ac.Stream.SpoutAutoSelect || strings.EqualFold(ac.Stream.SpoutSenderName, "VRCSender1") {
+			return "position"
+		}
+		return ""
+	}
+	if repeated && (!observed || allowLayout) {
+		return "image"
+	}
+	return ""
 }
 
 // A world export of WriteParkingDolly has two coincident points just below
@@ -118,7 +139,7 @@ func (r *AutoCaptureRunner) exportParkedStream(ctx context.Context, c oscClient,
 // A stuck batch is still entirely in the helper's memory. Discard it before
 // starting a fresh session so that no failed frame can reach output, history,
 // similarity comparisons or uploads. Each replacement still uses sender 1.
-func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, dir string, session autoCaptureSpoutSession, pending []pendingSpoutSessionShot) (err error) {
+func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, dir string, session autoCaptureSpoutSession, pending []pendingSpoutSessionShot, allowLayout bool) (err error) {
 	log := r.Config.DiagnosticLogPath
 	backup, park, err := r.exportParkedStream(ctx, c, dir)
 	if err != nil {
@@ -179,7 +200,8 @@ func (r *AutoCaptureRunner) recaptureStream(ctx context.Context, c oscClient, di
 			if r.OnSpoutFrame != nil {
 				r.OnSpoutFrame()
 			}
-			changed = changed || i > 0 && !frame.SameAsFirst
+			changed = changed || i > 0 && !frame.SameAsFirst && !(allowLayout && frame.StableLayout)
+			item.captureErr = nil
 			item.sessionIndex = frame.Index
 			item.outputConfig = r.Config.AutoCapture
 			diagAutoCapture(log, "stream recovery shot: index=%d tracking=%t same_as_first=%t", i+1, tracking, frame.SameAsFirst)

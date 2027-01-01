@@ -222,6 +222,8 @@ func (r *AutoCaptureRunner) settleStreamView(ctx context.Context, client oscClie
 	return ctx.Err()
 }
 
-func trackingPositionError(delta float64) error {
-	return fmt.Errorf("追尾中のカメラが再移動後も指定位置から%.2f m離れています。基準位置とカメラまでの距離を確認してください", delta)
+type trackingPositionError float64
+
+func (delta trackingPositionError) Error() string {
+	return fmt.Sprintf("追尾中のカメラが再移動後も指定位置から%.2f m離れています。基準位置とカメラまでの距離を確認してください", float64(delta))
 }
