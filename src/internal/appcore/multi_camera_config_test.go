@@ -3,6 +3,7 @@ package appcore
 import (
 	"bytes"
 	"encoding/json"
+	"image"
 	"os"
 	"path/filepath"
 	"testing"
@@ -115,6 +116,30 @@ func TestIndependentSchedulesRoundTrip(t *testing.T) {
 	s := cfg.MultiCamera.Schedule
 	if s.Enabled || s.CaptureIntervalSec != 10 || s.InitialDelaySec != 0 || s.MaxBatches != 0 || cfg.ScheduledSpout != nil {
 		t.Fatalf("invalid layout must not start regular capture: %+v", s)
+	}
+}
+
+func TestCameraAndMultiCameraPostIndependently(t *testing.T) {
+	cfg := similarityConfig(t)
+	calls := 0
+	mockSimilarityDiscord(t, &cfg, &calls, false)
+	cfg.ScheduledCollage = &collage.Layout{Width: 128, Height: 64}
+	cfg.MultiCamera.Schedule.Enabled = true
+	cfg.AutoCapture.Discord.IncludeImages = true
+	for _, flags := range []int{0, 1, 2, 3} {
+		camera, multi := flags&1 != 0, flags&2 != 0
+		cfg.AutoCapture.Discord.Enabled = camera
+		cfg.MultiCamera.UploadDiscord = multi
+		calls = 0
+		file := filepath.Join(t.TempDir(), "ordinary.png")
+		writeTestPNG(t, file, 96, 48)
+		r := AutoCaptureRunner{Config: cfg.ForCameraSchedule(false)}
+		photo := r.finalizeAutoCaptureImage(file, "batch", "shot", cfg.AutoCapture.Views[0], nil, nil, "", AutoCaptureVRChatMetadata{}, SpoutCaptureResult{})
+		composite := ProcessScheduledCollage(cfg.ForCameraSchedule(true), image.NewRGBA(image.Rect(0, 0, 128, 64)))
+		if photo.Error != "" || composite.Error != "" || photo.OutputPath == "" || composite.OutputPath == "" ||
+			(photo.URL != "") != camera || (composite.URL != "") != multi || calls != (flags&1)+(flags>>1) {
+			t.Fatalf("unexpected output routing for flags %d: uploads=%d errors=%q / %q", flags, calls, photo.Error, composite.Error)
+		}
 	}
 }
 
