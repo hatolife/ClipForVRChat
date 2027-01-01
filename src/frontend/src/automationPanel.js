@@ -1,3 +1,4 @@
+import { PhotoReview } from './photoReview.js'
 import { CaptureSchedule } from './captureSchedule.js'
 import { collageSize } from './collageModel.js'
 import { actionEnabled, actionLocked, automationActions, automationSources, setAction, setValueAt, sourceEnabled, valueAt, webhookFor } from './automationRules.js'
@@ -7,7 +8,7 @@ import { intervalLabel } from './connectionAdvice.js'
 export const AutomationPanel = {
   name: 'AutomationPanel',
   inject: ['app'],
-  components: { CaptureSchedule },
+  components: { CaptureSchedule, PhotoReview },
   data() { return { actions: automationActions, sources: automationSources, shownWebhook: '' } },
   computed: {
     config() { return this.app.state.config },
@@ -83,6 +84,7 @@ export const AutomationPanel = {
   },
   template: `
     <div class="automation">
+      <photo-review ref="review" />
       <header class="automation-head">
         <h2>届いた画像の扱い</h2>
         <p class="subtle">{{ app.isSettings ? '変更は「保存」を押すと反映されます。' : '左のスイッチで監視や定期撮影を切り替えます。表の変更は自動保存します。Discordへの投稿が増えるときは確認します。' }}</p>
@@ -102,7 +104,10 @@ export const AutomationPanel = {
                       {{ detail(source) }}
                       <button type="button" class="link-button" :disabled="app.processing" @click="$refs.schedule.editLayout(source.id === 'multiCamera')">{{ source.id === 'multiCamera' ? '配置を編集' : '構図を編集' }}</button>
                     </small>
-                    <small v-else>{{ detail(source) }}</small>
+                    <small v-else class="matrix-target">
+                      {{ detail(source) }}
+                      <button v-if="source.id === 'photo' && !app.isSettings && enabled(source)" type="button" class="link-button" @click="$refs.review.open()">未処理を確認</button>
+                    </small>
                   </span>
                 </div>
               </th>

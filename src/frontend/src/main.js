@@ -111,6 +111,7 @@ const vueApp = createApp({
       settingsDraftSyncTimer: null,
       settingsCloseUnsubscribe: null,
       startupLoading: true,
+      reviewingPhotos: false,
       startupStatus: 'フロントエンドを初期化しています。',
       startupError: ''
     }
@@ -190,7 +191,7 @@ const vueApp = createApp({
       return settingsNavigation.filter((tab) => tab.id !== 'automation' || this.includeAutomationSettings)
     },
     dialogOpen() {
-      return Boolean(this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
+      return Boolean(this.reviewingPhotos || this.question || this.deleteRequest || this.postingConfirmation || this.pendingSettingsLeave || this.pendingSensitiveSettingsConfirmation || this.pendingAutoPostConfirmation || this.diagnosticGenerating)
     },
     shouldShowUpdateBanner() {
       return Boolean(
