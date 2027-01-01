@@ -196,3 +196,74 @@ func TestDollyMarkerIsolatedLookingDown(t *testing.T) {
 		}
 	}
 }
+
+func TestDollyMarkerBehindInteriorBand(t *testing.T) {
+	shot, plan, images, clean := markerScene(t)
+	// A lens wholly covered by a camera up against this sender. At 960px
+	// the expected live lens is at x=660 and the two normal bands at
+	// x=106 and x=854. A third gradient alone is insufficient.
+	src := stripeFrame(960, 540, color.RGBA{64, 58, 52, 255})
+	addGradient := func(x int) {
+		for i := range 52 {
+			g := byte(18 + min(i, 51-i)*2)
+			addStripe(src, x+i, x+i+1, color.RGBA{0, g, g / 2, 255})
+		}
+	}
+	addGradient(650)
+	images[1] = src
+	if len(shot.markerExposures(plan, images)) != 0 {
+		t.Fatal("unrelated green with no outer bands")
+	}
+	for _, x := range []int{85, 830} {
+		addStripe(src, x, x+45, color.RGBA{0, 65, 38, 255})
+	}
+	addStripe(src, 650, 702, color.RGBA{0, 65, 38, 255})
+	if len(shot.markerExposures(plan, images)) != 0 {
+		t.Fatal("flat green object")
+	}
+	addGradient(650)
+	jobs := shot.markerExposures(plan, images)
+	if len(jobs) != 1 || !jobs[0].innerBand {
+		t.Fatal("covered camera missed", len(jobs))
+	}
+	if jobs[0].clean(plan, images, markerSamples(src, src, 190)) != nil {
+		t.Fatal("accepted a remaining band")
+	}
+	corrected := stripeFrame(960, 540, color.RGBA{64, 58, 52, 255})
+	for _, x := range []int{85, 830} {
+		addStripe(corrected, x, x+45, color.RGBA{0, 65, 38, 255})
+	}
+	if jobs[0].clean(plan, images, markerSamples(corrected, corrected, 190)) == nil {
+		t.Fatal("rejected clean replay")
+	}
+	for _, keep := range []bool{false, true} {
+		shot.keepDollyPose = keep
+		pos := shot.Views[1].Pose.Position
+		calls := 0
+		_, err := shot.readIsolated(jobs[0], 150, func(path string, indices []int, _ int64) (dollySamples, error) {
+			calls++
+			data, err := os.ReadFile(path)
+			var points []dollyPoint
+			if err != nil || json.Unmarshal(data, &points) != nil || len(points) != 6 {
+				t.Fatal(err)
+			}
+			z := pos.Z
+			if !keep {
+				z += .055
+			}
+			if !slices.Equal(indices, []int{1}) || points[2].Position.Z != z || points[2].Position.Y != pos.Y {
+				t.Fatal("wrong exposure", points[2].Position)
+			}
+			return markerSamples(clean, clean, 190), nil
+		})
+		if err != nil || calls != 1 || shot.Views[1].Pose.Position != pos {
+			t.Fatal("changed original settings", err)
+		}
+	}
+	// Both edges still match, but a gradient elsewhere has no camera.
+	addStripe(src, 650, 702, color.RGBA{64, 58, 52, 255})
+	addGradient(232)
+	if len(shot.markerExposures(plan, images)) != 0 {
+		t.Fatal("unrelated gradient away from the other cameras")
+	}
+}

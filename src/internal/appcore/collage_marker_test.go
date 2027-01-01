@@ -86,12 +86,12 @@ func TestDollyLensRequiresActiveCameraAtObservedPosition(t *testing.T) {
 		shape := d
 		shape.x += tc.dx
 		im := markerFixture(size, shape, tc.body, tc.ring)
-		got := route.markers(im, "back", 45)
+		got := route.markers(im, "back", 45, image.Rectangle{})
 		if len(got) != tc.want {
 			t.Fatalf("%s: %v", tc.name, got)
 		}
 		absent := dollyRoute{v, route.ids[:2]}
-		if n := len(absent.markers(im, "back", 45)); n != 0 {
+		if n := len(absent.markers(im, "back", 45, image.Rectangle{})); n != 0 {
 			t.Fatal("camera not in current pass")
 		}
 	}

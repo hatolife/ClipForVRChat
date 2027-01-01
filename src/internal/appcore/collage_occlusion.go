@@ -34,6 +34,7 @@ type DollyShot struct {
 	Feedback                      string
 	adjusted, refreshed, retained []int
 	correctedRoutes               map[string]dollyRoute
+	keepDollyPose                 bool
 }
 
 func (shot *DollyShot) report(log string) {

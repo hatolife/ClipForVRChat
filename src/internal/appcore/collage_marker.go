@@ -129,19 +129,19 @@ func (r dollyRoute) view(id string) (CameraViewConfig, bool) {
 
 // Check both the requested rotation and the horizon-levelled rotation
 // observed on streaming cameras. Duplicate layout panels share a lens.
-func (r dollyRoute) markers(src *image.RGBA, id string, zoom float64) []dollyLens {
+func (r dollyRoute) markers(src *image.RGBA, id string, zoom float64, band image.Rectangle) []dollyLens {
 	from, ok := r.view(id)
 	if !ok {
 		return nil
 	}
 	var result []dollyLens
 	for _, other := range r.views {
-		if !slices.Contains(r.ids, other.ID) || other.ID == id {
+		if !slices.Contains(r.ids, other.ID) || other.ID == from.ID {
 			continue
 		}
 		for _, level := range []bool{true, false} {
 			d, ok := projectDollyLens(src.Rect.Size(), from, other, zoom, level)
-			if ok && d.visible(src) {
+			if ok && (d.visible(src) || !band.Empty() && d.area().Overlaps(band)) {
 				result = append(result, d)
 				result = append(result, d.nearby(src)...)
 				break

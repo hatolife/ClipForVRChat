@@ -164,3 +164,33 @@ func (s *DollyShot) trimDollyStripes(plan *collage.Plan, images []image.Image, l
 		s.Feedback = strings.TrimSpace(s.Feedback + "　枠" + strings.Join(corrected, "・") + "の緑の帯を除外")
 	}
 }
+
+// A very close camera can put a third vertical band across the lens of
+// a more distant one. Look only between the two known outer bands. The
+// inner band has the same colour range, covers the full height and fades
+// at its edge. It must terminate on both sides inside the image.
+func innerDollyStripe(src *image.RGBA, zoom float64) image.Rectangle {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	margin := dollyStripeInset(src, zoom, 0, w)
+	if margin == 0 {
+		return image.Rectangle{}
+	}
+	var run dollyStripe
+	for x := margin; x < w-margin; x++ {
+		g, _ := dollyColumn(src, x)
+		if g == 0 {
+			if run.start > margin && run.end-run.start >= w/45 && run.end-run.start <= w/8 &&
+				run.peak >= 36 && run.peak-run.low >= 20 {
+				return image.Rect(run.start, 0, run.end, h)
+			}
+			run = dollyStripe{}
+			continue
+		}
+		if run.end == 0 {
+			run.start, run.low = x, g
+		}
+		run.end = x + 1
+		run.low, run.peak = min(run.low, g), max(run.peak, g)
+	}
+	return image.Rectangle{}
+}

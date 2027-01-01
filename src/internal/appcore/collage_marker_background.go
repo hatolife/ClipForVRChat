@@ -152,7 +152,7 @@ func (s *DollyShot) readBackground(jobs []markerExposure, images []image.Image, 
 	var plain []markerExposure
 	for _, job := range jobs {
 		src := images[job.panels[0]].(*image.RGBA)
-		if job.canUseBackground(src, nil, nil) {
+		if !job.innerBand && job.canUseBackground(src, nil, nil) {
 			plain = append(plain, job)
 		}
 	}

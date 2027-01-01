@@ -51,9 +51,11 @@ func (r dollyRoute) isolate(id string, level bool) ([]CameraViewConfig, int) {
 }
 
 type markerExposure struct {
-	panels []int
-	lenses []dollyLens
-	route  dollyRoute
+	panels    []int
+	lenses    []dollyLens
+	route     dollyRoute
+	innerBand bool
+	zoom      float64
 }
 
 func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []markerExposure {
@@ -70,7 +72,9 @@ func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []
 			continue
 		}
 		job := markerExposure{route: s.markerRoute(i)}
-		lenses := job.route.markers(src, id, s.viewZoom(id))
+		job.zoom = s.viewZoom(id)
+		band := innerDollyStripe(src, job.zoom)
+		lenses := job.route.markers(src, id, job.zoom, band)
 		if len(lenses) == 0 {
 			continue
 		}
@@ -86,6 +90,9 @@ func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []
 			for _, d := range lenses {
 				if !slices.Contains(job.lenses, d) && plan.UsesSource(k, src.Rect, d.area().Add(src.Rect.Min)) {
 					job.lenses = append(job.lenses, d)
+					if !band.Empty() && d.area().Overlaps(band) {
+						job.innerBand = true
+					}
 				}
 			}
 		}
@@ -110,7 +117,7 @@ func (job markerExposure) clean(plan *collage.Plan, original []image.Image, samp
 	}
 	base := original[job.panels[0]]
 	for _, frame := range []*image.RGBA{a, b} {
-		if !dollyFrameWithin(base, frame, 24, 14) {
+		if !dollyFrameWithin(base, frame, 24, 14) || job.innerBand && !innerDollyStripe(frame, job.zoom).Empty() {
 			return nil
 		}
 		for _, d := range job.lenses {
@@ -135,6 +142,21 @@ func (s *DollyShot) readIsolated(job markerExposure, after int64, read sampleDol
 	// A replay may lose horizon levelling. Retain the angle actually
 	// observed on the target sender, not just the requested pitch.
 	views, sender := job.route.isolate(id, job.lenses[0].level)
+	// An occluder very close to the camera still blocks an isolated
+	// replay. Move just beyond it for this exposure only.
+	if job.innerBand && !s.keepDollyPose {
+		for i := range views {
+			if views[i].ID == id {
+				pose := &views[i].Pose
+				sn, cs := math.Sincos(pose.Rotation.Y * math.Pi / 180)
+				down, horizontal := math.Sincos(pose.Rotation.X * math.Pi / 180)
+				const step = .055
+				pose.Position.X += step * sn * horizontal
+				pose.Position.Y -= step * down
+				pose.Position.Z += step * cs * horizontal
+			}
+		}
+	}
 	// A first-pass blackout can have been corrected on a spare sender.
 	// The layout still refers to its original sender, so match by slot.
 	index := slices.IndexFunc(s.Plan.slots, func(slot int) bool { return slot%4 == sender })

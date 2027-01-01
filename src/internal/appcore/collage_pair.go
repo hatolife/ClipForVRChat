@@ -330,6 +330,7 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 	if err := shot.Plan.Validate(l); err != nil {
 		return nil, 0, err
 	}
+	shot.keepDollyPose = l.KeepDollyPose
 	p := shot.Plan.WithPreview(keep)
 	p.beforeRender = shot.finishViews(ctx, cfg, l, fast, nil)
 	if fast && shot.Temporary && len(p.Second) > 0 {
