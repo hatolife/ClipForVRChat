@@ -304,5 +304,22 @@ func TestDollyStripeOverlappingEdges(t *testing.T) {
 		if got := dollyStripeInset(m, 45, 0, 3840); got < 550 || got > 578 {
 			t.Fatalf("offset dark edge %d", got)
 		}
+		// The other sender can peak above 40 after a stream restart.
+		add(true, 452, 534, 44)
+		if got := dollyStripeInset(m, 45, 0, 3840); got != 574 {
+			t.Fatalf("offset gradient after restart %d", got)
+		}
+		dark(true, 452, 534)
+		for i := 452; i < 534; i++ {
+			px := i
+			if !flip {
+				px = 3839 - i
+			}
+			g := byte(27 + 17*(i-452)/81)
+			addStripe(m, px, px+1, color.RGBA{0, g, g / 2, 255})
+		}
+		if got := dollyStripeInset(m, 45, 0, 3840); got != 0 {
+			t.Fatalf("shallow green background %d", got)
+		}
 	}
 }

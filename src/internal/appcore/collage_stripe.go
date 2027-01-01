@@ -130,7 +130,12 @@ func dollyStripeInset(src *image.RGBA, zoom float64, left, right int) int {
 			// A dim gradient may begin just inside the black core on
 			// one side. Check both cores around the expected position.
 			middle := dollyStripe{start: max(0, center-radius/5), end: center + radius/5}
-			if other.dimSlope() && other.start >= center && middle.end > middle.start &&
+			// In a dim scene the peak still varies with exposure. Also
+			// accept a steeper fade to near black if the first third
+			// of the band still faces a black edge.
+			start := dollyStripe{start: other.start, end: other.start + (other.end-other.start+2)/3}
+			fades := other.dimSlope() || other.low <= 20 && other.low*2 <= other.peak && start.oppositeBlack(src, side)
+			if fades && other.start >= center && middle.end > middle.start &&
 				middle.oppositeBlack(src, 0) && middle.oppositeBlack(src, 1) {
 				continue
 			}
