@@ -923,12 +923,12 @@ export const MultiCameraScreen = {
               <button class="with-icon" :disabled="busy || live || searching || !views.some(v=>v.enabled)" @click="autoSetup"><app-icon name="settings" />おまかせ設定・映像確認</button>
               <small>有効な構図を順に配置し、Dollyを再起動してSenderを割り当てます。保存・投稿なし。</small>
             </div>
-            <label><input type="checkbox" v-model="fast" :disabled="busy || live">高速撮影（5〜7視点の経路切替を短縮）</label>
-            <small>VRChat側のSpoutをオンにし、Dollyを時間ベース・Linear・イージングなし・複数配信にしてください。高速撮影は2組の静止経路を切り替えます。映像が切り替わらない場合は後半だけ通常の待ち時間で再取得します。</small>
+            <label><input type="checkbox" v-model="fast" :disabled="busy || live">高速撮影（経路切替・再撮影の待ち時間を短縮）</label>
+            <small>VRChat側のSpoutをオンにし、Dollyを時間ベース・Linear・イージングなし・複数配信にしてください。5〜7視点では2組の静止経路を切り替えます。映像が切り替わらない場合は後半だけ通常の待ち時間で再取得します。</small>
             <label v-if="!manual"><input type="checkbox" v-model="recoverDark" :disabled="busy || live">固定Dollyで暗転した枠を再撮影</label>
             <small v-if="!manual && recoverDark">ほかの枠が明るく一部がほぼ黒いとき、前35cm・上45cmで再撮影します。上向きで枠全体がほぼ黒いときは真上57cmを先に試します。改善した画像だけを使い、登録位置や露出は変えません。位置を固定する場合はオフにしてください。</small>
             <div class="cl-row">
-                <label><input type="checkbox" :checked="temporary" @change="setTemporary($event.target.checked)" :disabled="busy || live">撮影時だけDollyを起動</label>
+                <label><input type="checkbox" :checked="temporary" @change="setTemporary($event.target.checked)" :disabled="busy || live">固定Dollyで撮影後に退避</label>
                 <button @click="parkDolly" :disabled="busy || live">Dollyを停止して退避</button>
                 <label><input type="checkbox" v-model="autoPrepare" :disabled="busy || live">{{temporary?'常時利用に切り替えたら自動準備':'自動撮影準備'}}</label>
                 <label v-if="!temporary"><input type="checkbox" v-model="follow" :disabled="nativeLocal">AvatarBeacon追従</label>

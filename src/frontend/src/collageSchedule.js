@@ -94,7 +94,7 @@ export function scheduleProblem(editor) {
     if (!editor.viewsReady) return 'すべての枠に構図を指定してください。'
     if (sequential && layout.panels.some(p => p.view === oppositeID)) return '順次撮影では「反対側の斜め」の代わりに登録済みの構図を選んでください。'
   } else {
-    if (editor.paired) return '5視点以上の切り替えには「撮影時だけDollyを起動」をオンにしてください。'
+    if (editor.paired) return '5視点以上の切り替えには「固定Dollyで撮影後に退避」をオンにしてください。'
     if (layout.panels.some(p => !p.sender?.trim())) return 'すべての枠にSpoutの送信元を指定してください。'
   }
   return ''
