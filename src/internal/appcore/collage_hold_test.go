@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -77,7 +78,7 @@ func TestDollyHoldMainSwitch(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				shot, l, frames := fixedLayout(t, tc.ids)
 				p := shot.Plan
-				p.holdMain = true
+				p.fastTemporary = true
 				p.SeparateInputs = tc.separate
 				for i, slot := range p.slots {
 					l.Panels[i].Sender = fmt.Sprintf("VRCSender%d", slot%4+1)
@@ -194,7 +195,7 @@ func TestDollyHoldMainLateOpenError(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			shot, l, frames := fixedLayout(t, "abcdefg")
 			p := shot.Plan
-			p.holdMain = true
+			p.fastTemporary = true
 			p.spare = &dollySpare{}
 			for i, slot := range p.slots {
 				l.Panels[i].Sender = fmt.Sprintf("VRCSender%d", slot%4+1)
@@ -222,6 +223,72 @@ func TestDollyHoldMainLateOpenError(t *testing.T) {
 			if img != nil || !errors.Is(err, switchErr) || errors.Is(err, startupErr) != startupFails || first.closes != 1 || (!startupFails && second.closes != 1) {
 				t.Fatal("did not join receiver startup", err, first.closes, second.closes)
 			}
+		})
+	}
+}
+
+func TestDollyHoldMainColdStart(t *testing.T) {
+	for _, mode := range []string{"ready", "warm", "warm still slow", "stale", "backwards", "lost", "canceled", "moved", "black", "prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				shot, _, frames := fixedLayout(t, "abcdef")
+				p := shot.Plan
+				p.fastTemporary = mode != "prepared"
+				calls := 0
+				p.mainMoved = func() bool { return calls == 2 && mode == "moved" }
+				fresh := slices.Clone(frames)
+				fresh[0] = fixedImage(98, 170)
+				lost := errors.New("lost")
+				first := mockPass(func() ([]image.Image, int64, int64, error) {
+					calls++
+					if calls == 1 {
+						switch mode {
+						case "ready":
+							return frames, 100, 200, nil
+						case "black":
+							frames[1] = nil
+						case "canceled":
+							cancel()
+						}
+						return frames, 100, 456, nil
+					}
+					if calls > 2 {
+						t.Fatal("repeated warmup")
+					}
+					switch mode {
+					case "warm still slow":
+						return fresh, 509, 720, nil
+					case "stale":
+						return fresh, 456, 461, nil
+					case "backwards":
+						return fresh, 460, 459, nil
+					case "lost":
+						return nil, 0, 0, lost
+					}
+					return fresh, 463, 465, nil
+				})
+				got, begin, end, err := p.readFirst(ctx, first)
+				wantErr := map[string]error{"stale": ErrDollyUnchanged, "backwards": ErrDollyUnchanged, "lost": lost, "canceled": context.Canceled, "moved": ErrDollyMoved}[mode]
+				if !errors.Is(err, wantErr) {
+					t.Fatal(mode, err)
+				}
+				switch mode {
+				case "warm", "warm still slow":
+					if calls != 2 || got[0] != fresh[0] || begin <= 456 || end < begin {
+						t.Fatal("wrong sample", calls, begin, end)
+					}
+				case "ready", "black", "prepared":
+					if calls != 1 || got[0] != frames[0] || begin != 100 {
+						t.Fatal("additional request", calls, begin, end)
+					}
+				default:
+					if got != nil || (mode == "canceled" && calls != 1) {
+						t.Fatal("unexpected result", calls)
+					}
+				}
+			})
 		})
 	}
 }

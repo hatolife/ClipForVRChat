@@ -25,7 +25,8 @@ type DollyPair struct {
 	keep            func([]image.Image)
 	check           dollyCheck
 	spare           *dollySpare
-	holdMain        bool
+	fastTemporary   bool
+	log             string
 	unconfirmedZoom bool
 	waitFirst       func() error
 	mainMoved       func() bool
@@ -113,6 +114,38 @@ type passInput interface {
 
 type openPass func(collage.Layout) (passInput, error)
 
+// VRChat registers additional senders in stages. The first usable frames
+// can be hundreds of milliseconds apart. Only then request one new set
+// on the warm receivers. A sustained blackout already cost several frames
+// and should go straight to the dedicated correction.
+func (p *DollyPair) readFirst(ctx context.Context, first passInput) ([]image.Image, int64, int64, error) {
+	const maxStartupSkewMS = 100
+	var previous, skew int64
+	for {
+		images, begin, end, err := first.readFrames()
+		if err != nil {
+			return nil, 0, 0, fmt.Errorf("1回目: %w", err)
+		}
+		if p.mainMoved != nil && p.mainMoved() {
+			return nil, 0, 0, ErrDollyMoved
+		}
+		if skew > 0 {
+			if begin <= previous || end < begin {
+				return nil, 0, 0, ErrDollyUnchanged
+			}
+			AppendDiagnosticLog(p.log, "collage receive: startup_ms=%d resampled_ms=%d", skew, end-begin)
+			return images, begin, end, nil
+		}
+		if !p.fastTemporary || end-begin <= maxStartupSkewMS || slices.Contains(images, nil) {
+			return images, begin, end, nil
+		}
+		previous, skew = end, end-begin
+		if !sleepContext(ctx, 12*time.Millisecond) {
+			return nil, 0, 0, ctx.Err()
+		}
+	}
+}
+
 func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass, change func() error, retry func(string) error) (*image.RGBA, int64, error) {
 	if err := p.Validate(l); err != nil {
 		return nil, 0, err
@@ -148,8 +181,8 @@ func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass
 	// Seven distinct views use every secondary camera. If a first-pass
 	// correction needs one, retain the original order and its free sender.
 	// Only that decision needs to wait for the first pass.
-	decideLater := p.holdMain && p.spare != nil && slices.Contains(p.slots, 6)
-	if p.holdMain && !decideLater {
+	decideLater := p.fastTemporary && p.spare != nil && slices.Contains(p.slots, 6)
+	if p.fastTemporary && !decideLater {
 		p.pinMain(l)
 	}
 	if !p.SeparateInputs && !decideLater {
@@ -167,12 +200,9 @@ func (p *DollyPair) capture(ctx context.Context, l collage.Layout, open openPass
 			return nil, 0, err
 		}
 	}
-	images, begin, lastFirst, err := first.readFrames()
+	images, begin, lastFirst, err := p.readFirst(ctx, first)
 	if err != nil {
-		return nil, 0, fmt.Errorf("1回目: %w", err)
-	}
-	if p.mainMoved != nil && p.mainMoved() {
-		return nil, 0, ErrDollyMoved
+		return nil, 0, err
 	}
 	// Confirm obstructions while the first route is still playing. A
 	// correction can either finish here or join the next stationary route.
@@ -293,7 +323,9 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		// Corrections, zoom feedback and the preview must all follow the
 		// same mapping. Leave a failed attempt ready for sender discovery.
 		original, panels := shot.Plan, slices.Clone(l.Panels)
-		p.holdMain, shot.Plan = true, p
+		p.fastTemporary = true
+		p.log = cfg.DiagnosticLogPath
+		shot.Plan = p
 		defer func() {
 			shot.Plan = original
 			if err != nil {
@@ -348,7 +380,7 @@ func (shot *DollyShot) Capture(ctx context.Context, cfg Config, l collage.Layout
 		return shot.waitMain(ctx, p.Second[0], played, cfg.DiagnosticLogPath)
 	}
 	change := func() error {
-		if p.holdMain && p.Second[0] == p.First[0] {
+		if p.fastTemporary && p.Second[0] == p.First[0] {
 			held, err := WriteCollageDolly(filepath.Dir(shot.FirstPath), shot.Views, p.Second)
 			if err != nil {
 				return err
