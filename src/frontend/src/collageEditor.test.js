@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRenderer, h, nextTick, reactive } from 'vue'
 import { preset } from './collageModel.js'
+import { CaptureProgress } from './captureProgress.js'
 
 // Vueのマウント、監視、破棄を実行する。画面の描画とWails呼び出しはテスト内に閉じる。
 const api = {}
@@ -12,6 +13,25 @@ const { CaptureSchedule } = await import('./captureSchedule.js')
 const { workspace } = await import('./workspace.js')
 const renderer = createRenderer({
   createElement: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null
+})
+
+test('次の予定が届いた瞬間からその行の正しい残り時間を表示する', async t => {
+  const app = reactive({ captureStatus: null, multiCaptureStatus: null })
+  let clock = Date.parse('2027-01-01T00:00:00Z')
+  t.mock.method(Date, 'now', () => clock)
+  const component = renderer.createApp({ ...CaptureProgress, render: () => h('div') }, { multi: true })
+  component.provide('app', app)
+  window.setInterval = () => 1
+  window.clearInterval = () => {}
+  const row = component.mount({})
+  t.after(() => { component.unmount(); delete window.setInterval; delete window.clearInterval })
+  clock += 450
+  app.multiCaptureStatus = { phase: 'waiting', enabled: true, nextAt: new Date(clock + 300000).toISOString(), intervalSec: 300 }
+  await nextTick()
+  assert.equal(row.summary.text, '5:00')
+  app.captureStatus = { phase: 'waiting', enabled: true, nextAt: new Date(clock + 90000).toISOString(), intervalSec: 90 }
+  await nextTick()
+  assert.equal(row.summary.text, '5:00')
 })
 
 function fixture(t) {
