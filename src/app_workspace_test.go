@@ -58,12 +58,12 @@ func waitForAutoCapturePhase(t *testing.T, app *App, phase string) AutoCaptureSt
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if status := app.GetAutoCaptureStatus(); status.Phase == phase {
+		if status := app.GetAutoCaptureStatus().Camera; status.Phase == phase {
 			return status
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("phase = %q, want %q", app.GetAutoCaptureStatus().Phase, phase)
+	t.Fatalf("phase = %q, want %q", app.GetAutoCaptureStatus().Camera.Phase, phase)
 	return AutoCaptureStatus{}
 }
 
@@ -83,7 +83,7 @@ func TestApplyConfigKeepsNextCaptureTimeWhenOnlyViewsChange(t *testing.T) {
 	if _, err := app.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	after := app.GetAutoCaptureStatus()
+	after := app.GetAutoCaptureStatus().Camera
 	if after.NextAt != before.NextAt || after.ViewCount != 2 {
 		t.Fatalf("after = %+v, before = %+v", after, before)
 	}
@@ -105,7 +105,7 @@ func TestApplyConfigKeepsNextCaptureTimeWhenOnlyViewsChange(t *testing.T) {
 	if _, err := app.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if status := app.GetAutoCaptureStatus(); status.Phase != appcore.AutoCapturePhaseStopped || status.NextAt != "" {
+	if status := app.GetAutoCaptureStatus().Camera; status.Phase != appcore.AutoCapturePhaseStopped || status.NextAt != "" {
 		t.Fatalf("stopped status = %+v", status)
 	}
 }
@@ -205,8 +205,8 @@ func TestUnchangedViewsOnlyWarnForCompletedStreamSchedule(t *testing.T) {
 	ac.Capture.Mode = "stream"
 	ac.Capture.PreplacedLocalAnchor = nil
 	ac.Views = []appcore.CameraViewConfig{{Enabled: true, ID: "first"}, {Enabled: true, ID: "second"}}
-	a.unchangedViews = true
-	status := a.GetAutoCaptureStatus()
+	a.timers[cameraTimer].unchangedViews = true
+	status := a.GetAutoCaptureStatus().Camera
 	if !status.UnchangedViews || status.LastError != "" || status.ViewCount != 2 {
 		t.Fatalf("missing warning %+v", status)
 	}
@@ -220,17 +220,17 @@ func TestUnchangedViewsOnlyWarnForCompletedStreamSchedule(t *testing.T) {
 			}
 			fixed := stage == "fixed camera"
 			ac.Capture.PreplacedLocalAnchor = &fixed
-			a.unchangedViews = true
-			a.autoCaptureLastError = ""
+			a.timers[cameraTimer].unchangedViews = true
+			a.timers[cameraTimer].lastError = ""
 			switch stage {
 			case "error":
-				a.autoCaptureLastError = "test"
+				a.timers[cameraTimer].lastError = "test"
 			case "new batch":
-				a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
+				a.setAutoCaptureProgressLocked(cameraTimer, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
 			case "stopped":
-				a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
+				a.setAutoCaptureProgressLocked(cameraTimer, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
 			}
-			if a.GetAutoCaptureStatus().UnchangedViews {
+			if a.GetAutoCaptureStatus().Camera.UnchangedViews {
 				t.Fatal("stale warning")
 			}
 		})

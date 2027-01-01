@@ -19,8 +19,8 @@ const (
 	cameraScheduledStream
 )
 
-// A timer may wait only for temporary captures. Explicit parking, persistent
-// Dolly setup, and other manual work must not queue a timer.
+// Manual operations only wait for a short handover. Two timers share the
+// camera until restoration, even if one of them takes longer than 5 seconds.
 func (kind cameraJobKind) waitsFor(owner cameraJobKind) bool {
 	switch kind {
 	case cameraCollage, cameraTemporaryDolly:
@@ -39,13 +39,36 @@ func (a *App) reserveAutoCaptureJob() (func(), func(), error) {
 	return a.reserveCameraJob(nil, cameraManual)
 }
 
-// Wait for the current camera restoration once, never for postprocessing.
 // Keep the two-job limit and recheck cancellation before taking the camera.
 func (a *App) reserveCameraJob(ctx context.Context, kind cameraJobKind) (func(), func(), error) {
+	return a.reserveCamera(ctx, kind, nil)
+}
+
+func (kind cameraJobKind) scheduled() bool {
+	return kind == cameraScheduled || kind == cameraScheduledStream
+}
+
+func (a *App) reserveCamera(ctx context.Context, kind cameraJobKind, queued func()) (func(), func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	a.mu.Lock()
+	// The other schedule may still be moving or parking the camera. Don't
+	// count this waiter as a pending output, or block stop/settings changes.
+	for a.cameraReleased != nil && kind.scheduled() && a.cameraOwner.scheduled() {
+		released := a.cameraReleased
+		a.mu.Unlock()
+		if queued != nil {
+			queued()
+			queued = nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-released:
+		}
+		a.mu.Lock()
+	}
 	if a.cameraReleased != nil && kind.waitsFor(a.cameraOwner) && a.autoCapturePending < 2 {
 		released := a.cameraReleased
 		a.mu.Unlock()

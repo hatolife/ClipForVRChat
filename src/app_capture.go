@@ -24,6 +24,8 @@ type AutoCaptureStatus struct {
 
 // photoWatcherKey は写真とスクリーンショットの監視に影響する設定だけを文字列にする。
 func photoWatcherKey(cfg appcore.Config) string {
+	cfg.MultiCamera = nil
+	cfg.Automation.AutoCapture = nil
 	cfg.ScheduledCollage = nil
 	cfg.ScheduledSpout = nil
 	cfg.AutoCapture = appcore.AutoCaptureConfig{Output: cfg.AutoCapture.Output, Presence: cfg.AutoCapture.Presence}
@@ -32,89 +34,6 @@ func photoWatcherKey(cfg appcore.Config) string {
 		return ""
 	}
 	return string(data)
-}
-
-func (a *App) restartAutoPhotoWatcher(cfg appcore.Config) {
-	cfg.Normalize()
-	logPath := appcore.DiagnosticLogPath(a.configPath)
-	if a.autoCancel != nil {
-		appcore.AppendDiagnosticLog(logPath, "auto-watchers restart: cancelling existing watchers")
-		a.autoCancel()
-		a.autoCancel = nil
-	}
-	a.photoWatcherCancel = nil
-	a.autoCaptureLiveConfig = nil
-	a.autoCaptureLastError = ""
-	a.autoCaptureLastNotice = ""
-	a.autoCaptureSchedule = cfg.AutoCapture.Schedule
-	a.autoCaptureUpdates = nil
-	a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseStopped})
-	if a.ctx == nil || (!cfg.AutoPhoto.Enabled && !cfg.ScreenshotAutoPost.Enabled && !cfg.AutoCapture.Schedule.Enabled) {
-		appcore.AppendDiagnosticLog(
-			logPath,
-			"auto-watchers disabled: ctx_nil=%t autoPhoto=%t screenshotAutoPost=%t autoCaptureSchedule=%t",
-			a.ctx == nil,
-			cfg.AutoPhoto.Enabled,
-			cfg.ScreenshotAutoPost.Enabled,
-			cfg.AutoCapture.Schedule.Enabled,
-		)
-		return
-	}
-	appcore.AppendDiagnosticLog(
-		logPath,
-		"auto-watchers start: autoPhoto=%t screenshotAutoPost=%t autoCaptureSchedule=%t autoCapture_captureOnStart=%t autoCapture_interval_sec=%d autoCapture_initial_delay_sec=%d autoCapture_max_batches=%d autoCapture_mode=%q osc=%s:%d photo_dir=%q auto_capture_output_dir=%q auto_capture_views=%d/%d",
-		cfg.AutoPhoto.Enabled,
-		cfg.ScreenshotAutoPost.Enabled,
-		cfg.AutoCapture.Schedule.Enabled,
-		cfg.AutoCapture.Schedule.CaptureOnStart,
-		cfg.AutoCapture.Schedule.CaptureIntervalSec,
-		cfg.AutoCapture.Schedule.InitialDelaySec,
-		cfg.AutoCapture.Schedule.MaxBatches,
-		cfg.AutoCapture.Capture.Mode,
-		cfg.AutoCapture.OSC.Host,
-		cfg.AutoCapture.OSC.SendPort,
-		cfg.AutoPhoto.PhotoDirectory,
-		cfg.AutoCapture.Output.Directory,
-		captureViewCount(cfg),
-		len(cfg.AutoCapture.Views),
-	)
-	ctx, cancel := context.WithCancel(a.ctx)
-	a.autoCancel = cancel
-	a.watcherCtx = ctx
-	a.startPhotoWatchersLocked(ctx, cfg)
-	if cfg.AutoCapture.Schedule.Enabled {
-		appcore.AppendDiagnosticLog(logPath, "auto-capture scheduler launch")
-		a.setAutoCaptureProgressLocked(appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhasePreparing})
-		a.autoCaptureUpdates = make(chan appcore.AutoCaptureScheduleConfig, 1)
-		go a.autoCaptureScheduler(ctx, cfg).Run(ctx)
-	}
-}
-
-// タイマーの有効・無効が変わらない限り、開始時撮影を繰り返さずに設定を更新する。
-func (a *App) applyWatcherConfigLocked(cfg appcore.Config) {
-	cfg.Normalize()
-	if a.autoCaptureUpdates == nil || a.ctx == nil || !cfg.AutoCapture.Schedule.Enabled {
-		a.restartAutoPhotoWatcher(cfg)
-		return
-	}
-	live := cfg
-	a.autoCaptureLiveConfig = &live
-	if a.autoCaptureSchedule != cfg.AutoCapture.Schedule {
-		// 撮影中の連続編集では最新の設定だけを渡す。書き込み側は mu で直列化済み。
-		a.autoCaptureSchedule = cfg.AutoCapture.Schedule
-		select {
-		case <-a.autoCaptureUpdates:
-		default:
-		}
-		a.autoCaptureUpdates <- a.autoCaptureSchedule
-	}
-	if key := photoWatcherKey(cfg); key != a.photoWatcherKey {
-		if a.photoWatcherCancel != nil {
-			a.photoWatcherCancel()
-		}
-		a.startPhotoWatchersLocked(a.watcherCtx, cfg)
-	}
-	a.emitAutoCaptureStatusLocked()
 }
 
 // startPhotoWatchersLocked は写真とスクリーンショットの監視だけを開始する。
@@ -180,7 +99,7 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 		RefreshPlayerLocalBasis: a.link.BasisRefresher(cfg),
 		OnCameraReleased:        release,
 		OnSpoutFrame:            a.noteSpoutFrame,
-		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || a.collageParked.Load(),
+		KeepStreaming:           cfg.AutoCapture.Schedule.Enabled || cfg.MultiCamera != nil && cfg.MultiCamera.Schedule.Enabled || a.collageParked.Load(),
 		CollageParkingPose:      a.collageParkingForBatch(cfg),
 		Feedback:                a.link.CameraFeedback(cfg),
 		StreamRecovery: &appcore.StreamRecovery{
@@ -191,28 +110,22 @@ func (a *App) captureRunner(cfg appcore.Config, release func()) appcore.AutoCapt
 	}
 }
 
-func (a *App) scheduledConfig(cfg appcore.Config) appcore.Config {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.autoCaptureLiveConfig != nil {
-		return *a.autoCaptureLiveConfig
-	}
-	return cfg
-}
-
-func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, comparison *appcore.CaptureComparison) {
-	cfg = a.scheduledConfig(cfg)
+func (a *App) runAutoCaptureBatch(ctx context.Context, id captureTimerID, base appcore.Config, comparison *appcore.CaptureComparison) {
+	cfg := a.scheduledConfig(id, base)
+	timer := &a.timers[id]
 	kind := cameraScheduled
 	if cfg.ScheduledSpout != nil || cfg.AutoCapture.Capture.Mode == "stream" {
 		kind = cameraScheduledStream
 	}
-	release, done, err := a.reserveCameraJob(ctx, kind)
+	release, done, err := a.reserveCamera(ctx, kind, func() {
+		a.setAutoCaptureProgress(ctx, id, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseQueued})
+	})
 	if err != nil {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if ctx.Err() == nil {
 			a.state.Message = "今回の定期撮影を見送りました: " + err.Error()
-			a.autoCaptureLastError = a.state.Message
+			timer.lastError = a.state.Message
 			appcore.AppendDiagnosticLog(appcore.DiagnosticLogPath(a.configPath), "auto-capture scheduler skipped: camera busy err=%v", err)
 		}
 		return
@@ -220,16 +133,18 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, compa
 	defer done()
 	defer release()
 	logPath := appcore.DiagnosticLogPath(a.configPath)
-	a.setAutoCaptureProgress(ctx, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
-	cfg = a.scheduledConfig(cfg)
+	a.setAutoCaptureProgress(ctx, id, appcore.AutoCaptureProgress{Phase: appcore.AutoCapturePhaseCapturing})
+	cfg = a.scheduledConfig(id, base)
 	cfg.DiagnosticLogPath = logPath
-	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin")
+	appcore.AppendDiagnosticLog(logPath, "auto-capture batch begin: timer=%s", id)
 	var results []appcore.Result
 	var stream streamViewStatus
-	if cfg.ScheduledSpout != nil {
+	if id == multiTimer && cfg.ScheduledCollage == nil {
+		err = fmt.Errorf("マルチカメラの配置がありません")
+	} else if cfg.ScheduledSpout != nil {
 		results, err = a.runScheduledSpout(ctx, cfg, release, comparison)
 	} else {
-		results, stream, err = a.runScheduledViews(ctx, cfg, release, comparison)
+		results, stream, err = a.runScheduledViews(ctx, id, cfg, release, comparison)
 	}
 	release()
 	a.mu.Lock()
@@ -238,33 +153,35 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, compa
 		return
 	}
 	if err != nil {
-		a.autoCaptureLastError = err.Error()
+		timer.lastError = err.Error()
 		appcore.AppendDiagnosticLog(logPath, "auto-capture batch error: %v", err)
-		a.state.Message = "自動処理でエラーが発生しました: " + err.Error()
+		a.state.Message = id.String() + "の定期撮影でエラーが発生しました: " + err.Error()
 		a.state.Mode = autoCaptureResultMode(a.state.Mode)
-		a.emit("auto-photo:result", appcore.AutoPhotoEvent{Result: appcore.Result{Name: "自動撮影", Error: err.Error()}, Error: err.Error()})
+		a.emit("auto-photo:result", appcore.AutoPhotoEvent{Result: appcore.Result{Name: id.String(), Error: err.Error()}, Error: err.Error()})
 		return
 	}
 	errorCount := 0
 	for _, result := range results {
 		if result.Error != "" {
 			if errorCount == 0 && ctx.Err() == nil {
-				a.autoCaptureLastError = result.Error
+				timer.lastError = result.Error
 			}
 			errorCount++
 		}
 	}
-	if ctx.Err() == nil {
-		a.unchangedViews = stream.unchanged && errorCount == 0
-	}
-	appcore.AppendDiagnosticLog(logPath, "auto-capture batch complete: results=%d errors=%d", len(results), errorCount)
+	appcore.AppendDiagnosticLog(logPath, "auto-capture batch complete: results=%d errors=%d timer=%s", len(results), errorCount, id)
 	visible := autoCaptureVisibleResults(results)
-	a.autoCaptureLastNotice = similarCaptureNotice(results)
-	if a.autoCaptureLastNotice != "" {
-		appcore.AppendDiagnosticLog(logPath, "auto-capture similarity: %s", a.autoCaptureLastNotice)
+	notice := similarCaptureNotice(results)
+	if notice != "" {
+		appcore.AppendDiagnosticLog(logPath, "auto-capture similarity: %s", notice)
 	}
 	if stream.recovered && errorCount == 0 {
-		a.autoCaptureLastNotice = "カメラが移動しなかったため、Dolly（VRC+）で撮り直しました。" + a.autoCaptureLastNotice
+		notice = "カメラが移動しなかったため、Dolly（VRC+）で撮り直しました。" + notice
+	}
+	// 停止前に出力済みの写真は履歴に残し、再開後の状態は上書きしない。
+	if ctx.Err() == nil {
+		timer.unchangedViews = stream.unchanged && errorCount == 0
+		timer.lastNotice = notice
 	}
 	a.finishAutoCaptureResultsLocked(cfg, visible)
 	if len(visible) > 0 {
@@ -272,12 +189,14 @@ func (a *App) runAutoCaptureBatch(ctx context.Context, cfg appcore.Config, compa
 		if history, historyErr := cfg.HistoryOutputs().AddResults(appcore.HistoryPath(a.configPath), visible); historyErr == nil {
 			a.state.History = history
 		}
-		a.state.Message = fmt.Sprintf("自動撮影で%d件撮影しました。", len(visible))
+		a.state.Message = fmt.Sprintf("%sで%d件撮影しました。", id, len(visible))
 		for _, result := range visible {
 			a.emit("auto-photo:result", appcore.AutoPhotoEvent{Path: result.SourcePath, Result: result, Error: result.Error})
 		}
-	} else if a.autoCaptureLastNotice != "" {
-		a.state.Message = a.autoCaptureLastNotice
+	} else if ctx.Err() != nil {
+		return
+	} else if notice != "" {
+		a.state.Message = notice
 		a.emitAutoCaptureStatusLocked()
 		return
 	} else if len(results) > 0 {
@@ -326,7 +245,7 @@ type streamViewStatus struct {
 	unchanged, recovered bool
 }
 
-func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release func(), comparison *appcore.CaptureComparison) ([]appcore.Result, streamViewStatus, error) {
+func (a *App) runScheduledViews(ctx context.Context, id captureTimerID, cfg appcore.Config, release func(), comparison *appcore.CaptureComparison) ([]appcore.Result, streamViewStatus, error) {
 	cfg, err := a.link.PrepareCapture(cfg)
 	if err != nil {
 		return nil, streamViewStatus{}, err
@@ -335,7 +254,7 @@ func (a *App) runScheduledViews(ctx context.Context, cfg appcore.Config, release
 	runner.Comparison = comparison
 	runner.AllowPhotoRecycle = func() bool {
 		// The user may have stopped the timer or changed their mind mid-shot.
-		live := a.scheduledConfig(cfg)
+		live := a.scheduledConfig(id, cfg)
 		return ctx.Err() == nil && live.AutoCapture.Schedule.Enabled && live.AutoCapture.Capture.Mode == "photo" &&
 			live.AutoCapture.Similarity == cfg.AutoCapture.Similarity &&
 			live.AutoPhoto.PhotoDirectory == cfg.AutoPhoto.PhotoDirectory && live.ScheduledSpout == nil
@@ -395,31 +314,6 @@ func summarizeAutoCaptureErrors(results []appcore.Result) string {
 	return "自動処理でエラーが発生しました。"
 }
 
-func (a *App) setAutoCaptureProgress(ctx context.Context, progress appcore.AutoCaptureProgress) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if ctx.Err() != nil {
-		return
-	}
-	a.setAutoCaptureProgressLocked(progress)
-}
-
-func (a *App) setAutoCaptureProgressLocked(progress appcore.AutoCaptureProgress) {
-	if progress.Phase == appcore.AutoCapturePhaseCapturing {
-		a.autoCaptureLastError = ""
-		a.autoCaptureLastNotice = ""
-	}
-	if progress.Phase == appcore.AutoCapturePhaseCapturing || progress.Phase == appcore.AutoCapturePhaseStopped {
-		a.unchangedViews = false
-	}
-	a.autoCaptureProgress = progress
-	a.emitAutoCaptureStatusLocked()
-}
-
-func (a *App) emitAutoCaptureStatusLocked() {
-	a.emit("auto-capture:status", a.autoCaptureStatusLocked())
-}
-
 // 同じ構図を複数の枠で使う場合も撮影は1回。合成中は通常のオン・オフに依存しない。
 func captureViewCount(cfg appcore.Config) int {
 	if layout := cfg.ScheduledCollage; layout != nil {
@@ -442,54 +336,4 @@ func captureViewCount(cfg appcore.Config) int {
 		}
 	}
 	return count
-}
-
-func (a *App) autoCaptureStatusLocked() AutoCaptureStatus {
-	schedule := a.state.Config.AutoCapture.Schedule
-	status := AutoCaptureStatus{Enabled: schedule.Enabled, Phase: a.autoCaptureProgress.Phase, IntervalSec: schedule.CaptureIntervalSec}
-	if status.Phase == "" {
-		status.Phase = appcore.AutoCapturePhaseStopped
-	}
-	if !a.autoCaptureProgress.NextAt.IsZero() {
-		status.NextAt = a.autoCaptureProgress.NextAt.Format(time.RFC3339Nano)
-	}
-	status.ViewCount = captureViewCount(a.state.Config)
-	status.LastError = a.autoCaptureLastError
-	status.LastNotice = a.autoCaptureLastNotice
-	cfg := a.state.Config
-	status.UnchangedViews = a.unchangedViews && status.Enabled && status.LastError == "" && status.ViewCount > 1 &&
-		cfg.ScheduledSpout == nil && cfg.AutoCapture.Capture.Mode == "stream" && !cfg.AutoCapture.Capture.PreplacedLocalAnchorEnabled()
-	return status
-}
-
-func (a *App) GetAutoCaptureStatus() AutoCaptureStatus {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.autoCaptureStatusLocked()
-}
-
-// autoCaptureScheduler は撮影の予定と、撮影時や見送り時の処理を組み合わせる。
-func (a *App) autoCaptureScheduler(ctx context.Context, cfg appcore.Config) appcore.AutoCaptureScheduler {
-	cfg.Normalize()
-	comparison := &appcore.CaptureComparison{}
-	return appcore.AutoCaptureScheduler{
-		Schedule: cfg.AutoCapture.Schedule,
-		Updates:  a.autoCaptureUpdates,
-		LogPath:  appcore.DiagnosticLogPath(a.configPath),
-		Ready: func(ctx context.Context) error {
-			return a.link.WaitForCaptureReady(ctx, a.scheduledConfig(cfg), 30*time.Second)
-		},
-		StartSkipped: func(err error) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if ctx.Err() != nil {
-				return
-			}
-			a.state.Message = "開始時撮影を見送りました: " + err.Error()
-			a.autoCaptureLastError = a.state.Message
-			a.state.Mode = ModeResults
-		},
-		Capture:  func(ctx context.Context) { a.runAutoCaptureBatch(ctx, cfg, comparison) },
-		Progress: func(progress appcore.AutoCaptureProgress) { a.setAutoCaptureProgress(ctx, progress) },
-	}
 }

@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/hatolife/ClipForVRChat/internal/appcore"
+	"github.com/hatolife/ClipForVRChat/internal/collage"
+)
+
+// A real scheduler and local OSC sink. The named Spout inputs use the two
+// test colors in TestMain, and never access a running VRChat or Discord.
+func twoTimerApp(t *testing.T) (*App, appcore.Config) {
+	t.Helper()
+	t.Setenv("CLIP_TEST_SPOUT_INPUT", "1")
+	a := newWorkspaceTestApp(t)
+	cfg := a.currentConfig()
+	cfg.Normalize()
+	cfg.AutoCapture.Presence.WatchOutputLog = false
+	cfg.AutoCapture.PlayerLocal.BasisSource = "manual"
+	cfg.AutoCapture.Discord.Enabled = false
+	cfg.AutoCapture.Capture.Mode = "photo"
+	cfg.AutoCapture.Capture.ButtonReleaseDelayMS = 1
+	cfg.AutoCapture.Restore.Enabled = false
+	cfg.AutoCapture.Output.WriteEXIF = false
+	cfg.AutoCapture.Views = []appcore.CameraViewConfig{{ID: "sample", Name: "sample", Enabled: true, CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1}}
+	cfg.AutoCapture.Schedule.CaptureIntervalSec = 110
+	cfg.MultiCamera.Schedule.CaptureIntervalSec = 130
+	cfg.MultiCamera.UploadDiscord = false
+	cfg.ScheduledCollage = &collage.Layout{Width: 128, Height: 64, OnlyComposite: true,
+		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Right", Zoom: 1}},
+		Cuts:   []collage.Cut{{Position: .5, Color: "#ffffff"}}}
+	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoCapture.Stream.SpoutHelperPath = path
+	sink, port := listenAppOSCPackets(t)
+	listener, receivePort := listenAppOSCPackets(t)
+	listener.Close()
+	cfg.AutoCapture.OSC.Host = "127.0.0.1"
+	cfg.AutoCapture.OSC.SendPort = port
+	cfg.AutoCapture.OSC.ReceivePort = receivePort
+	t.Cleanup(func() { a.stopScheduledCamera(); a.link.Stop(); sink.Close() })
+	return a, cfg
+}
+
+func awaitTimers(t *testing.T, a *App, ok func(CaptureSchedulesStatus) bool) CaptureSchedulesStatus {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		status := a.GetAutoCaptureStatus()
+		if ok(status) {
+			return status
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("unexpected timer state: %+v", a.GetAutoCaptureStatus())
+	return CaptureSchedulesStatus{}
+}
+
+func TestTimerEditsLeaveOtherCountdownRunning(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	apply := func() {
+		t.Helper()
+		if _, err := a.ApplyConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.AutoCapture.Schedule.Enabled = true
+	apply()
+	before := waitForAutoCapturePhase(t, a, appcore.AutoCapturePhaseWaiting)
+	cfg.MultiCamera.Schedule.Enabled = true
+	apply()
+	both := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.NextAt != "" })
+	if both.Camera != before || both.MultiCamera.ViewCount != 2 || both.MultiCamera.IntervalSec != 130 || !both.MultiCamera.Enabled {
+		t.Fatalf("start changed camera: %+v", both)
+	}
+	cfg.MultiCamera.Schedule.CaptureIntervalSec = 280
+	apply()
+	edited := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool { return s.MultiCamera.NextAt != both.MultiCamera.NextAt })
+	if edited.Camera != before || edited.MultiCamera.IntervalSec != 280 || edited.MultiCamera.NextAt == "" {
+		t.Fatalf("edit changed the other timer: %+v", edited)
+	}
+	cfg.AutoCapture.Schedule.Enabled = false
+	apply()
+	if stopped := a.GetAutoCaptureStatus(); stopped.Camera.Enabled || stopped.Camera.NextAt != "" || stopped.MultiCamera != edited.MultiCamera {
+		t.Fatalf("stop changed multi: %+v", stopped)
+	}
+	cfg.AutoCapture.Schedule.Enabled = true
+	apply()
+	restarted := waitForAutoCapturePhase(t, a, appcore.AutoCapturePhaseWaiting)
+	if a.GetAutoCaptureStatus().MultiCamera != edited.MultiCamera {
+		t.Fatal("starting camera reset multi")
+	}
+	cfg.MultiCamera.Schedule.Enabled = false
+	apply()
+	if stopped := a.GetAutoCaptureStatus(); stopped.Camera != restarted || stopped.MultiCamera.Enabled || stopped.MultiCamera.NextAt != "" {
+		t.Fatalf("stop changed camera: %+v", stopped)
+	}
+	cfg.AutoCapture.Schedule.Enabled = false
+	apply()
+	if stopped := a.GetAutoCaptureStatus(); stopped.Camera.Enabled || stopped.MultiCamera.Enabled || stopped.Camera.NextAt != "" || stopped.MultiCamera.NextAt != "" {
+		t.Fatalf("not stopped: %+v", stopped)
+	}
+}
+
+func TestTwoTimersShareCameraAndSaveSeparateImages(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.AutoCapture.Schedule.CaptureOnStart = true
+	cfg.MultiCamera.Schedule.Enabled = true
+	cfg.MultiCamera.Schedule.CaptureOnStart = true
+	// Supply exactly one photo only when the normal camera releases its shutter.
+	original := filepath.Join(cfg.AutoPhoto.PhotoDirectory, "VRChat_"+time.Now().Format("2006-01-02_15-04-05.000")+"_96x48.png")
+	t.Cleanup(appcore.SetOSCTraceHandler(func(e appcore.OSCTraceEvent) {
+		if e.Direction == "send" && e.Status == "ok" && e.Address == "/usercamera/Capture" && e.TypeTags == ",T" {
+			writeTestPNG(t, original, 96, 48)
+		}
+	}))
+	release, done, err := a.reserveCameraJob(t.Context(), cameraScheduledStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
+		return s.Camera.Phase == appcore.AutoCapturePhaseQueued && s.MultiCamera.Phase == appcore.AutoCapturePhaseQueued
+	})
+	done()
+	release()
+	result := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
+		return s.Camera.Phase == appcore.AutoCapturePhaseWaiting && s.MultiCamera.Phase == appcore.AutoCapturePhaseWaiting
+	})
+	if result.Camera.LastError != "" || result.MultiCamera.LastError != "" {
+		t.Fatalf("failed startup: %+v", result)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.state.History) != 2 || len(a.state.Results) != 2 || a.cameraReleased != nil {
+		t.Fatalf("wanted one composite and one ordinary image: history=%d results=%d", len(a.state.History), len(a.state.Results))
+	}
+	widths := map[int]bool{}
+	for _, r := range a.state.Results {
+		if r.Error != "" || r.OutputPath == "" {
+			t.Fatal("missing saved output", r.Error)
+		}
+		widths[r.Width] = true
+	}
+	if !widths[96] || !widths[128] {
+		t.Fatalf("outputs not independent: %v", widths)
+	}
+}
+
+func TestTimerStopCancelsOnlyItsQueuedCapture(t *testing.T) {
+	a, cfg := twoTimerApp(t)
+	cfg.AutoCapture.Schedule.Enabled = true
+	cfg.MultiCamera.Schedule.Enabled = true
+	cfg.MultiCamera.Schedule.CaptureOnStart = true
+	release, done, err := a.reserveCameraJob(t.Context(), cameraScheduledStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	defer release()
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := awaitTimers(t, a, func(s CaptureSchedulesStatus) bool {
+		return s.Camera.NextAt != "" && s.MultiCamera.Phase == appcore.AutoCapturePhaseQueued
+	})
+	cfg.MultiCamera.Schedule.Enabled = false
+	if _, err := a.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	time.Sleep(60 * time.Millisecond)
+	after := a.GetAutoCaptureStatus()
+	if after.Camera != before.Camera || after.MultiCamera.Phase != "stopped" || after.MultiCamera.LastError != "" {
+		t.Fatalf("cancel leaked: %+v", after)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.state.History) != 0 || a.cameraReleased != nil || a.autoCapturePending != 1 {
+		t.Fatal("cancelled capture obtained the camera")
+	}
+}
+
+func TestQueuedTimerWaitsForReleaseNotPosting(t *testing.T) {
+	a := newWorkspaceTestApp(t)
+	release, done, err := a.reserveCameraJob(nil, cameraScheduled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	defer done()
+	queued := make(chan struct{})
+	result := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		unlock, finish, err := a.reserveCamera(ctx, cameraScheduledStream, func() { close(queued) })
+		if err == nil {
+			unlock()
+			finish()
+		}
+		result <- err
+	}()
+	select {
+	case <-queued:
+	case <-time.After(time.Second):
+		t.Fatal("missing queued status")
+	}
+	release()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waited for postprocessing")
+	}
+}

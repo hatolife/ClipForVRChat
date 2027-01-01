@@ -44,13 +44,8 @@ type App struct {
 	photoWatcherCancel    context.CancelFunc
 	photoWatcherKey       string
 	watcherCtx            context.Context
-	autoCaptureSchedule   appcore.AutoCaptureScheduleConfig
-	autoCaptureUpdates    chan appcore.AutoCaptureScheduleConfig
+	timers                [captureTimerCount]captureTimer
 	autoCaptureLiveConfig *appcore.Config
-	autoCaptureProgress   appcore.AutoCaptureProgress
-	autoCaptureLastError  string
-	autoCaptureLastNotice string
-	unchangedViews        bool
 	settingsDraftDirty    bool
 	allowClose            bool
 	mu                    sync.Mutex

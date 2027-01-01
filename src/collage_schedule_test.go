@@ -193,7 +193,7 @@ func TestCollageScheduleStopDoesNotReportFailedPhoto(t *testing.T) {
 	a := NewApp(filepath.Join(t.TempDir(), "config.json"), UIState{Config: cfg, Message: "停止済み"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	a.runAutoCaptureBatch(ctx, cfg, nil)
+	a.runAutoCaptureBatch(ctx, multiTimer, cfg, nil)
 	if a.state.Message != "停止済み" || len(a.state.Results) != 0 || a.autoCapturePending != 0 {
 		t.Fatal("cancelled timer ran a capture")
 	}
@@ -221,7 +221,7 @@ func TestCollageScheduleUsesDistinctViewsWithoutMovingNextCapture(t *testing.T) 
 	if _, err := a.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != 1 || got.Phase != before.Phase {
+	if got := a.GetAutoCaptureStatus(); got.Camera != before || got.MultiCamera.ViewCount != 1 || got.MultiCamera.Enabled {
 		t.Fatalf("status after enabling collage = %+v, before = %+v", got, before)
 	}
 	if photoWatcherKey(cfg) != photoKey {
@@ -236,7 +236,7 @@ func TestCollageScheduleUsesDistinctViewsWithoutMovingNextCapture(t *testing.T) 
 	if _, err := a.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != 2 || photoWatcherKey(cfg) != photoKey {
+	if got := a.GetAutoCaptureStatus(); got.Camera != before || got.MultiCamera.ViewCount != 2 || photoWatcherKey(cfg) != photoKey {
 		t.Fatalf("switching to Spout changed timer or watchers: %+v", got)
 	}
 	stored, err = appcore.LoadConfig(a.configPath)
@@ -247,7 +247,7 @@ func TestCollageScheduleUsesDistinctViewsWithoutMovingNextCapture(t *testing.T) 
 	if _, err := a.ApplyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.GetAutoCaptureStatus(); got.NextAt != before.NextAt || got.ViewCount != before.ViewCount || a.currentConfig().ScheduledSpout != nil {
+	if got := a.GetAutoCaptureStatus(); got.Camera != before || got.MultiCamera.ViewCount != 0 || a.currentConfig().ScheduledSpout != nil {
 		t.Fatalf("status after restoring regular capture = %+v", got)
 	}
 	cfg.AutoCapture.Schedule.Enabled = false
@@ -268,13 +268,13 @@ func TestScheduledSpoutNoFallback(t *testing.T) {
 	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := a.autoCaptureScheduler(ctx, cfg).Ready(ctx); err != nil {
+	if err := a.autoCaptureScheduler(ctx, multiTimer, cfg).Ready(ctx); err != nil {
 		t.Fatalf("named senders must not wait on AvatarBeacon or world information: %v", err)
 	}
 	for mode, reason := range map[string]string{appcore.ScheduledSpoutSenders: "入力", "invalid": "撮影方式"} {
 		cfg.ScheduledSpout.Mode = mode
-		a.runAutoCaptureBatch(t.Context(), cfg, nil)
-		if got := a.GetAutoCaptureStatus().LastError; !strings.Contains(got, reason) || len(a.state.Results) != 0 || a.autoCapturePending != 0 || a.cameraReleased != nil {
+		a.runAutoCaptureBatch(t.Context(), multiTimer, cfg, nil)
+		if got := a.GetAutoCaptureStatus().MultiCamera.LastError; !strings.Contains(got, reason) || len(a.state.Results) != 0 || a.autoCapturePending != 0 || a.cameraReleased != nil {
 			t.Fatalf("unexpected fallback or leaked camera for %s: %q", mode, got)
 		}
 	}
@@ -322,14 +322,14 @@ func TestScheduledSpoutNamedInputs(t *testing.T) {
 		Panels: []collage.Panel{{Path: "0", Sender: "Left", Zoom: 1}, {Path: "1", Sender: "Missing", Zoom: 1}},
 		Cuts:   []collage.Cut{{Position: .5, Color: "#ffffff"}}}
 	cfg.ScheduledSpout = &appcore.ScheduledSpoutConfig{Mode: appcore.ScheduledSpoutSenders}
-	a.runAutoCaptureBatch(t.Context(), cfg, nil)
-	if len(a.state.Results) != 0 || !strings.Contains(a.GetAutoCaptureStatus().LastError, "Missing") {
+	a.runAutoCaptureBatch(t.Context(), multiTimer, cfg, nil)
+	if len(a.state.Results) != 0 || !strings.Contains(a.GetAutoCaptureStatus().MultiCamera.LastError, "Missing") {
 		t.Fatal("incomplete composite was saved or failure not reported")
 	}
 	cfg.ScheduledCollage.Panels[1].Sender = "Right"
 	for i := 1; i <= 2; i++ {
-		a.runAutoCaptureBatch(t.Context(), cfg, nil)
-		if got := a.GetAutoCaptureStatus(); got.LastError != "" || len(a.state.Results) != i || len(a.state.History) != i {
+		a.runAutoCaptureBatch(t.Context(), multiTimer, cfg, nil)
+		if got := a.GetAutoCaptureStatus().MultiCamera; got.LastError != "" || len(a.state.Results) != i || len(a.state.History) != i {
 			t.Fatalf("scheduled batch %d: %+v results=%d history=%d", i, got, len(a.state.Results), len(a.state.History))
 		}
 		result := a.state.Results[0]
@@ -349,11 +349,11 @@ func TestScheduledSpoutNamedInputs(t *testing.T) {
 	if len(a.collageInputs.frames) != 0 || a.collageParked.Load() {
 		t.Fatal("named inputs changed editor or Dolly state")
 	}
-	cfg.AutoCapture.Schedule.Enabled = true
-	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
+	cfg.MultiCamera.Schedule.Enabled = true
+	tick := a.autoCaptureScheduler(t.Context(), multiTimer, cfg).Capture
 	tick(t.Context())
 	tick(t.Context())
-	if got := a.GetAutoCaptureStatus(); got.LastError != "" || got.LastNotice == "" || len(a.state.Results) != 3 || len(a.state.History) != 3 {
+	if got := a.GetAutoCaptureStatus().MultiCamera; got.LastError != "" || got.LastNotice == "" || len(a.state.Results) != 3 || len(a.state.History) != 3 {
 		t.Fatalf("duplicate changed history: %+v results=%d history=%d", got, len(a.state.Results), len(a.state.History))
 	}
 }
@@ -406,10 +406,10 @@ func TestScheduledPhotoKeepsOriginalWhenRecyclingDisabled(t *testing.T) {
 			photos = append(photos, p)
 		}
 	}))
-	tick := a.autoCaptureScheduler(t.Context(), cfg).Capture
+	tick := a.autoCaptureScheduler(t.Context(), cameraTimer, cfg).Capture
 	tick(t.Context())
 	tick(t.Context())
-	status := a.GetAutoCaptureStatus()
+	status := a.GetAutoCaptureStatus().Camera
 	if len(photos) != 2 || status.LastError != "" || !strings.Contains(status.LastNotice, "原本1枚を残しました") ||
 		len(a.state.Results) != 1 || len(a.state.History) != 1 {
 		t.Fatalf("photos=%d results=%d history=%d status=%+v", len(photos), len(a.state.Results), len(a.state.History), status)
@@ -420,8 +420,8 @@ func TestScheduledPhotoKeepsOriginalWhenRecyclingDisabled(t *testing.T) {
 		}
 	}
 	// Starting a new timer must capture a fresh first image.
-	a.autoCaptureScheduler(t.Context(), cfg).Capture(t.Context())
-	if len(a.state.History) != 2 || a.GetAutoCaptureStatus().LastNotice != "" {
+	a.autoCaptureScheduler(t.Context(), cameraTimer, cfg).Capture(t.Context())
+	if len(a.state.History) != 2 || a.GetAutoCaptureStatus().Camera.LastNotice != "" {
 		t.Fatal("restart retained comparison or notice")
 	}
 }
