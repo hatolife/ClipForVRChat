@@ -323,6 +323,7 @@ func TestSimilarityStreamStageAndSequentialComposition(t *testing.T) {
 				{ID: "a", Name: "a", CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1},
 				{ID: "b", Name: "b", CoordinateSpace: "world", Calibrated: true, SettleDelayMS: 1},
 			}
+			cfg.AutoCapture.Views[1].Pose.Position.Y = 2
 			layout := testLayout()
 			cfg.ScheduledCollage = &layout
 			s := &CaptureComparison{}
@@ -342,10 +343,11 @@ func TestSimilarityStreamStageAndSequentialComposition(t *testing.T) {
 						m := map[int]SpoutCaptureResult{}
 						for i := 1; i <= index; i++ {
 							path := filepath.Join(dir, fmt.Sprintf("frame-%04d.png", i))
-							writeVariedPNG(t, path)
+							shift := 0
 							if changed && i == 2 {
-								writeTestPNG(t, path, 64, 64)
+								shift = 64
 							}
+							writeImagePNG(t, path, streamComparisonImage(shift, 0))
 							m[i] = SpoutCaptureResult{OK: true, OutputPath: path}
 						}
 						return m, nil
@@ -354,10 +356,19 @@ func TestSimilarityStreamStageAndSequentialComposition(t *testing.T) {
 			}
 			run := func(n int) []Result {
 				cfg.AutoCapture.Output.FilenameTemplate = fmt.Sprintf("%d_{view_id}.{ext}", n)
-				r := AutoCaptureRunner{Config: cfg, Comparison: s}
+				// A camera that does not move should still trigger a warning
+				// when all images are skipped as repeats of the previous batch.
+				var warned bool
+				r := AutoCaptureRunner{Config: cfg, Comparison: s, OnUnchangedViews: func() { warned = true }}
+				r.Feedback.Pose = func() (CameraPoseConfig, time.Time, uint64) {
+					return CameraPoseConfig{}, time.Time{}, 0
+				}
 				res, err := RunCollageBatch(t.Context(), r, AutoCaptureRunner.RunOnce)
 				if err != nil || len(res) != 3 {
 					t.Fatalf("batch %d: %v, %d results", n, err, len(res))
+				}
+				if warned != !changed {
+					t.Fatalf("batch %d: unexpected camera warning %v", n, warned)
 				}
 				for _, x := range res {
 					if x.Error != "" {

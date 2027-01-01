@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRenderer, h, nextTick } from 'vue'
+import { createRenderer, h, nextTick, reactive } from 'vue'
 import { preset } from './collageModel.js'
 
 // Vueのマウント、監視、破棄を実行する。画面の描画とWails呼び出しはテスト内に閉じる。
@@ -70,9 +70,12 @@ test('初回の設定を閉じても、撮影タイミングと単発・定期�
   config.output = { saveLocal: true, uploadDiscord: true }
   config.discord = { webhookUrl: 'https://example.invalid/secret' }
   config.autoCapture.discord = { enabled: true, includeImages: true, webhookUrl: 'https://example.invalid/secret-two' }
+  config.autoCapture.similarity = reactive({ mode: 'all' })
   const screen = await enter()
   assert.match(screen.outputHint, /Discordに投稿（ふだんの投稿先）/)
   assert.match(screen.timerHint, /Discordに投稿（自動撮影用）/)
+  assert.match(screen.timerHint, /似た写真は保存・投稿を省きます/)
+  assert.doesNotMatch(screen.outputHint, /似た写真/)
   assert.doesNotMatch(screen.timerHint + screen.outputHint, /secret/)
   assert.equal(screen.firstShot, '開始時にも撮影。')
   screen.timing.initialDelaySec = 15
@@ -81,6 +84,11 @@ test('初回の設定を閉じても、撮影タイミングと単発・定期�
   assert.equal(screen.firstShot, '初回は315秒後。')
   screen.mode = '順次撮影'
   assert.match(screen.timerHint, /合成画像のみをDiscordに投稿（自動撮影用）/)
+  assert.match(screen.timerHint, /似た写真は保存・投稿を省きます/)
+  config.autoCapture.similarity.mode = 'discord'
+  assert.match(screen.timerHint, /似た写真は投稿だけ省きます/)
+  config.autoCapture.similarity.mode = 'off'
+  assert.doesNotMatch(screen.timerHint, /似た写真/)
   config.autoCapture.discord.webhookUrl = ''
   config.discord.webhookUrl = ''
   screen.layout.onlyComposite = false
