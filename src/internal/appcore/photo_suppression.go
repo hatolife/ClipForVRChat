@@ -11,7 +11,7 @@ type PhotoSuppression struct {
 	LogPath string
 
 	mu     sync.Mutex
-	active bool
+	active int
 	paths  map[string]struct{}
 }
 
@@ -21,7 +21,7 @@ func (s *PhotoSuppression) Begin(cfg Config) bool {
 		return false
 	}
 	s.mu.Lock()
-	s.active = true
+	s.active++
 	s.mu.Unlock()
 	AppendDiagnosticLog(s.LogPath, "auto-photo suppression begin: reason=%q photo_dir=%q", "auto_capture_photo", cfg.AutoPhoto.PhotoDirectory)
 	return true
@@ -30,10 +30,12 @@ func (s *PhotoSuppression) Begin(cfg Config) bool {
 // End は抑止を終える。
 func (s *PhotoSuppression) End() {
 	s.mu.Lock()
-	active := s.active
-	s.active = false
+	if s.active > 0 {
+		s.active--
+	}
+	last := s.active == 0
 	s.mu.Unlock()
-	if active {
+	if last {
 		AppendDiagnosticLog(s.LogPath, "auto-photo suppression end: reason=%q", "auto_capture_photo")
 	}
 }
@@ -60,7 +62,7 @@ func (s *PhotoSuppression) ShouldSkip(path string) bool {
 		return false
 	}
 	s.mu.Lock()
-	active := s.active
+	active := s.active > 0
 	_, reserved := s.paths[key]
 	delete(s.paths, key)
 	s.mu.Unlock()

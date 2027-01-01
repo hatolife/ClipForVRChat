@@ -2,6 +2,48 @@ package appcore
 
 import "slices"
 
+// MultiCameraConfig は合成の定期撮影だけが持つ設定。出力先とWebhookは共用する。
+type MultiCameraConfig struct {
+	Schedule      AutoCaptureScheduleConfig `json:"schedule"`
+	Actions       AutoCaptureActionsConfig  `json:"actions"`
+	UploadDiscord bool                      `json:"uploadDiscord"`
+}
+
+// 旧設定はタイマーが1つ。配置があるときだけ、そのタイマーが合成用だった。
+// 入力時の補完にとどめ、設定を読み込むだけではファイルを書き換えない。
+func (c *Config) normalizeMultiCamera() {
+	var multi MultiCameraConfig
+	if c.MultiCamera == nil {
+		multi.Schedule = c.AutoCapture.Schedule
+		multi.Actions = *c.Automation.AutoCapture
+		if c.ScheduledCollage != nil {
+			multi.UploadDiscord = c.AutoCapture.Discord.Enabled
+			c.AutoCapture.Schedule.Enabled = false
+		}
+	} else {
+		multi = *c.MultiCamera
+		multi.Schedule.normalize()
+	}
+	if c.ScheduledCollage == nil {
+		multi.Schedule.Enabled = false
+	}
+	c.MultiCamera = &multi
+}
+
+// ForCameraSchedule はタイマー1本分の実行設定を取り出す。
+// 合成の有無を、通常カメラの構図選択や重複判定に持ち込まない。
+func (c Config) ForCameraSchedule(multi bool) Config {
+	if !multi {
+		c.ScheduledCollage, c.ScheduledSpout = nil, nil
+	} else if m := c.MultiCamera; m != nil {
+		c.AutoCapture.Schedule = m.Schedule
+		c.AutoCapture.Discord.Enabled = m.UploadDiscord
+		actions := m.Actions
+		c.Automation.AutoCapture = &actions
+	}
+	return c
+}
+
 // ScheduledSpoutConfig はマルチカメラの定期撮影で使うSpoutの設定。
 // この設定がなければ従来の scheduledCollage と同じ1台での順次撮影。
 type ScheduledSpoutConfig struct {

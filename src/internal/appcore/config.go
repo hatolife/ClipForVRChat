@@ -36,6 +36,7 @@ const (
 )
 
 type Config struct {
+	MultiCamera        *MultiCameraConfig       `json:"multiCamera,omitempty"`
 	ScheduledCollage   *collage.Layout          `json:"scheduledCollage,omitempty"`
 	ScheduledSpout     *ScheduledSpoutConfig    `json:"scheduledSpout,omitempty"`
 	Image              ImageConfig              `json:"image"`
@@ -153,6 +154,24 @@ type AutoCaptureScheduleConfig struct {
 	SkipIfPreviousBatchRunning bool `json:"skipIfPreviousBatchRunning"`
 	CaptureOnStart             bool `json:"captureOnStart"`
 	MaxBatches                 int  `json:"maxBatches"`
+}
+
+func (s *AutoCaptureScheduleConfig) normalize() {
+	if s.CaptureIntervalSec <= 0 {
+		s.CaptureIntervalSec = 300
+	}
+	if s.CaptureIntervalSec < 10 {
+		s.CaptureIntervalSec = 10
+	}
+	if s.CaptureIntervalSec > 86400 {
+		s.CaptureIntervalSec = 86400
+	}
+	if s.InitialDelaySec < 0 {
+		s.InitialDelaySec = 0
+	}
+	if s.MaxBatches < 0 {
+		s.MaxBatches = 0
+	}
 }
 
 type AutoCaptureCaptureConfig struct {
@@ -559,6 +578,7 @@ func (c *Config) Normalize() {
 	}
 	c.AutoCapture.Normalize()
 	c.normalizeAutomation()
+	c.normalizeMultiCamera()
 }
 
 func (c *AutoCaptureConfig) Normalize() {
@@ -577,21 +597,7 @@ func (c *AutoCaptureConfig) Normalize() {
 	}
 	c.OSC.Forward.Normalize()
 	c.PlayerLocal.Normalize()
-	if c.Schedule.CaptureIntervalSec <= 0 {
-		c.Schedule.CaptureIntervalSec = 300
-	}
-	if c.Schedule.CaptureIntervalSec < 10 {
-		c.Schedule.CaptureIntervalSec = 10
-	}
-	if c.Schedule.CaptureIntervalSec > 86400 {
-		c.Schedule.CaptureIntervalSec = 86400
-	}
-	if c.Schedule.InitialDelaySec < 0 {
-		c.Schedule.InitialDelaySec = 0
-	}
-	if c.Schedule.MaxBatches < 0 {
-		c.Schedule.MaxBatches = 0
-	}
+	c.Schedule.normalize()
 	switch c.Capture.Mode {
 	case "photo", "stream":
 	default:

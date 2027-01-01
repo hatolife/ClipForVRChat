@@ -11,6 +11,7 @@ const (
 	AutoCapturePhaseStopped   = "stopped"
 	AutoCapturePhasePreparing = "preparing"
 	AutoCapturePhaseWaiting   = "waiting"
+	AutoCapturePhaseQueued    = "queued"
 	AutoCapturePhaseCapturing = "capturing"
 )
 
