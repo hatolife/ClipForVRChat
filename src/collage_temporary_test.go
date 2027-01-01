@@ -217,6 +217,7 @@ esac
 	if _, err := os.Stat(filepath.Join(dir, "list")); !os.IsNotExist(err) {
 		t.Fatal("unnecessary sender listing")
 	}
+	t.Run("moved", func(t *testing.T) { testDollyRetryAfterPlayerMove(t, cfg, l) })
 	t.Setenv("ALT_NAMES", "1")
 	img, _, err := app.temporaryDollyImage(cfg, l, views, true, true, true, &frame)
 	if err != nil || img == nil || l.Panels[0].Sender != "VRC Sender 1" || l.Panels[1].Sender != "VRC Sender 2" {

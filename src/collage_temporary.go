@@ -98,6 +98,46 @@ func (a *App) temporaryDollyImage(cfg appcore.Config, l collage.Layout, views []
 	return a.fixedDollyImage(a.captureContext(), cfg, l, views, nativeLocal, skipBackup, fast, frame, a.keepInputs(l))
 }
 
+// Keep the original relative views outside this snapshot. A retry must use
+// the same new player pose for both passes, including repeated panels.
+type temporaryDollyRoutes struct {
+	first, second appcore.DollySetup
+	views         []appcore.CameraViewConfig
+	basis         *appcore.CameraPoseConfig
+}
+
+func (r temporaryDollyRoutes) remove() {
+	if r.second.Path != "" {
+		os.Remove(r.second.Path)
+	}
+	os.Remove(r.first.Path)
+}
+
+func (a *App) temporaryRoutes(cfg appcore.Config, dir string, views []appcore.CameraViewConfig, ids []string, plan *appcore.DollyPair, nativeLocal bool) (temporaryDollyRoutes, error) {
+	r := temporaryDollyRoutes{views: views}
+	var err error
+	if !nativeLocal {
+		var snapshot appcore.DollySetup
+		r.views, err = a.resolveCollageViews(cfg, views, ids, &snapshot)
+		if err != nil {
+			return temporaryDollyRoutes{}, err
+		}
+		r.basis = snapshot.Basis
+	}
+	r.first, err = appcore.WriteCollageDolly(dir, r.views, plan.First)
+	if err != nil {
+		return temporaryDollyRoutes{}, err
+	}
+	if len(plan.Second) > 0 {
+		r.second, err = appcore.WriteCollageDolly(dir, r.views, plan.Second)
+		if err != nil {
+			r.remove()
+			return temporaryDollyRoutes{}, err
+		}
+	}
+	return r, nil
+}
+
 // 定期撮影にはタイマーの停止を伝え、手動プレビューの入力は更新しない。
 func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage.Layout, views []appcore.CameraViewConfig, nativeLocal, skipBackup, fast bool, frame *CollageFrame, keep func([]image.Image)) (img *image.RGBA, delta int64, err error) {
 	if _, err = l.Compile(); err != nil {
@@ -110,12 +150,6 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	for i, p := range l.Panels {
 		ids[i] = p.View
 	}
-	if !nativeLocal {
-		views, err = a.resolveCollageViews(cfg, views, ids, &appcore.DollySetup{})
-		if err != nil {
-			return
-		}
-	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return
@@ -123,20 +157,18 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	dir = filepath.Join(dir, "ClipForVRChat", "CameraPaths")
 	plan := appcore.PlanFixedDolly(ids)
 	paired := len(plan.Second) > 0
-	var setup, second appcore.DollySetup
-	if paired {
-		ids = plan.First
-		second, err = appcore.WriteCollageDolly(dir, views, plan.Second)
-		if err != nil {
-			return
-		}
-		defer os.Remove(second.Path)
-	}
-	setup, err = appcore.WriteCollageDolly(dir, views, ids)
+	routes, err := a.temporaryRoutes(cfg, dir, views, ids, plan, nativeLocal)
 	if err != nil {
 		return
 	}
-	defer os.Remove(setup.Path)
+	// Keep both attempts on disk until parking has stopped playback.
+	generated := []temporaryDollyRoutes{routes}
+	defer func() {
+		for _, paths := range generated {
+			paths.remove()
+		}
+	}()
+	setup := routes.first
 	park, err := appcore.WriteParkingDolly(dir)
 	if err != nil {
 		return
@@ -145,9 +177,9 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	err = a.configureDolly(ctx, cfg, &setup, skipBackup, appcore.StartCollageDolly)
+	initial := appcore.DollyShot{Plan: plan, Temporary: true, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg)}
+	err = a.configureDolly(ctx, cfg, &setup, skipBackup, initial.Start)
 	started := time.Now()
-	firstPlayedAt := started
 	frame.Backup = setup.Backup
 	if err != nil && setup.Backup == "" && !skipBackup {
 		return
@@ -174,7 +206,23 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 		return nil, 0, fmt.Errorf("構図数とDollyの経路数が一致しません")
 	}
 	var discovery string
+	rebased := false
 	for attempt := 1; attempt <= 2; attempt++ {
+		shot := initial
+		shot.Views, shot.FirstPath, shot.SecondPath = routes.views, routes.first.Path, routes.second.Path
+		if attempt == 2 {
+			// Rewind only our generated route, without a second backup.
+			if rebased {
+				err = shot.ReloadAfterMove(ctx, cfg.AutoCapture.OSC)
+			} else {
+				err = appcore.ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, shot.FirstPath)
+			}
+			if err != nil {
+				return
+			}
+			started = time.Now()
+		}
+		shot.AttemptStartedAt = started
 		// Fast pairs start the receivers while the first route settles.
 		if !paired || !fast {
 			select {
@@ -185,7 +233,6 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 		} else if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		shot := appcore.DollyShot{Plan: plan, Temporary: true, Views: views, FirstPath: setup.Path, SecondPath: second.Path, ReadZoom: a.dollyZoom, Camera: a.link.CameraFeedback(cfg), FirstPlayedAt: firstPlayedAt, AttemptStartedAt: started}
 		img, delta, err = shot.Capture(ctx, cfg, l, fast, keep)
 		frame.DollyFeedback = shot.Feedback
 		appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: attempt=%d cameras=%d elapsed_ms=%d fast=%t span_ms=%d error=%v", attempt, setup.Count, time.Since(started).Milliseconds(), fast, delta, err)
@@ -204,12 +251,17 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 				plan.SeparateInputs = true
 				appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: retry=separate_inputs")
 			}
+		} else if routes.basis != nil {
+			next, refreshErr := a.temporaryRoutes(cfg, dir, views, ids, plan, false)
+			if refreshErr != nil {
+				return nil, 0, refreshErr
+			}
+			generated = append(generated, next)
+			if next.basis != nil && *routes.basis != *next.basis {
+				routes, rebased = next, true
+				appcore.AppendDiagnosticLog(cfg.DiagnosticLogPath, "collage receive: retry=refreshed_player_basis")
+			}
 		}
-		// Rewind only our generated file. No extra backup, output or posting.
-		if err = appcore.ReloadCollageDolly(ctx, cfg.AutoCapture.OSC, setup.Path); err != nil {
-			return
-		}
-		started = time.Now()
 	}
 	return
 }
