@@ -1,37 +1,16 @@
 import { hasPlayerBasis, isLastKnownBasis } from './oscText.js'
 import { markRaw } from 'vue'
 import { api } from './appApi.js'
-import { centeredPanel, hasCustomCenter, collagePhotoPaths, photoLayout, distinctViewPlan, spoutViews, oppositeID, fillEmptyViews, followStep, preset, presets, remove, split, scheduledLayout, mapDollySenders, spoutSources } from './collageModel.js'
-import { schedulePlan, scheduledEditor, scheduleProblem, timingDraft } from './collageSchedule.js'
-import { webhookFor } from './automationRules.js'
-import { intervalLabel } from './connectionAdvice.js'
+import { collageSize, frameRatios, frameShape, centeredPanel, hasCustomCenter, collagePhotoPaths, photoLayout, distinctViewPlan, spoutViews, oppositeID, fillEmptyViews, followStep, preset, presets, remove, split, scheduledLayout, mapDollySenders, spoutSources } from './collageModel.js'
+import { scheduledEditor, recentLayout, recentKey, photoKey } from './collageSchedule.js'
+import { discordPost } from './automationRules.js'
 import { panelRegions } from './collageGeometry.js'
 import { cameraBasis, CameraFields, cameraPose } from './cameraFields.js'
 import { CameraPreview } from './cameraPreview.js'
 
 const presetLayouts = presets.map(name => ({ name, cuts: preset(name).cuts }))
 const storageKey = 'clip.collage.v1'
-const recentKey = 'clip.collage.recent.v1'
-const photoKey = 'clip.collage.photos.v1'
-
-function recentLayout(key) {
-  try {
-    const state = JSON.parse(localStorage.getItem(key))
-    const l = state?.layout
-    if (Array.isArray(l?.panels) && l.panels.length >= 2 && l.panels.length <= 7 &&
-        Array.isArray(l.cuts) && l.cuts.length === l.panels.length - 1 &&
-        [...l.panels, ...l.cuts].every(p => typeof p?.path === 'string')) return state
-  } catch { /* Fall back to the scheduled layout if storage is unavailable. */ }
-  return {}
-}
-
 const clone = value => JSON.parse(JSON.stringify(value))
-
-function discordPost(config, automated, subject = '') {
-  if (!webhookFor(config, automated ? 'autoCapture' : 'manual')) return 'Discordの投稿先が未設定'
-  const target = automated && config.autoCapture.discord.webhookUrl ? '自動撮影用' : 'ふだんの投稿先'
-  return subject + 'Discordに投稿（' + target + '）'
-}
 
 function hasCustomSources(panels) {
   const expected = mapDollySenders(panels, [...new Set(panels.map(p => p.sender).filter(Boolean))])
@@ -44,25 +23,23 @@ export const MultiCameraScreen = {
   components: { CameraFields, CameraPreview },
   data() {
     const request = this.app.multiCameraRequest
-    const resume = request ? null : this.app.multiCameraDraft
+    const resume = request ? request.draft : this.app.multiCameraDraft
     const config = this.app.state.config
     const files = request?.files || []
     const saved = resume || recentLayout(request?.mode === '画像' ? photoKey : recentKey)
     const editSchedule = request?.mode === '定期撮影' || request?.mode === '順次撮影'
     const fromSchedule = editSchedule || (!request && !resume && (!saved.layout || config.autoCapture?.schedule?.enabled))
     const recent = (fromSchedule && scheduledEditor(config)) || saved
-    const mode = request && !editSchedule ? request.mode : recent.mode || (editSchedule ? '順次撮影' : 'Spout')
+    const mode = request?.mode && !editSchedule ? request.mode : recent.mode || (editSchedule ? '順次撮影' : 'Spout')
     const initial = files.length ? photoLayout(files, recent.layout) : clone(recent.layout || preset('メイン＋2'))
-    const timing = timingDraft(config.autoCapture?.schedule)
-    const timingBase = JSON.stringify(timing)
+    Object.assign(initial, collageSize(initial, config.image))
     const manual = recent.manual ?? hasCustomSources(initial.panels)
     if (mode !== '画像' && !manual && !resume) fillEmptyViews(initial.panels, spoutViews(this.app.autoCaptureViews, recent.opposite))
     return {
       // Timer handles and receiver sessions use object identity to reject late replies.
       session: markRaw({ revision: 0, closed: false, previewing: false }),
-      timing: resume?.timingBase === timingBase ? resume.timing : timing, savingSchedule: false,
       editing: resume?.editing || null, editBase: resume?.editBase || '', editError: '', savingView: false,
-      mapping: [], missing: [], picking: false, timingExpanded: resume?.timingExpanded ?? (timing.initialDelaySec !== 0 || !timing.captureOnStart), guides: resume?.guides ?? false, opening: false,
+      mapping: [], missing: [], picking: false, guides: resume?.guides ?? false, opening: false,
       autoOpen: recent.autoOpen === true, undoStack: resume?.undoStack || [], redoStack: resume?.redoStack || [], showNumbers: resume?.showNumbers ?? true, fast: recent.fastOptIn === true, lastSenders: [],
       presets, presetIcons: { '2列': 'cols2', '3列': 'cols3', '4列': 'cols4', '田の字': 'quad', 'メイン＋2': 'grid', '斜め分割': 'tilt' },
       oppositeID, layout: initial, manual, autoPrepare: recent.autoPrepare === true,
@@ -73,38 +50,12 @@ export const MultiCameraScreen = {
       nativeLocal: recent.nativeLocal === true, autoLoop: recent.autoLoop !== false, monitoring: false, loopStatus: '', searching: false, setup: resume?.setup || null, dollyStatus: '', backupEnabled: recent.backupEnabled !== false, temporary: recent.temporary ?? !manual,
       recoverDark: recent.recoverDark !== false,
       live: false, busy: !!resume?.editing, metrics: '', parkingFeedback: resume?.parkingFeedback || '',
-      size: ['1280×720', '1920×1080', '1080×1920', '1080×1080', '3840×2160']
+      frameRatios
     }
   },
   computed: {
-    scheduled() { return Boolean(this.app.state.config.scheduledCollage) },
     timerRunning() { return Boolean(this.app.state.config.autoCapture.schedule.enabled) },
-    timerStatus() {
-      if (!this.timerRunning && !this.scheduled) return 'カメラと共通'
-      const interval = intervalLabel(this.app.state.config.autoCapture.schedule.captureIntervalSec)
-      return this.app.captureTarget + ' ・ ' + interval
-    },
-    timerProblem() { return this.mode === '画像' ? '' : scheduleProblem(this) },
-    firstShot() {
-      if (this.timerRunning || this.timerProblem || this.mode === '画像') return ''
-      const timing = this.timing
-      const delay = timing.initialDelaySec + (timing.captureOnStart ? 0 : timing.captureIntervalSec)
-      return delay ? '初回は' + delay + '秒後。' : '開始時にも撮影。'
-    },
-    timerHint() {
-      if (this.mode === '画像') return '画像の編集中も撮影を続けます。'
-      const { config } = this.app.state
-      const { discord } = config.autoCapture
-      const subject = this.sequential ? (this.layout.onlyComposite ? '合成画像のみを' : '両方を') : ''
-      const post = discord.enabled && discord.includeImages ? '・' + discordPost(config, true, subject) : ''
-      const mode = config.autoCapture.similarity?.mode
-      const hint = mode === 'all' ? '似た写真は保存・投稿を省きます。' : (mode === 'discord' && post ? '似た写真は投稿だけ省きます。' : '')
-      if (this.sequential) return '「自動撮影」で各構図と合成画像を保存' + post + '。' + hint
-      const output = hint + '「自動撮影」で合成画像を保存' + post
-      if (!this.temporary) return output + '。指定した送信元だけを受信します。'
-      return output + '。' + (this.backupEnabled ? '毎回Dolly経路をバックアップし、撮影後に退避します。' : '毎回Dolly経路を上書きし、撮影後に退避します。')
-    },
-    navigationLocked() { return this.savingSchedule || this.savingView || (this.busy && !this.editing) },
+    navigationLocked() { return this.savingView || (this.busy && !this.editing) },
     ...cameraBasis,
     outputHint() {
       const config = this.app.state.config
@@ -164,10 +115,7 @@ export const MultiCameraScreen = {
       const names = new Set(this.layout.panels.map(p => p.sender))
       return [...names].every(n => n && this.senders.includes(n))
     },
-    resolution: {
-      get() { return this.layout.width + '×' + this.layout.height },
-      set(v) { this.checkpoint(); [this.layout.width, this.layout.height] = v.split('×').map(Number) }
-    }
+    frameShape() { return frameShape(this.layout) }
   },
   watch: {
     navigationLocked: {
@@ -201,7 +149,6 @@ export const MultiCameraScreen = {
   beforeUnmount() {
     this.app.multiCameraDraft = clone({
       ...this.editorState(), mode: this.mode, editing: this.editing, editBase: this.editBase,
-      timing: this.timing, timingExpanded: this.timingExpanded, timingBase: JSON.stringify(timingDraft(this.app.state.config.autoCapture?.schedule)),
       undoStack: this.undoStack, redoStack: this.redoStack, showNumbers: this.showNumbers,
       guides: this.guides, parkingFeedback: this.parkingFeedback, setup: this.setup
     })
@@ -345,6 +292,7 @@ export const MultiCameraScreen = {
       const to = back ? this.redoStack : this.undoStack
       to.push(this.snapshot())
       Object.assign(this, from.pop())
+      Object.assign(this.layout, collageSize(this.layout, this.app.state.config.image))
       if (this.temporary) this.manual = false
       if (this.session.monitor) this.session.monitor.manual = this.manual
     },
@@ -439,7 +387,11 @@ export const MultiCameraScreen = {
       this.cancelOpening()
       this.picking = false
       this.active = this.divider = 0
-      this.layout = next
+      this.layout = Object.assign(next, collageSize(next, this.app.state.config.image))
+    },
+    setShape(shape) {
+      this.checkpoint()
+      Object.assign(this.layout, collageSize(this.layout, this.app.state.config.image, shape))
     },
     use(name) {
       this.checkpoint()
@@ -833,27 +785,11 @@ export const MultiCameraScreen = {
         if (!this.session.closed && request !== this.session.revision) this.session.timer = setTimeout(() => this.renderPreview(), 0)
       }
     },
-    async schedule(apply, start = false) {
-      if (this.savingSchedule || this.busy || this.live || this.mode === '画像') return
+    openSchedule() {
+      if (this.busy || this.live || this.mode === '画像') return
       this.cancelOpening()
-      this.savingSchedule = this.busy = true
-      this.error = ''
-      try {
-        const plan = apply ? schedulePlan(this) : { layout: null, spout: null }
-        const timing = apply ? { ...this.timing } : null
-        if (start && timing) timing.enabled = true
-        if (apply) await api.PreviewCollage(plan.layout)
-        if (await this.app.applyScheduledCollage(plan.layout, plan.spout, timing)) {
-          this.timing = timingDraft(this.app.state.config.autoCapture.schedule)
-        }
-      } catch (e) { this.error = String(e) }
-      finally { this.busy = this.savingSchedule = false }
-    },
-    async stopTimer() {
-      if (this.savingSchedule || !this.timerRunning) return
-      this.savingSchedule = true
-      try { await this.app.toggleAutoCapture() }
-      finally { this.savingSchedule = false }
+      this.app.scheduleFromEditor = true
+      void this.app.navigateTo('automation')
     },
     async exportImage() {
       this.cancelOpening()
@@ -930,7 +866,7 @@ export const MultiCameraScreen = {
       </fieldset>
       <span class="cl-description">複数の構図や写真を1枚にまとめる</span>
       <small role="status" :class="{failure:storageError,notice:app.toast && !storageError}" :title="storageError || app.toast || ''">{{storageError || app.toast || '配置は自動保存'}}</small>
-      <select aria-label="解像度" v-model="resolution" :disabled="busy || live"><option v-for="s in size">{{s}}</option></select>
+      <button v-if="mode !== '画像'" type="button" class="with-icon cl-schedule-link" :disabled="busy || live" @click="openSchedule" title="この配置を使って自動化で定期撮影を設定"><app-icon name="timer" />定期撮影を設定</button>
     </header>
     <div class="cl-body">
       <section class="cl-preview" aria-label="プレビューと撮影">
@@ -956,7 +892,7 @@ export const MultiCameraScreen = {
         </div>
         <div class="cl-row cl-actions">
           <button v-if="mode==='Spout'" class="with-icon" :disabled="busy || live || pending || !canInspect" @click="inspect"><app-icon name="screen" />映像確認</button>
-          <button class="with-icon cl-primary" :disabled="busy || live || (sequential ? !viewsReady : mode==='Spout' && (pending || !validSenders))" @click="exportImage"><app-icon :name="mode==='画像' ? 'photos' : 'camera'" />{{editing?'構図を編集中':busy && !savingSchedule?'処理中…':mode==='画像'?'合成して出力':sequential?'1台で順次撮影して出力':paired?'2回撮影して出力':'1組撮影して出力'}}</button>
+          <button class="with-icon cl-primary" :disabled="busy || live || (sequential ? !viewsReady : mode==='Spout' && (pending || !validSenders))" @click="exportImage"><app-icon :name="mode==='画像' ? 'photos' : 'camera'" />{{editing?'構図を編集中':busy?'処理中…':mode==='画像'?'合成して出力':sequential?'1台で順次撮影して出力':paired?'2回撮影して出力':'1組撮影して出力'}}</button>
           <button v-if="mode==='Spout' && !paired && !temporary" :disabled="busy || (!live && (pending || !validSenders))" :class="{ 'danger-button': live }" @click="live ? stop() : stream()">{{live?'配信停止':'Spout配信開始'}}</button>
           <small v-if="metrics">{{metrics}}</small>
         </div>
@@ -975,12 +911,13 @@ export const MultiCameraScreen = {
         <p v-if="mode==='画像'">画像をドロップすると選択枠から順に配置します。同じ画像を複数の枠に指定できます。</p>
         <template v-if="mode==='Spout'">
           <div class="cl-row cl-backup">
+            <small class="schedule-plus">{{temporary ? '固定DollyにはVRC+が必要です' : 'Dolly操作にはVRC+が必要です'}}</small>
             <label><input type="checkbox" v-model="backupEnabled" :disabled="busy || live">既存のDolly経路をバックアップ</label>
             <small :class="{failure:!backupEnabled}">{{backupEnabled?'保存失敗時は中止します。':'既存の経路を上書きします。'}}</small>
           </div>
           <output v-if="opening || dollyStatus" aria-live="polite">{{opening ? 'まもなく自動で映像を確認します。保存・投稿はしません。' : dollyStatus}}</output>
           <details class="cl-options cl-shooting">
-            <summary>撮影の詳細<span>Dolly{{temporary?'を撮影時だけ起動':'を常時利用'}}{{fast?' ・ 高速':''}}</span></summary>
+            <summary>撮影の詳細<span>{{temporary?'固定Dolly':manual?'送信元を指定':'Dollyを常時利用'}}{{fast && !manual?' ・ 高速':''}}</span></summary>
             <label v-if="temporary || manual"><input type="checkbox" :disabled="busy || live || timerRunning" v-model="autoOpen" @change="cancelOpening">開いたら映像確認{{timerRunning ? '（定期撮影中は休止）' : ''}}</label>
             <div class="cl-row cl-quick">
               <button class="with-icon" :disabled="busy || live || searching || !views.some(v=>v.enabled)" @click="autoSetup"><app-icon name="settings" />おまかせ設定・映像確認</button>
@@ -1035,14 +972,15 @@ export const MultiCameraScreen = {
                 <button v-if="!paired" @click="checkpoint();manualSender();share(senders.length===1 ? senders[0] : panel.sender)" :disabled="senders.length!==1 && !senders.includes(panel.sender)">全枠で共有</button>
               </template>
             </div>
-            <small v-if="!temporary && senders.length===1">1つの映像を各枠で拡大・移動できます。別の角度は「順次撮影」で撮れます。</small>
-            <small v-else>Dollyは同時に4視点まで。5〜7視点は自動割り当てで2回に分けます。OBS入力は ClipForVRChat Collage です。</small>
+            <small v-if="!temporary">配信中のSpout映像を受け取るだけならVRC+は不要です。{{senders.length===1?'同じ映像を枠ごとに拡大・移動できます。':''}}</small>
+            <small v-else>Dollyは同時に4視点まで。5〜7視点は自動割り当てで2回に分けます。</small>
+            <small v-if="!temporary && !paired">OBS入力は ClipForVRChat Collage です。</small>
             <details class="cl-options"><summary>Camera Dolly 連携（VRC+）・詳細</summary>
               <p>VRChatでOSCを有効にし、Dollyを時間ベースにし、複数視点ではストリーミングを「複数」にしてください。全枠に構図を選ぶと、同じ構図は1視点にまとめます。追加カメラのズームは枠側で調整してください。</p>
               <p v-if="!temporary">「撮影準備」でDollyを自動停止し、構図ごとに経路を作って再生します。事前の停止は不要です。</p>
               <label>プレイヤー基準の構図<select v-model="nativeLocal" :disabled="monitoring">
                 <option :value="false">通常撮影と同じ基準（推奨）</option>
-                <option :value="true">Dollyローカル（従来）</option>
+                <option :value="true">Dollyのローカル座標</option>
               </select></label>
               <small>{{nativeLocal ? 'VRChat側の原点を使います。Y=0が足元になる場合があります。' : temporary ? '撮影時の頭または手動基準の高さがY=0です。' : '頭または手動基準の高さがY=0です。追従はAvatarBeaconの位置と左右の向きに合わせて経路を再生し直すため、一時的に映像が途切れます。'}} 自分を注視・スムージングはオフにします。</small>
               <template v-if="!temporary">
@@ -1121,7 +1059,7 @@ export const MultiCameraScreen = {
           </label>
           <label v-for="k in ['x','y']" :key="k" class="cl-slider"><span>{{k==='x'?'配置 X':'配置 Y'}}</span><input type="range" min="0" max="100" step=".1" :value="placement[k]*100" @input="setPlacement(k,$event)"><span>{{Math.round(placement[k]*1000)/10}}%</span></label>
           <button class="quiet" @click="resetCenter">この枠の配置を初期化</button>
-          <details class="cl-options"><summary>切り抜き位置（従来）</summary>
+          <details class="cl-options"><summary>切り抜き位置</summary>
             <label v-for="k in ['x','y']">{{k==='x'?'左右':'上下'}}<input type="range" min="-1" max="1" step=".01" v-model.number="panel[k]">{{panel[k]}}</label>
           </details>
         </details>
@@ -1134,35 +1072,17 @@ export const MultiCameraScreen = {
           <label>色<input type="color" v-model="line.color">{{line.color}}</label>
         </details>
         <details class="cl-options cl-saved">
-          <summary>レイアウトの保存・読込</summary>
+          <summary>縦横比・レイアウトの保存と読込</summary>
+          <label>縦横比<select :value="frameShape" @change="setShape($event.target.value)">
+            <option v-if="!frameShape" value="" disabled>保存した比率</option>
+            <option v-for="(_,shape) in frameRatios" :key="shape" :value="shape">{{shape}}</option>
+          </select></label>
+          <small>合成は {{layout.width}} × {{layout.height}} px。「自動化」の大きさの上限に合わせます。</small>
           <div class="cl-row"><input aria-label="レイアウト名" placeholder="レイアウト名" v-model="title" maxlength="48"><button @click="save" :disabled="!title.trim()">保存</button>
           <select aria-label="読込" @change="load"><option value="">読込</option><option v-for="(_,name) in saved">{{name}}</option></select></div>
         </details>
       </fieldset>
     </div>
-    <section v-if="mode !== '画像' || timerRunning" class="cl-timer" aria-label="定期撮影">
-      <div class="cl-timer-main">
-        <div class="cl-timer-heading"><strong>定期撮影</strong><small>{{timerStatus}}</small></div>
-        <capture-progress />
-        <fieldset v-if="mode !== '画像'" :disabled="busy || live || savingSchedule" class="cl-timing">
-          <label>間隔<input type="number" aria-label="撮影間隔（秒）" min="10" max="86400" step="1" v-model.number="timing.captureIntervalSec">秒</label>
-          <button class="with-icon" :aria-expanded="timingExpanded" :class="{picked:timingExpanded}" @click="timingExpanded=!timingExpanded"><app-icon name="settings" />初回の設定</button>
-        </fieldset>
-        <button v-if="timerRunning" class="with-icon danger-button cl-stop-timer" :disabled="savingSchedule" @click="stopTimer"><app-icon name="stop" />定期撮影を停止</button>
-        <button v-else class="with-icon" :disabled="busy || live || savingSchedule || pending || !!timerProblem" @click="schedule(true,true)"><app-icon name="timer" />定期撮影を開始</button>
-      </div>
-      <fieldset v-if="mode !== '画像'" v-show="timingExpanded" :disabled="busy || live || savingSchedule" class="cl-timing cl-initial">
-        <label>初回待機<input type="number" aria-label="最初の待ち時間（秒）" min="0" step="1" v-model.number="timing.initialDelaySec">秒</label>
-        <label><input type="checkbox" v-model="timing.captureOnStart">開始時にも撮影</label>
-      </fieldset>
-      <div class="cl-timer-info">
-        <small :class="{failure:timerProblem}">{{timerProblem || firstShot + timerHint}}</small>
-        <button v-if="mode !== '画像'" :disabled="busy || live || savingSchedule || pending || !!timerProblem" @click="schedule(true)">定期撮影に適用</button>
-        <button v-if="scheduled && mode !== '画像'" :disabled="busy || live || savingSchedule" @click="schedule(false)" :title="timerRunning?'通常の構図で定期撮影を続けます':'通常の構図に戻します'">合成を解除</button>
-      </div>
-      <small v-if="timerRunning && app.captureStatus?.lastError" role="status" class="failure cl-timer-error">前回の撮影 ・ {{app.captureStatus.lastError}}</small>
-      <small v-if="timerRunning && app.captureStatus?.lastNotice" role="status" class="subtle cl-timer-error">{{app.captureStatus.lastNotice}}</small>
-    </section>
     </section>
   `
 }

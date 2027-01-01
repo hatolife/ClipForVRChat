@@ -1,8 +1,8 @@
 package main
 
 const (
-	defaultWindowWidth   = 1200
-	defaultWindowHeight  = 800
+	defaultWindowWidth   = 1280
+	defaultWindowHeight  = 860
 	windowMarginWidth    = 40
 	windowMarginHeight   = 100 // タスクバーとタイトルバーに隠れないための余裕。
 	smallestWindowWidth  = 640

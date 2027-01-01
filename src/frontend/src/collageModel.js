@@ -1,5 +1,29 @@
 export const presets = ['2列', '3列', '4列', '田の字', 'メイン＋2', '斜め分割']
 
+// レイアウトには縦横比を残す。ピクセル数は自動化の「大きさの上限」から毎回求める。
+// 端数の丸めが積み重ならないよう、保存時の1px未満の差を吸収する。
+export const frameRatios = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 }
+
+export function frameShape({ width, height }) {
+  return Object.keys(frameRatios).find(key => Math.abs(width - height * frameRatios[key]) < 1) || ''
+}
+
+export function collageSize(layout, image, shape = frameShape(layout)) {
+  const ratio = frameRatios[shape] || layout.width / layout.height
+  const widthLimit = image?.maxWidth || layout.width
+  const heightLimit = image?.maxHeight || layout.height
+  // Goの Layout.Compile と共通の上限。小さな出力でも合成の短辺は64px確保する。
+  const height = Math.min(heightLimit, widthLimit / ratio, 4096, 4096 / ratio,
+    Math.sqrt(4096 * 2160 / ratio))
+  const h = Math.max(height, 64, 64 / ratio)
+  const width = Math.round(h * ratio)
+  const roundedHeight = Math.round(h)
+  if (width * roundedHeight > 4096 * 2160) {
+    return { width: Math.floor(h * ratio), height: Math.floor(h) }
+  }
+  return { width, height: roundedHeight }
+}
+
 function panel(path) {
   return { path, file: '', sender: '', view: '', zoom: 1, x: 0, y: 0 }
 }

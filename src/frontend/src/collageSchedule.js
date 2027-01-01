@@ -1,6 +1,20 @@
-import { oppositeID, scheduledLayout, scheduleViews } from './collageModel.js'
+import { collageSize, fillEmptyViews, oppositeID, preset, scheduledLayout, scheduleViews, spoutViews } from './collageModel.js'
 
 const clone = value => JSON.parse(JSON.stringify(value))
+
+export const recentKey = 'clip.collage.recent.v1'
+export const photoKey = 'clip.collage.photos.v1'
+
+export function recentLayout(key) {
+  try {
+    const state = JSON.parse(localStorage.getItem(key))
+    const l = state?.layout
+    if (Array.isArray(l?.panels) && l.panels.length >= 2 && l.panels.length <= 7 &&
+        Array.isArray(l.cuts) && l.cuts.length === l.panels.length - 1 &&
+        [...l.panels, ...l.cuts].every(p => typeof p?.path === 'string')) return state
+  } catch { /* Fall back to the scheduled layout if storage is unavailable. */ }
+  return {}
+}
 
 // 同じタイマーを使うカメラ画面と自動化画面でも、実際に撮影する入力を示す。
 export function scheduleInputs(config) {
@@ -37,12 +51,45 @@ export function scheduledEditor(config) {
   }
 }
 
-export function scheduleProblem(editor) {
-  const { timing, layout, sequential, temporary } = editor
+export function timingProblem(timing) {
   if (!Number.isInteger(timing.captureIntervalSec) || timing.captureIntervalSec < 10 || timing.captureIntervalSec > 86400) {
     return '撮影間隔は10〜86400秒の整数で指定してください。'
   }
   if (!Number.isSafeInteger(timing.initialDelaySec) || timing.initialDelaySec < 0) return '最初の待ち時間は0秒以上の整数で指定してください。'
+  return ''
+}
+
+// 写真からの合成は定期撮影に使わない。開いていない編集画面の代わりに、配置だけを読む。
+export function cameraDraft(app) {
+  const draft = app.multiCameraDraft
+  const recent = draft && draft.mode !== '画像' ? draft : recentLayout(recentKey)
+  if (recent.layout && ['Spout', '順次撮影'].includes(recent.mode)) return recent
+  if (app.state.config.scheduledCollage) return null
+  const layout = preset('メイン＋2')
+  fillEmptyViews(layout.panels, spoutViews(app.autoCaptureViews))
+  return { mode: 'Spout', layout, temporary: true }
+}
+
+// 編集画面のプレビュー・自動起動・配信処理は起動せず、撮影条件を復元する。
+export function scheduleEditor(state, app, timing, resize = true) {
+  const layout = { ...state.layout }
+  if (resize) Object.assign(layout, collageSize(layout, app.state.config.image))
+  const views = spoutViews(app.autoCaptureViews, state.opposite)
+  const sequential = state.mode === '順次撮影'
+  return {
+    layout, timing, views, registeredViews: app.autoCaptureViews, sequential,
+    viewsReady: layout.panels.every(p => p.view && views.some(v => v.id === p.view)),
+    temporary: !sequential && (state.temporary ?? !state.manual),
+    paired: !sequential && !state.manual && scheduleViews(layout).length > 4,
+    nativeLocal: state.nativeLocal === true, backupEnabled: state.backupEnabled !== false,
+    recoverDark: state.recoverDark !== false, fast: state.fastOptIn === true
+  }
+}
+
+export function scheduleProblem(editor) {
+  const { timing, layout, sequential, temporary } = editor
+  const problem = timingProblem(timing)
+  if (problem) return problem
   if (sequential || temporary) {
     if (!editor.viewsReady) return 'すべての枠に構図を指定してください。'
     if (sequential && layout.panels.some(p => p.view === oppositeID)) return '順次撮影では「反対側の斜め」の代わりに登録済みの構図を選んでください。'
@@ -66,7 +113,7 @@ export function schedulePlan(editor) {
   }
   layout.keepDollyPose = !editor.recoverDark
   const spout = { mode: 'dolly', nativeLocal: editor.nativeLocal, fast: editor.fast, skipBackup: !editor.backupEnabled }
-  if (layout.panels.some(p => p.view === oppositeID) && !editor.app.autoCaptureViews.some(v => v.id === oppositeID)) {
+  if (layout.panels.some(p => p.view === oppositeID) && !editor.registeredViews.some(v => v.id === oppositeID)) {
     spout.opposite = clone(editor.views.find(v => v.id === oppositeID))
   }
   return { layout: scheduledLayout(layout), spout }

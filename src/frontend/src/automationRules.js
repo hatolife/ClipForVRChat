@@ -73,6 +73,12 @@ export function webhookFor(config, source) {
   return String(valueAt(config, path) || valueAt(config, 'discord.webhookUrl') || '').trim()
 }
 
+export function discordPost(config, automated, subject = '') {
+  if (!webhookFor(config, automated ? 'autoCapture' : 'manual')) return 'Discordの投稿先が未設定'
+  const target = automated && config.autoCapture.discord.webhookUrl ? '自動撮影用' : 'ふだんの投稿先'
+  return subject + 'Discordに投稿（' + target + '）'
+}
+
 // 定期撮影の合成を切り替えると投稿する画像が変わる。切り替える前にユーザーに知らせる。
 function collagePosting(config) {
   const layout = config.scheduledCollage

@@ -13,6 +13,8 @@ export const workspace = {
       multiCameraRequest: null,
       multiCameraDraft: null,
       multiCameraBusy: false,
+      scheduleFromEditor: false,
+      scheduleDraft: null,
       dollyRunning: false,
       savedConfigJSON: '',
       configDirty: false,
@@ -171,13 +173,14 @@ export const workspace = {
     async applyScheduledCollage(layout, spout, timing) {
       const cfg = this.state.config
       // 方式・配置・開始を1回で保存し、投稿確認を取り消したときもまとめて元に戻す。
+      const clearing = cfg.scheduledCollage && !layout
       cfg.scheduledCollage = layout
       cfg.scheduledSpout = spout
       if (timing) Object.assign(cfg.autoCapture.schedule, timing)
       this.commitConfig()
       if (!(await this.flushConfig())) return false
       await this.refreshCaptureStatus()
-      this.showToast(timing?.enabled ? 'この配置で定期撮影を開始しました。' : layout ? '定期撮影にこの配置を適用しました。' : '定期撮影の合成を解除しました。')
+      this.showToast(timing?.enabled ? '定期撮影を開始しました。' : clearing ? '定期撮影の合成を解除しました。' : '定期撮影の設定を保存しました。')
       return true
     },
     async saveCollageView(view, editBase) {

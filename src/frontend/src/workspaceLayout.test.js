@@ -46,7 +46,8 @@ test('折りたたみを復元しても画面名、現在地、撮影状況を�
 })
 
 test('撮影画面ではカウントダウンを二重に表示せず、合成処理中は画面移動を防ぐ', async () => {
-  for (const screen of ['camera', 'multiCamera']) {
+  assert.match(await navigation('multiCamera'), /自動撮影の状況/)
+  for (const screen of ['camera', 'automation']) {
     const html = await navigation(screen, { multiCameraBusy: true })
     assert.doesNotMatch(html, /自動撮影の状況/)
     assert.equal((html.match(/aria-current="page"/g) || []).length, 1)

@@ -4,7 +4,7 @@ const modes = [
   { id: 'main', icon: 'photos', label: '写真', title: '処理した画像と撮った写真を見る' },
   { id: 'camera', icon: 'camera', label: 'カメラ', title: '構図を決めて自動で撮影する' },
   { id: 'multiCamera', icon: 'grid', label: 'マルチカメラ', title: '複数の構図や写真を1枚にまとめる' },
-  { id: 'automation', icon: 'controls', label: '自動化', title: '届いた画像をどう扱うか決める' }
+  { id: 'automation', icon: 'controls', label: '自動化', title: '定期撮影と画像の保存・投稿を設定する' }
 ]
 
 const compactKey = 'clip.navigation.compact'
@@ -50,7 +50,7 @@ export const AppNavigation = {
         </button>
       </div>
       <div class="nav-bottom">
-        <section class="nav-progress" v-if="app.captureStatus?.enabled && !['camera', 'multiCamera'].includes(app.screen)" aria-label="自動撮影の状況">
+        <section class="nav-progress" v-if="app.captureStatus?.enabled && !['camera', 'automation'].includes(app.screen)" aria-label="自動撮影の状況">
           <div class="nav-caption"><app-icon name="timer" />{{ app.captureTarget }}</div>
           <capture-progress bar />
         </section>
