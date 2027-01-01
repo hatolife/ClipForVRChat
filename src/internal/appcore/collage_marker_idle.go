@@ -31,6 +31,7 @@ func idleRims(src *image.RGBA) []dollyLens {
 		off := y*src.Stride + x*4
 		return lensGlint(src.Pix[off : off+3])
 	}
+	const maxDiameter = 40
 	seen := make(map[image.Point]bool)
 	var rims []dollyLens
 	var queue []image.Point
@@ -38,6 +39,15 @@ func idleRims(src *image.RGBA) []dollyLens {
 		for x := 0; x < width; x += 2 {
 			start := image.Pt(x, y)
 			if !glint(x, y) || seen[start] {
+				continue
+			}
+			// Reject a bright screen before flooding its entire surface.
+			end := x + 1
+			for end < width && glint(end, y) {
+				end++
+			}
+			if end-x > maxDiameter {
+				x = end - 1
 				continue
 			}
 			seen[start] = true
@@ -51,7 +61,8 @@ func idleRims(src *image.RGBA) []dollyLens {
 				p := queue[i]
 				// Dim cyan pixels bridge breaks in the illuminated ring.
 				// Measure only its bright rim, not the glow around it.
-				if glint(p.X, p.Y) {
+				bright := glint(p.X, p.Y)
+				if bright {
 					lo = image.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
 					hi = image.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
 					sum = sum.Add(p)
@@ -61,7 +72,9 @@ func idleRims(src *image.RGBA) []dollyLens {
 					for k := max(0, p.X-1); k <= min(width-1, p.X+1); k++ {
 						v := image.Pt(k, j)
 						off := j*src.Stride + k*4
-						if !seen[v] && cyanLens(src.Pix[off:off+3]) {
+						// Bridge a single dim pixel only. A solid patch of
+						// cyan UI must not use up the budget for other rims.
+						if !seen[v] && (glint(k, j) || bright && cyanLens(src.Pix[off:off+3])) {
 							seen[v] = true
 							queue = append(queue, v)
 						}
@@ -69,7 +82,7 @@ func idleRims(src *image.RGBA) []dollyLens {
 				}
 			}
 			w, h := hi.X-lo.X+1, hi.Y-lo.Y+1
-			if n < 18 || min(w, h) < 6 || max(w, h) > 40 || 4*max(w, h) > 5*min(w, h) || n*10 >= w*h*9 {
+			if n < 18 || min(w, h) < 6 || max(w, h) > maxDiameter || 4*max(w, h) > 5*min(w, h) || n*10 >= w*h*9 {
 				continue
 			}
 			// Here radius represents the live lens size. The idle rim's

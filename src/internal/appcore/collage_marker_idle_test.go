@@ -296,3 +296,29 @@ func TestDollyIdleRimConnectedThroughDimCyan(t *testing.T) {
 		}
 	}
 }
+
+func TestDollyIdleBrightPanelDoesNotHideOtherLenses(t *testing.T) {
+	for _, panel := range []color.RGBA{{60, 155, 184, 255}, lensBlue} {
+		shot, plan, imgs, _ := markerScene(t)
+		src := idleTestSource(night)
+		// The open camera panel can cover a large cyan area in a different
+		// part of a stream. Neither erase it nor discard unrelated candidates.
+		box := image.Rect(550, 145, 730, 271)
+		draw.Draw(src, box, image.NewUniform(panel), image.Point{}, draw.Src)
+		draw.Draw(src, image.Rect(550, 145, 559, 271), image.NewUniform(lensBlue), image.Point{}, draw.Src)
+		idleCluster(src)
+		imgs[1] = src
+		shot.clearIdleMarkers(plan, imgs, "")
+		dst := imgs[1].(*image.RGBA)
+		if dst == src || dst.RGBAAt(492, 230) != night || dst.RGBAAt(446, 348) != night {
+			t.Fatal("a large cyan panel hid unrelated camera lenses")
+		}
+		for y := box.Min.Y; y < box.Max.Y; y++ {
+			for x := box.Min.X; x < box.Max.X; x++ {
+				if dst.RGBAAt(x, y) != src.RGBAAt(x, y) {
+					t.Fatal("camera control panel altered")
+				}
+			}
+		}
+	}
+}
