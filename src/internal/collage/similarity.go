@@ -128,33 +128,59 @@ func samplePanel(img image.Image, plan *Plan, panel int, box image.Rectangle) []
 	return out
 }
 
-// Similar requires every panel to be below the threshold. Zero selects
-// exact comparison. A missing or incompatible baseline always keeps the shot.
+// ImageComparison reports the largest change of any visible panel. The raw
+// area is kept separately so a softer posting rule cannot recycle more originals.
+// Panel is one-based. Percentages apply only to non-exact comparisons.
+type ImageComparison struct {
+	Compared, Similar          bool
+	ChangePercent, AreaPercent float64
+	Panel                      int
+}
+
 func (s ImageSample) Similar(other ImageSample, threshold float64) bool {
+	return s.Compare(other, threshold).Similar
+}
+
+// Compare requires every panel to be below the threshold. An incompatible
+// reference or an unmeasurable panel always keeps the shot.
+func (s ImageSample) Compare(other ImageSample, threshold float64) ImageComparison {
 	if s.size.X == 0 || s.size != other.size || len(s.panels) != len(other.panels) {
-		return false
+		return ImageComparison{}
 	}
-	if threshold == 0 {
-		return len(s.panels) == 0 && s.digest == other.digest
+	if threshold == 0 && len(s.panels) == 0 {
+		return ImageComparison{Compared: true, Similar: s.digest == other.digest}
 	}
 	if len(s.panels) == 0 || !(threshold > 0 && threshold <= 100) {
-		return false
+		return ImageComparison{}
 	}
-	delta := func(a, b uint8) uint8 { return max(a, b) - min(a, b) }
+	result := ImageComparison{Compared: true}
+	delta := func(a, b uint8) int { return int(max(a, b) - min(a, b)) }
 	for j, panel := range s.panels {
 		if len(panel) == 0 || len(panel) != len(other.panels[j]) {
-			return false
+			return ImageComparison{}
 		}
-		changed := 0
+		// A subtle shift on an in-world display should contribute much less
+		// than a new subject. A half-range change is already one full cell.
+		const noise, full = 16, 128
+		var changed, energy int
 		for i, c := range panel {
 			d := other.panels[j][i]
-			if max(delta(c.R, d.R), delta(c.G, d.G), delta(c.B, d.B), delta(c.A, d.A)) >= 16 {
+			peak := max(delta(c.R, d.R), delta(c.G, d.G), delta(c.B, d.B), delta(c.A, d.A))
+			if peak >= noise {
 				changed++
+				energy += min(peak*peak, full*full)
 			}
 		}
-		if float64(100*changed)/float64(len(panel)) >= threshold {
-			return false
+		area := 100 * float64(changed) / float64(len(panel))
+		weighted := 100 * float64(energy) / float64(len(panel)*full*full)
+		// Preserve low-contrast changes across a wide area too: at the
+		// default 2%, a shift covering 16% of a panel still counts.
+		score := max(weighted, area/8)
+		result.AreaPercent = max(result.AreaPercent, area)
+		if j == 0 || score > result.ChangePercent {
+			result.ChangePercent, result.Panel = score, j+1
 		}
 	}
-	return true
+	result.Similar = result.ChangePercent < threshold
+	return result
 }
