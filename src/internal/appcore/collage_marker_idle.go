@@ -20,6 +20,7 @@ type idleLens struct {
 	pilot bool
 	solid bool
 	muted bool
+	glow  *image.Alpha
 }
 
 // The connected bright rim is typically 7..20 pixels across at 4K.
@@ -42,25 +43,32 @@ func idleRims(src *image.RGBA) []dollyLens {
 			seen[start] = true
 			queue = append(queue[:0], start)
 			lo, hi, sum := start, start, image.Point{}
+			n := 0
 			for i := 0; i < len(queue); i++ {
 				if len(seen) > 16384 {
 					return nil
 				}
 				p := queue[i]
-				lo = image.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
-				hi = image.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
-				sum = sum.Add(p)
+				// Dim cyan pixels bridge breaks in the illuminated ring.
+				// Measure only its bright rim, not the glow around it.
+				if glint(p.X, p.Y) {
+					lo = image.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+					hi = image.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+					sum = sum.Add(p)
+					n++
+				}
 				for j := max(0, p.Y-1); j <= min(height-1, p.Y+1); j++ {
 					for k := max(0, p.X-1); k <= min(width-1, p.X+1); k++ {
 						v := image.Pt(k, j)
-						if glint(k, j) && !seen[v] {
+						off := j*src.Stride + k*4
+						if !seen[v] && cyanLens(src.Pix[off:off+3]) {
 							seen[v] = true
 							queue = append(queue, v)
 						}
 					}
 				}
 			}
-			w, h, n := hi.X-lo.X+1, hi.Y-lo.Y+1, len(queue)
+			w, h := hi.X-lo.X+1, hi.Y-lo.Y+1
 			if n < 18 || min(w, h) < 6 || max(w, h) > 40 || 4*max(w, h) > 5*min(w, h) || n*10 >= w*h*9 {
 				continue
 			}
@@ -76,6 +84,9 @@ func idleRims(src *image.RGBA) []dollyLens {
 			}
 			hole, ring := 0, 0
 			for _, v := range queue {
+				if !glint(v.X, v.Y) {
+					continue
+				}
 				dx, dy := v.X-d.x, v.Y-d.y
 				q := dx*dx + dy*dy
 				if q*36 <= r*r {
@@ -273,6 +284,7 @@ func idleCameras(src *image.RGBA) []idleLens {
 			}
 		}
 		if count >= 2 {
+			l.glow = l.upperGlow(src)
 			found = append(found, l)
 		}
 	}
@@ -310,6 +322,45 @@ func idleGreen(c color.RGBA) bool {
 	return c.A == 255 && c.R <= 36 && c.G <= 115 && g >= 3 && b >= -2 && b <= g+3
 }
 
+// The top of a thin housing can extend higher than a live lens.
+// Keep the tighter bounds for crowded groups on a mirror edge.
+func (l idleLens) area() image.Rectangle {
+	box := l.dollyLens.area()
+	if !l.solid {
+		box.Min.Y = max(0, l.y-8*l.radius)
+	}
+	return box
+}
+
+// Follow the sides of the tab even when a foreground edge hides part
+// of a row. Never jump a gap to an unrelated green object.
+func (l idleLens) upperGlow(src *image.RGBA) *image.Alpha {
+	a := src.Rect.Min.Add(image.Pt(l.x, l.y))
+	r := l.radius
+	box := image.Rect(a.X-4*r, a.Y-8*r, a.X+4*r+1, a.Y-3*r).Intersect(src.Rect)
+	mask := image.NewAlpha(box)
+	var queue []image.Point
+	add := func(x, y int) {
+		p := image.Pt(x, y)
+		if p.In(box) && mask.AlphaAt(x, y).A == 0 && idleGreen(src.RGBAAt(x, y)) {
+			mask.SetAlpha(x, y, color.Alpha{A: 255})
+			queue = append(queue, p)
+		}
+	}
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		add(a.X-2*r, y)
+		add(a.X+2*r, y)
+	}
+	for i := 0; i < len(queue); i++ {
+		p := queue[i]
+		add(p.X-1, p.Y)
+		add(p.X+1, p.Y)
+		add(p.X, p.Y-1)
+		add(p.X, p.Y+1)
+	}
+	return mask
+}
+
 func (l idleLens) coversIdle(src *image.RGBA, x, y int) bool {
 	c := src.RGBAAt(x, y)
 	dx, dy := x-src.Rect.Min.X-l.x, y-src.Rect.Min.Y-l.y
@@ -328,23 +379,8 @@ func (l idleLens) coversIdle(src *image.RGBA, x, y int) bool {
 	if !idleGreen(c) {
 		return false
 	}
-	// An oblique view spreads the upper green glow to one side. Follow
-	// it only as far as it stays connected to the tab on this row.
 	if dy < -4*r && (dx < -2*r || dx > 2*r) {
-		if !l.solid || dx < -4*r || dx > 4*r {
-			return false
-		}
-		step := 1
-		if dx > 0 {
-			step = -1
-		}
-		for dx < -2*r || dx > 2*r {
-			x += step
-			dx += step
-			if !idleGreen(src.RGBAAt(x, y)) {
-				return false
-			}
-		}
+		return l.glow != nil && l.glow.AlphaAt(x, y).A != 0
 	}
 	return true
 }

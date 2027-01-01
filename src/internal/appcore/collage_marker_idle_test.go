@@ -252,12 +252,47 @@ func TestDollyIdleUpperGlowRequiresContinuity(t *testing.T) {
 			src.SetRGBA(cx+sign*dx, y, color.RGBA{0, 38, 20, 255})
 		}
 		src.SetRGBA(cx+sign*27, y, modelGreen)
+		lens.glow = lens.upperGlow(src)
 		if !lens.coversIdle(src, cx+sign*25, y) || lens.coversIdle(src, cx+sign*27, y) {
 			t.Fatalf("incorrect glow boundary: side=%d", sign)
 		}
 		src.SetRGBA(cx+sign*19, y, night)
+		lens.glow = lens.upperGlow(src)
 		if lens.coversIdle(src, cx+sign*20, y) {
 			t.Fatal("copied across dark gap")
+		}
+		for dx := 16; dx <= 20; dx++ {
+			src.SetRGBA(cx+sign*dx, y+1, modelGreen)
+		}
+		lens.glow = lens.upperGlow(src)
+		if !lens.coversIdle(src, cx+sign*21, y) || lens.coversIdle(src, cx+sign*19, y) {
+			t.Fatal("missed glow wrapping around foreground, or crossed its edge")
+		}
+	}
+}
+
+func TestDollyIdleRimConnectedThroughDimCyan(t *testing.T) {
+	for _, bridge := range []bool{false, true} {
+		src := idleTestSource(night)
+		for y := -9; y <= 9; y++ {
+			for x := -9; x <= 9; x++ {
+				q := x*x + y*y
+				if q < 36 || q > 81 {
+					continue
+				}
+				c := lensBlue
+				if x == 0 || y == 0 {
+					if !bridge {
+						continue
+					}
+					c = color.RGBA{12, 61, 100, 255}
+				}
+				src.SetRGBA(480+x, 220+y, c)
+			}
+		}
+		rims := idleRims(src)
+		if !bridge && len(rims) > 0 || bridge && (len(rims) != 1 || rims[0].x != 480-src.Rect.Min.X || rims[0].radius < 18) {
+			t.Fatalf("dim cyan bridge=%t rims=%v", bridge, rims)
 		}
 	}
 }
