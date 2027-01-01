@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -241,14 +240,7 @@ func TestSimilarityDefaultPhotoSuppressesPostAndRecyclesOnlyDuplicates(t *testin
 		img := image.NewRGBA(image.Rect(0, 0, 400, 200))
 		draw.Draw(img, img.Bounds(), image.Black, image.Point{}, draw.Src)
 		draw.Draw(img, image.Rect(0, 0, 20*changed[len(paths)], 20), image.White, image.Point{}, draw.Src)
-		f, err := os.Create(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = png.Encode(f, img)
-		if closeErr := f.Close(); err != nil || closeErr != nil {
-			t.Fatalf("test image: %v, close: %v", err, closeErr)
-		}
+		writeSyntheticShutterPhoto(t, path, img)
 		paths = append(paths, path)
 	}))
 	r := AutoCaptureRunner{Config: cfg, Comparison: &CaptureComparison{}, AllowPhotoRecycle: func() bool { return true }}

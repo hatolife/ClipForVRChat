@@ -3,6 +3,7 @@ package appcore
 import (
 	"context"
 	"errors"
+	"image"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,6 +41,17 @@ func syntheticPhotoName(at time.Time) string {
 	return "VRChat_" + at.Format("2006-01-02_15-04-05.000") + "_128x64.png"
 }
 
+func writeSyntheticShutterPhoto(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	writeImagePNG(t, path, img)
+	// Coarse filesystem timestamps can predate a simulated shutter by a
+	// tick. Use the write completion time for this freshly captured fixture.
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPhotoRecycleRejectsLinks(t *testing.T) {
 	root := t.TempDir()
 	b := photoRecycleBatch{root: root, output: filepath.Join(root, "output")}
@@ -65,7 +77,7 @@ func TestPhotoRecycleRejectsLinks(t *testing.T) {
 
 func TestPhotoRecycleGuards(t *testing.T) {
 	for _, name := range []string{"unique", "already existed", "other name", "wrong dimensions",
-		"wrong format", "old", "outside", "output", "multiple", "late", "cancelled", "disabled",
+		"wrong format", "old", "old mtime", "outside", "output", "multiple", "late", "cancelled", "disabled",
 		"batch failure", "collage failure", "missing reference", "edited reference", "modified", "replaced", "unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			cfg := similarityConfig(t)
@@ -107,7 +119,12 @@ func TestPhotoRecycleGuards(t *testing.T) {
 				path = path[:len(path)-3] + "jpg"
 			}
 			b.beforeShutter()
-			writeTestPNG(t, path, 128, 64)
+			writeSyntheticShutterPhoto(t, path, solidImage(128, 64))
+			if name == "old mtime" {
+				if err := os.Chtimes(path, now, now.Add(-time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if name == "multiple" {
 				writeTestPNG(t, filepath.Join(dir, "second.png"), 128, 64)
 			}
@@ -199,7 +216,7 @@ func TestPhotoRecycleAfterSequentialComposition(t *testing.T) {
 	t.Cleanup(SetOSCTraceHandler(func(e OSCTraceEvent) {
 		if e.Direction == "send" && e.Address == "/usercamera/Capture" && e.Status == "ok" && e.TypeTags == ",T" {
 			path := filepath.Join(cfg.AutoPhoto.PhotoDirectory, syntheticPhotoName(time.Now()))
-			writeTestPNG(t, path, 128, 64)
+			writeSyntheticShutterPhoto(t, path, solidImage(128, 64))
 			paths = append(paths, path)
 		}
 	}))
