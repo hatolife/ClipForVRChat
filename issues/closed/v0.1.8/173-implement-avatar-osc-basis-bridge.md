@@ -6,7 +6,7 @@
 
 ## 文脈
 
-[接続画面の誤表示](329-implement-adopted-ui-redesign.md)の調査中に、マルチカメラで映像確認できても、AvatarBeaconの受信が途切れると開始時撮影が見送られる事例が報告された。
+[接続画面の誤表示](../unreleased/329-implement-adopted-ui-redesign.md)の調査中に、マルチカメラで映像確認できても、AvatarBeaconの受信が途切れると開始時撮影が見送られる事例が報告された。
 
 ## 解釈
 
@@ -43,7 +43,7 @@ VRChatのログ監視時に座標の各軸を受信するたびにログを全�
 - [x] `player_local` 構図は `avatar_osc` basisが新鮮な場合にプレイヤー移動/回転へ追従して撮影できる。
 - [x] 受信basisとresolved world poseをsidecar/埋め込みmetadataへ区別して記録できる。
 - [x] 専用ギミックが必要な機能であること、通常の標準OSCだけでは動かないことをREADME/SPEC/UIへ明記する。
-- [ ] Windows実機で、専用アバター導入済みのVRChatからposition/yawを受け、正面/背後/斜め構図の追従撮影を確認する。
+- [x] Windows実機で、専用アバター導入済みのVRChatからposition/yawを受け、正面/背後/斜め構図の追従撮影を確認する。
 
 ## ログ変更検出の追加確認
 
@@ -74,8 +74,8 @@ VRChatのログ監視時に座標の各軸を受信するたびにログを全�
 
 ### 参照調査
 
-- [#139](closed/v0.1.8/139-investigate-player-basis-source.md)
-- [#172](closed/v0.1.8/172-clarify-or-redesign-player-local-basis-behavior.md)
+- [#139](139-investigate-player-basis-source.md)
+- [#172](172-clarify-or-redesign-player-local-basis-behavior.md)
 - YL-ATG: https://github.com/YozoraKurage/YL-ATG
 
 ### 対象スコープ
@@ -194,7 +194,7 @@ forward/yawは、受信したforward vector相当の水平成分から算出す�
 ### 静止時の起動と受信中断の実機確認
 
 - 同じワールドに留まった状態で、再起動前には1軸がそろわず撮影を見送っていた。更新後は起動直後に同じPCのVRChatからOSCQueryで6軸を取得した。頭の位置の差は1 mm未満、約4秒で開始時撮影が始まった。5分後と10分後にも保持した位置と向きを使い、5構図の撮影・保存・投稿を確認した。設定ファイルの内容に変更はなかった。
-- 頭の位置とユーザーカメラ本体の位置は別に確認する。静止時の5構図で後者が動かなかった例と画面の案内は [329](329-implement-adopted-ui-redesign.md) に記載した。移動・回転中の追従は未確認。
+- 頭の位置とユーザーカメラ本体の位置は別に確認する。静止時の5構図で後者が動かなかった例と画面の案内は [329](../unreleased/329-implement-adopted-ui-redesign.md) に記載した。移動・回転の検証結果は末尾に記録した。
 
 ### 実機確認項目
 
@@ -224,3 +224,8 @@ forward/yawは、受信したforward vector相当の水平成分から算出す�
 ## 2027年1月1日 定期撮影の実機検証時のテスト環境
 
 VRChat起動中のWindowsで、OSCQueryの起動テストが模擬サーバーの値ではなく現在の座標を検出した。ログの更新時刻によって実機の標準フォルダーが先に選ばれる場合がある。テスト中のユーザープロファイルとローカルデータの参照先を一時フォルダーに限定する。実アプリのログ検索と前回位置の扱いは維持する。
+
+## 2027年1月1日 移動後の追従
+
+- WindowsのVRChatでAvatarBeaconの位置と向きを受け、移動を含む2回の定期撮影を確認した。検証中に最初の受信位置から水平距離で最大1.28 m、向きは最大179.4度変化した。各回5構図を撮り、追尾の向きは撮影時点の位置を基に解決した。実画像でも正面、背後、斜めの違いを確認した。
+- カメラ本体の到達確認は別に行う。移動が続いて指定位置や向きが安定しない場合の見送り、再撮影時の経路の確認、測定結果は [329](../unreleased/329-implement-adopted-ui-redesign.md) を参照。

@@ -165,6 +165,7 @@
 | 169 | [Spout同梱バイナリの必要性と安全性説明を追加する](v0.1.8/169-document-spout-binary-necessity-and-safety.md) | 完了 | `v0.1.8` | `spout-capture.exe` と `SpoutLibrary.dll` の必要性、安全性の根拠、利用者の確認観点をREADME/SPEC/Release Notesへ追記する。 |
 | 170 | [Spout同梱バイナリを単一exe配布に戻せるか調査する](investigation-only/170-investigate-single-exe-distribution-for-spout.md) | 完了 | 調査のみ | v0.1.8-a13で増えた `spout-capture.exe` / `SpoutLibrary.dll` を利用者から見て単一exeへ寄せられるか調査した。 |
 | 172 | [player_local基準Poseの挙動を見直す](v0.1.8/172-clarify-or-redesign-player-local-basis-behavior.md) | 完了 | `v0.1.8` | `player_local` の basis source を AvatarBeacon の `avatar_osc` 既定と `manual` フォールバックで整理し、README/verification docsを更新した。 |
+| 173 | [専用アバターギミックOSCでHead/avatar基準Poseを自動取得する](v0.1.8/173-implement-avatar-osc-basis-bridge.md) | 完了 | `v0.1.8` | AvatarBeaconの受信と中断時の前回値、移動前後の正面・背後・斜めの追従撮影を実機で確認。 |
 | 174 | [Release本文先頭にダウンロード導線を置き、通常配布zipへ必要物をまとめる](v0.1.8/174-release-top-download-zip-with-avatar-package.md) | 完了 | `v0.1.8` | Release本文の最上部に通常配布zipへの大きなダウンロードリンクを置き、手動添付するアバターギミック用unitypackageも利用者向けに案内する。 |
 | 186 | [完了済みissueをclosedディレクトリへ移動する](maintenance-only/186-move-completed-issues-to-closed.md) | 完了 | 整理のみ | `issues/README.md` で完了扱いのissueを `issues/closed/` へ移動し、一覧リンクを更新する。 |
 | 190 | [カメラ撮影機能終了時に一時OSC状態を確実に解除する](v0.1.8-a31/190-make-camera-osc-reset-streaming-compat.md) | 完了 | `v0.1.8-a31` | カメラOSCリセットと撮影終了時の `/usercamera/Streaming=false` などを通常のStream制御と同じbool+numeric互換送信に揃え、成否にかかわらず一時OSC状態を解除する。 |
@@ -291,6 +292,7 @@
 | 321 | [設定保存時の自動処理投稿確認を対象設定変更時だけ表示する](v0.1.8/321-confirm-auto-post-only-when-target-settings-change.md) | 完了 | `v0.1.8` | 自動処理の監視フォルダや送信先が変わった保存時だけ投稿確認を表示する。 |
 | 322 | [Release公開Assetを規約どおり3種類に限定する](v0.1.8-rc5/322-limit-release-assets-to-three-files.md) | 完了 | `v0.1.8-rc5` | AvatarBeacon packageはzip内だけに同梱し、GitHub Releaseの公開Assetを3種類へ限定した。 |
 | 328 | [UIを一から設計した場合のモックHTMLを作成する](unreleased/328-design-ui-mock-from-scratch.md) | 完了 | 未定 | 写真、カメラ、自動化、接続、ミニウィンドウの5画面を静的HTMLのモックとして作成した。 |
+| 329 | [採用したUI再設計案を実アプリへ実装する](unreleased/329-implement-adopted-ui-redesign.md) | 完了 | 未定 | 定期撮影の時刻を共通化し、撮影と投稿の対象を個別に選択。実機で構図とワールド移動後の履歴を確認。 |
 | 330 | [CIの脆弱性監査エラーを解消する](unreleased/330-update-audited-frontend-dependencies.md) | 完了 | 未定 | `npm audit` と `govulncheck` の失敗を、依存とGoのパッチ更新で解消。 |
 | 331 | [GUIの実装とそれ以外の実装を分離する](unreleased/331-separate-gui-from-core-logic.md) | 完了 | 未定 | `App` からOSC処理、自動撮影の時間管理、Wails呼び出しを切り離し、役割別に分割。 |
 | 341 | [マルチカメラを写真・カメラと並ぶ独立タブにする](unreleased/341-collage-camera.md) | 完了 | 未定 | 分割・中央復帰と定期撮影を実装。固定Dollyでの暗転補正、Spout維持、退避と飛行解除を検証した。 |
