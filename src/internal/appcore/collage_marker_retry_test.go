@@ -249,7 +249,7 @@ func TestDollyMarkerBehindInteriorBand(t *testing.T) {
 			}
 			z := pos.Z
 			if !keep {
-				z += .055
+				z += .105
 			}
 			if !slices.Equal(indices, []int{1}) || points[2].Position.Z != z || points[2].Position.Y != pos.Y {
 				t.Fatal("wrong exposure", points[2].Position)
@@ -265,6 +265,30 @@ func TestDollyMarkerBehindInteriorBand(t *testing.T) {
 	addGradient(232)
 	if len(shot.markerExposures(plan, images)) != 0 {
 		t.Fatal("unrelated gradient away from the other cameras")
+	}
+	// A small head turn can shift the band away from either lens.
+	// Only a visible gradient bracketed by confirmed cameras qualifies.
+	for _, index := range []int{0, 2} {
+		d, ok := projectDollyLens(src.Rect.Size(), shot.Views[1], shot.Views[index], 45, true)
+		if !ok {
+			t.Fatal("missing projection")
+		}
+		example := markerFixture(src.Rect.Size(), d, true, true)
+		for y := d.area().Min.Y; y < d.area().Max.Y; y++ {
+			for x := d.area().Min.X; x < d.area().Max.X; x++ {
+				src.SetRGBA(x, y, example.RGBAAt(x, y))
+			}
+		}
+	}
+	jobs = shot.markerExposures(plan, images)
+	if len(jobs) != 1 || len(jobs[0].lenses) != 2 || jobs[0].innerBand {
+		t.Fatal("unrelated gradient on the outside")
+	}
+	addStripe(src, 232, 284, color.RGBA{64, 58, 52, 255})
+	addGradient(528)
+	jobs = shot.markerExposures(plan, images)
+	if len(jobs) != 1 || !jobs[0].innerBand {
+		t.Fatal("missed band between two cameras")
 	}
 }
 

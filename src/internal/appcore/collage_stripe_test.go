@@ -258,3 +258,51 @@ func TestDollyStripePairedDimSlopes(t *testing.T) {
 		t.Fatalf("accepted flat green columns %d", got)
 	}
 }
+
+func TestDollyStripeOverlappingEdges(t *testing.T) {
+	// 4K Spout with two overlapping bands at one edge of the frame.
+	fill := color.RGBA{61, 41, 30, 255}
+	for _, flip := range []bool{false, true} {
+		m := stripeFrame(3840, 2160, fill)
+		add := func(side bool, start, end int, peak byte) {
+			for x := start; x < end; x++ {
+				g := byte(13 + (int(peak)-13)*min(55, end-1-x)/min(55, end-start-1))
+				px := x
+				if side != flip {
+					px = 3839 - x
+				}
+				addStripe(m, px, px+1, color.RGBA{0, g, g / 2, 255})
+			}
+		}
+		add(false, 181, 529, 67)
+		add(true, 335, 530, 67)
+		if got := dollyStripeInset(m, 45, 0, 3840); got < 550 || got > 578 {
+			t.Fatalf("missed overlapped edge %v %d", flip, got)
+		}
+		if got := dollyStripeInset(m, 45, 560, 3280); got != 0 {
+			t.Fatalf("invisible edges %d", got)
+		}
+		add(true, 335, 530, 33)
+		if got := dollyStripeInset(m, 45, 0, 3840); got != 0 {
+			t.Fatalf("unrelated gradients %d", got)
+		}
+		// A dark stripe on one side can be slightly offset from the
+		// green part on the other. Require the two matching black cores.
+		m = stripeFrame(3840, 2160, fill)
+		add(true, 458, 528, 36)
+		dark := func(side bool, start, end int) {
+			if side != flip {
+				start, end = 3840-end, 3840-start
+			}
+			addStripe(m, start, end, color.RGBA{A: 255})
+		}
+		dark(false, 400, 487)
+		if got := dollyStripeInset(m, 45, 0, 3840); got != 0 {
+			t.Fatalf("only one black core %d", got)
+		}
+		dark(true, 361, 445)
+		if got := dollyStripeInset(m, 45, 0, 3840); got < 550 || got > 578 {
+			t.Fatalf("offset dark edge %d", got)
+		}
+	}
+}

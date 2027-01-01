@@ -97,6 +97,14 @@ func (s *DollyShot) markerExposures(plan *collage.Plan, images []image.Image) []
 			}
 		}
 		if len(job.panels) > 0 && len(job.lenses) > 0 {
+			// The near obstruction can slide between the two cameras as
+			// the player turns. Require a camera on each side and an
+			// exposed strip in this layout before changing the position.
+			if !job.innerBand && !band.Empty() &&
+				slices.ContainsFunc(job.lenses, func(d dollyLens) bool { return d.x < band.Min.X }) &&
+				slices.ContainsFunc(job.lenses, func(d dollyLens) bool { return d.x >= band.Max.X }) {
+				job.innerBand = slices.ContainsFunc(job.panels, func(k int) bool { return plan.UsesSource(k, src.Rect, band.Add(src.Rect.Min)) })
+			}
 			jobs = append(jobs, job)
 		}
 	}
@@ -150,7 +158,7 @@ func (s *DollyShot) readIsolated(job markerExposure, after int64, read sampleDol
 				pose := &views[i].Pose
 				sn, cs := math.Sincos(pose.Rotation.Y * math.Pi / 180)
 				down, horizontal := math.Sincos(pose.Rotation.X * math.Pi / 180)
-				const step = .055
+				const step = .105
 				pose.Position.X += step * sn * horizontal
 				pose.Position.Y -= step * down
 				pose.Position.Z += step * cs * horizontal

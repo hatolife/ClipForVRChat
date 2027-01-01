@@ -110,15 +110,33 @@ func dollyStripeInset(src *image.RGBA, zoom float64, left, right int) int {
 		core.oppositeBlack(src, 0) && core.oppositeBlack(src, 1) {
 		minWidth, maxStart = max(5, w/256), center+radius*2/3
 	}
+	// Two camera edges can overlap and reach beyond the normal search
+	// window. Only allow that extra width on one side, with the same
+	// peak colour and fading inner edge as the other side.
+	a, b := bands[0], bands[1]
+	overlap := (a.start == first) != (b.start == first) &&
+		min(a.end-a.start, b.end-b.start) >= radius &&
+		max(a.peak, b.peak) <= 70 && min(a.peak-a.low, b.peak-b.low) >= 22 &&
+		max(a.peak, b.peak)-min(a.peak, b.peak) <= 5 && max(a.end, b.end)-min(a.end, b.end) <= radius/5
 	margin, visible := 0, false
 	for side, b := range bands {
 		// 暗い部屋では一方の帯が完全に黒くなる場合がある。
-		// 反対側が暗い緑で、対応位置の大半も黒い場合に限る。
+		// 黒い領域が反対側の暗い緑と対応するか、両側の予測位置で一致するか確認する。
 		other := bands[1-side]
-		if b.end == 0 && other.peak <= 70 && other.peak-other.low >= 12 && other.oppositeBlack(src, side) {
-			continue
+		if b.end == 0 && other.peak <= 70 && other.peak-other.low >= 12 {
+			if other.oppositeBlack(src, side) {
+				continue
+			}
+			// A dim gradient may begin just inside the black core on
+			// one side. Check both cores around the expected position.
+			middle := dollyStripe{start: max(0, center-radius/5), end: center + radius/5}
+			if other.dimSlope() && other.start >= center && middle.end > middle.start &&
+				middle.oppositeBlack(src, 0) && middle.oppositeBlack(src, 1) {
+				continue
+			}
 		}
-		if b.end-b.start < minWidth || b.end-b.start > w/18 || b.end == last || b.start > maxStart || b.end < center-radius/2 {
+		tooWide := b.end-b.start > w/18 && (!overlap || b.start != first)
+		if b.end-b.start < minWidth || tooWide || b.end == last || b.start > maxStart || b.end < center-radius/2 {
 			return 0
 		}
 		lo, hi := b.start, b.end
