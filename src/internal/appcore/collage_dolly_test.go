@@ -499,7 +499,9 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.PreserveAnchor = true
-			s.HoldAfterArrival = tc.hold
+			if tc.hold {
+				s.HoldInterval = 5 * time.Minute
+			}
 			want := CameraPoseConfig{Position: CameraVector3Config{X: 1, Y: -98, Z: 2}}
 			var reply CameraPoseConfig
 			var at time.Time
@@ -535,6 +537,13 @@ func TestDollyParkWithoutForcingWorldAnchor(t *testing.T) {
 					var pts []dollyPoint
 					if err != nil || json.Unmarshal(data, &pts) != nil || len(pts) != 2 || pts[0] != pts[1] || pts[0].IsLocal || pts[0].Position != dollyVector(want.Position) {
 						t.Fatal("unexpected target", err)
+					}
+					wantDuration := 60.0
+					if tc.hold {
+						wantDuration += 300
+					}
+					if pts[0].Duration != wantDuration || pts[0].PathIndex != 0 {
+						t.Fatalf("stationary route duration = %v, want %v", pts[0].Duration, wantDuration)
 					}
 					events = append(events, "target")
 				case "/dolly/Play":

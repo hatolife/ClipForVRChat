@@ -106,8 +106,8 @@ type DollySetup struct {
 	// This does not confirm the position after stopping.
 	DollyStoppedAfterArrival bool `json:"-"`
 	// Only a scheduled fixed camera can retain a verified stationary path.
-	HoldAfterArrival bool `json:"-"`
-	DollyHeld        bool `json:"-"`
+	HoldInterval time.Duration `json:"-"`
+	DollyHeld    bool          `json:"-"`
 }
 
 // Resolve the body position after the stop, optional export and path import.
@@ -500,7 +500,19 @@ func (f CameraFeedback) parkingArrived(move cameraMove) bool {
 // switching the anchor to World. Normally restore the inactive local path.
 func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, error) {
 	v := CameraViewConfig{ID: "park-body", CoordinateSpace: "world", Pose: target.pose}
-	route, err := WriteCollageDolly(filepath.Dir(s.Path), []CameraViewConfig{v}, []string{v.ID, v.ID})
+	points, err := collagePoints([]CameraViewConfig{v}, []string{v.ID, v.ID})
+	if err != nil {
+		return target, err
+	}
+	// Without looping, reaching the end returns the camera to the hand.
+	// Cover the interval plus one normal path for setup and scheduling
+	// delays. Never restart playback to extend a user-stopped route.
+	if s.PreserveAnchor && s.HoldInterval > 0 {
+		for i := range points {
+			points[i].Duration += s.HoldInterval.Seconds()
+		}
+	}
+	route, err := writeDollyPoints(filepath.Dir(s.Path), points, 1)
 	if err != nil {
 		return target, err
 	}
@@ -518,7 +530,7 @@ func (s *DollySetup) moveWithDolly(c oscClient, target cameraMove) (cameraMove, 
 	// Reaching the target during playback does not prove the camera stayed
 	// there. A stop can return the body to its previous handheld position.
 	reached := play == nil && s.feedback.parkingArrived(start)
-	if confirmed := s.feedback.DollyPlayConfirmedSince; reached && s.PreserveAnchor && s.HoldAfterArrival && confirmed != nil && confirmed(start.sent) {
+	if confirmed := s.feedback.DollyPlayConfirmedSince; reached && s.PreserveAnchor && s.HoldInterval > 0 && confirmed != nil && confirmed(start.sent) {
 		s.DollyHeld = true
 		s.feedback.logParkingResult(s.parkingLog, start)
 		return start, nil

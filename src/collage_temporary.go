@@ -192,7 +192,9 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 		a.setCollageParkingTarget(cfg, &park)
 		// A missing secondary sender does not turn off the main camera.
 		// Keep its verified position even when we have no complete image.
-		park.HoldAfterArrival = canHoldDollyAfterRead(ctx, timer, img, err)
+		if canHoldDollyAfterRead(ctx, timer, img, err) {
+			park.HoldInterval = time.Duration(cfg.SharedSchedule().CaptureIntervalSec) * time.Second
+		}
 		if parkErr := appcore.ParkCollageDolly(context.Background(), cfg.AutoCapture.OSC, &park, nil); parkErr != nil {
 			err = errors.Join(err, fmt.Errorf("Dollyの退避に失敗しました: %w", parkErr))
 		} else {
