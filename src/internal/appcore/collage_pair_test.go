@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"bytes"
 	"errors"
 	"image"
 	"image/color"
@@ -34,6 +35,36 @@ func TestDollyReadDeadline(t *testing.T) {
 			if img != nil || !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), "VRCSender3") ||
 				strings.Contains(err.Error(), "タイムアウト") != stalled {
 				t.Fatal(stalled, img, err)
+			}
+		})
+	}
+}
+
+func TestDollyPartialRead(t *testing.T) {
+	full := []byte{1, 0, 0, 0, 1, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 255}
+	for _, tc := range []struct {
+		name    string
+		a, b    []byte
+		partial bool
+	}{
+		{"first missing", nil, full, true},
+		{"second missing", full, nil, true},
+		{"one truncated", full, full[:19], true},
+		{"both missing", nil, nil, false},
+		{"only a truncated frame", nil, full[:19], false},
+		{"one black report", nil, []byte{0, 0, 0, 0, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := CollageStream{reportBlack: true, cancel: func() {}, names: []string{"a", "b", "a"}, inputs: map[string]*framePipe{
+				"a": {in: &fixedWriter{}, out: io.NopCloser(bytes.NewReader(tc.a))},
+				"b": {in: &fixedWriter{}, out: io.NopCloser(bytes.NewReader(tc.b))},
+			}}
+			images, begin, end, err := s.readFrames()
+			if images != nil || begin != 0 || end != 0 || err == nil || errors.Is(err, ErrCollagePartial) != tc.partial {
+				t.Fatal("unexpected partial input", images, begin, end, err)
+			}
+			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatal("original pipe error lost", err)
 			}
 		})
 	}

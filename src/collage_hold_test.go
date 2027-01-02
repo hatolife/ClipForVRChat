@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"image"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -111,6 +114,36 @@ func TestScheduledParkingHandoff(t *testing.T) {
 				}
 			} else if len(packets) != 1 || packets[0].Address != "/dolly/Play" || packets[0].TypeTags != ",F" {
 				t.Fatal("expected exactly one stop and no anchor/stream changes", packets)
+			}
+		})
+	}
+}
+
+func TestCollageParkingAfterRead(t *testing.T) {
+	live := t.Context()
+	stopped, cancel := context.WithCancel(live)
+	cancel()
+	frame := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	partial := errors.Join(appcore.ErrCollagePartial, io.EOF)
+	for _, tc := range []struct {
+		name       string
+		ctx, timer context.Context
+		img        *image.RGBA
+		err        error
+		want       bool
+	}{
+		{"complete", live, live, frame, nil, true},
+		{"partial without image", live, live, nil, partial, true},
+		{"no input", live, live, nil, io.EOF, false},
+		{"no frame", live, live, nil, nil, false},
+		{"other error", live, live, frame, appcore.ErrDollyMoved, false},
+		{"no timer", live, nil, nil, partial, false},
+		{"timer canceled", live, stopped, nil, partial, false},
+		{"shot canceled", stopped, live, nil, partial, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canHoldDollyAfterRead(tc.ctx, tc.timer, tc.img, tc.err); got != tc.want {
+				t.Fatalf("parking after read = %v, want %v", got, tc.want)
 			}
 		})
 	}

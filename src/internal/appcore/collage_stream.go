@@ -23,6 +23,10 @@ type framePipe struct {
 
 var ErrDollyBlack = errors.New("Spoutの黒い映像が続いています。カメラの前の遮蔽物と露出を確認してください")
 
+// ErrCollagePartial distinguishes an interrupted group from a complete
+// outage. The incomplete frames must never be rendered, saved or posted.
+var ErrCollagePartial = errors.New("一部の映像だけを受信しました")
+
 func startPipe(ctx context.Context, helper, mode string, reportBlack bool) (*framePipe, error) {
 	cmd := exec.CommandContext(ctx, helper, mode)
 	if reportBlack {
@@ -200,10 +204,20 @@ func (s *CollageStream) readFrames(names ...string) ([]image.Image, int64, int64
 	for i, name := range names {
 		f := frames[name]
 		if f.err != nil && !(s.reportBlack && errors.Is(f.err, ErrDollyBlack)) {
+			detail := ""
 			if expired {
-				return nil, 0, 0, fmt.Errorf("%s の新しいフレームを受信できません（受信待ちが%d秒でタイムアウト）: %w", name, int(limit/time.Second), f.err)
+				detail = fmt.Sprintf("（受信待ちが%d秒でタイムアウト）", int(limit/time.Second))
 			}
-			return nil, 0, 0, fmt.Errorf("%s の新しいフレームを受信できません: %w", name, f.err)
+			err := fmt.Errorf("%s の新しいフレームを受信できません%s: %w", name, detail, f.err)
+			// All readers have finished. A later panel may be the only
+			// one that worked. A truncated frame also has a non-nil img.
+			for _, other := range frames {
+				if other.err == nil && other.img != nil {
+					err = fmt.Errorf("%w。%w", ErrCollagePartial, err)
+					break
+				}
+			}
+			return nil, 0, 0, err
 		}
 		if i == 0 || first > f.at {
 			first = f.at

@@ -190,7 +190,9 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 	}
 	defer func() {
 		a.setCollageParkingTarget(cfg, &park)
-		park.HoldAfterArrival = err == nil && img != nil && ctx.Err() == nil && timer != nil && timer.Err() == nil
+		// A missing secondary sender does not turn off the main camera.
+		// Keep its verified position even when we have no complete image.
+		park.HoldAfterArrival = canHoldDollyAfterRead(ctx, timer, img, err)
 		if parkErr := appcore.ParkCollageDolly(context.Background(), cfg.AutoCapture.OSC, &park, nil); parkErr != nil {
 			err = errors.Join(err, fmt.Errorf("Dollyの退避に失敗しました: %w", parkErr))
 		} else {
@@ -258,6 +260,9 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 			return nil, 0, err
 		}
 		if attempt == 2 {
+			if errors.Is(err, appcore.ErrCollagePartial) {
+				return nil, 0, fmt.Errorf("Dollyの映像がそろいません（%d台必要%s）。VRChatでDollyの配信が「複数」になっているか確認してください。%w", setup.Count, discovery, err)
+			}
 			return nil, 0, fmt.Errorf("再撮影に失敗しました（%d台必要%s）。VRChatでSpoutをオンにし、複数視点ではDollyの配信を「複数」にしてください。詳細: %w", setup.Count, discovery, err)
 		}
 		if !moved {
@@ -284,6 +289,13 @@ func (a *App) fixedDollyImage(ctx context.Context, cfg appcore.Config, l collage
 		}
 	}
 	return
+}
+
+func canHoldDollyAfterRead(ctx, timer context.Context, img *image.RGBA, err error) bool {
+	if timer == nil || timer.Err() != nil || ctx.Err() != nil {
+		return false
+	}
+	return (err == nil && img != nil) || errors.Is(err, appcore.ErrCollagePartial)
 }
 
 // Only enumerate after a failed named read, to handle alternate spelling
